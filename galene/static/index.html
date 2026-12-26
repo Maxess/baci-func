@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<!-- School-branded Galene landing page.
+     Customisation note: the main entry point for teachers/students is the
+     school portal (see ../portal). This page keeps Galene's own group-join
+     form working for direct links, with school branding. Real branding
+     (name/colours) is edited live in the portal admin panel
+     (/admin/settings); you may mirror the same values here if you expose
+     Galene's port directly. Upstream: https://github.com/jech/galene -->
+<html lang="fa" dir="rtl">
+  <head>
+    <title>پورتال مدرسه | کلاس آنلاین</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="/common.css">
+    <link rel="stylesheet" href="/mainpage.css">
+    <link rel="stylesheet" type="text/css" href="/galene.css"/>
+    <link rel="author" href="https://www.irif.fr/~jch/"/>
+    <style>
+      :root{--school-primary:#2563eb;--school-accent:#0ea5e9}
+      body{font-family:Tahoma,"Segoe UI",sans-serif}
+      #title{color:var(--school-primary)}
+      .school-portal-link{display:inline-block;margin-top:14px;background:var(--school-primary);
+        color:#fff;padding:10px 22px;border-radius:10px;text-decoration:none;font-weight:bold}
+      .school-portal-link:hover{opacity:.92}
+    </style>
+  </head>
+
+  <body>
+
+    <div class="home">
+      <h1 id="title" class="navbar-brand">کلاس آنلاین مدرسه</h1>
+      <p>دبیران و دانش‌آموزان از پورتال مدرسه وارد کلاس شوند تا تخته تعاملی،
+      کتاب درسی و حضور و غیاب در دسترس باشد.</p>
+      <a class="school-portal-link" id="schoolPortalLink" href="http://localhost:8000/">ورود به پورتال مدرسه</a>
+      <script>
+        // Keep the portal link correct on the school domain
+        // (portal is usually on the same host, port 8000 or behind the
+        // reverse proxy root). Edit portal URL in Admin panel BRANDING
+        // settings; this fallback uses the same host without Galene port.
+        try {
+          var p = location.protocol + '//' + location.hostname +
+                  (location.port && location.port !== '8443' ? ':' + location.port : '');
+          if (location.hostname) document.getElementById('schoolPortalLink').href = p.replace(/:\d+$/, ':8000');
+        } catch (e) {}
+      </script>
+
+      <hr>
+
+      <form id="groupform">
+        <label for="group">نام گروه کلاس:</label>
+        <input id="group" type="text" name="group" class="form-control form-control-inline" autofocus/>
+        <input id='submitbutton' type="submit" value="ورود" class="btn btn-default btn-large"/><br/>
+      </form>
+
+      <p id="errormessage"></p>
+
+      <div id="public-groups" class="groups">
+        <h2>کلاس‌های عمومی</h2>
+
+        <table id="public-groups-table"></table>
+      </div>
+    </div>
+    <footer class="signature">
+      <p>Powered by <a href="https://galene.org/">Galène</a> by <a href="https://www.irif.fr/~jch/">Juliusz Chroboczek</a> — school portal customisation included.</p>
+    </footer>
+
+    <script src="/mainpage.js" defer></script>
+
+  </body>
+</html>

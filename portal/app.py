@@ -1,0 +1,1429 @@
+"""School portal for Galene — role-based portal, whiteboard, book bank,
+real-time attendance and delayed recording renders.
+
+Run:
+    python3 -m portal.app --host 0.0.0.0 --port 8000
+Stdlib only. See README.md for deployment (systemd / Docker + Galene).
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import html
+import io
+import json
+import mimetypes
+import os
+import re
+import secrets
+import sys
+import threading
+import traceback
+import urllib.parse
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from portal.db import DB, ROLE_LABELS, verify_password, now_iso, today_str  # noqa: E402
+from portal.excel_import import parse_spreadsheet, rows_to_dicts  # noqa: E402
+from portal.galene_sync import (  # noqa: E402
+    get_or_create_secret, make_jwt, permissions_for_role,
+    sync_class_to_galene, group_url,
+)
+from portal.recording_worker import queue_recording  # noqa: E402
+
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+LOCK = threading.RLock()
+DB_INSTANCE: DB | None = None
+UPLOADS_DIR = os.environ.get("PORTAL_UPLOADS", os.path.join(BASE_DIR, "data", "uploads"))
+RECORDING_EXTS = {".webm", ".mkv", ".mp4", ".mov"}
+BOOK_EXTS = {".pdf", ".mp4", ".webm", ".mov", ".mkv", ".jpg", ".jpeg", ".png",
+             ".webp", ".gif", ".txt"}
+
+
+def esc(value) -> str:
+    return html.escape("" if value is None else str(value), quote=True)
+
+
+def slugify_ascii(text: str, fallback: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")
+    slug = re.sub(r"-+", "-", slug)[:60].strip("-")
+    if slug:
+        return slug
+    if text:
+        # Persian (non-Latin) titles: stable distinct slug from a short hash
+        import hashlib
+        digest = hashlib.md5(text.encode("utf-8")).hexdigest()[:6]
+        return f"{fallback}-{digest}"
+    return fallback
+
+
+def unique_slug(db, base_text: str, fallback_prefix="class") -> str:
+    base = slugify_ascii(base_text, fallback_prefix)
+    slug, n = base, 1
+    while db.conn.execute("SELECT 1 FROM classes WHERE slug=?", (slug,)).fetchone():
+        n += 1
+        slug = f"{base}-{n}"
+    return slug
+
+
+# --------------------------------------------------------------------------
+# Domain helpers
+# --------------------------------------------------------------------------
+
+def visible_classes(db, user):
+    if user["role"] == "admin":
+        return db.conn.execute("SELECT * FROM classes ORDER BY title").fetchall()
+    if user["role"] == "teacher":
+        return db.conn.execute(
+            "SELECT DISTINCT c.* FROM classes c LEFT JOIN class_members m ON m.class_id=c.id "
+            "WHERE c.teacher_id=? OR m.user_id=? ORDER BY c.title",
+            (user["id"], user["id"])).fetchall()
+    return db.conn.execute(
+        "SELECT c.* FROM classes c JOIN class_members m ON m.class_id=c.id "
+        "WHERE m.user_id=? ORDER BY c.title", (user["id"],)).fetchall()
+
+
+def class_members(db, class_id):
+    return db.conn.execute(
+        "SELECT u.* FROM users u JOIN class_members m ON m.user_id=u.id "
+        "WHERE m.class_id=? ORDER BY u.role, u.full_name", (class_id,)).fetchall()
+
+
+def get_class(db, class_id):
+    return db.conn.execute("SELECT * FROM classes WHERE id=?", (class_id,)).fetchone()
+
+
+def can_manage_class(user, cls) -> bool:
+    return user["role"] == "admin" or (cls is not None and cls["teacher_id"] == user["id"])
+
+
+def can_enter_class(user, cls) -> bool:
+    if cls is None:
+        return False
+    if user["role"] == "admin" or cls["teacher_id"] == user["id"]:
+        return True
+    row = DB_INSTANCE.conn.execute(
+        "SELECT 1 FROM class_members WHERE class_id=? AND user_id=?",
+        (cls["id"], user["id"])).fetchone()
+    return row is not None
+
+
+def book_visible_to(book, user, db) -> bool:
+    if user["role"] in ("admin", "teacher"):
+        return True
+    if book["class_id"] is None:
+        return True
+    row = db.conn.execute(
+        "SELECT 1 FROM class_members WHERE class_id=? AND user_id=?",
+        (book["class_id"], user["id"])).fetchone()
+    return row is not None
+
+
+def ensure_whiteboard(db, class_id):
+    db.execute("INSERT OR IGNORE INTO whiteboards(class_id) VALUES(?)", (class_id,))
+
+
+def book_background_html(db, book) -> str:
+    if book is None:
+        return '<div style="display:flex;align-items:center;justify-content:center;height:100%;' \
+               'color:var(--muted);padding:30px;text-align:center">تخته سفید خالی<br>' \
+               'دبیر می‌تواند یک کتاب/فایل از بانک کتاب روی تخته قرار دهد.</div>'
+    url = f"/files/books/{book['id']}"
+    if book["kind"] == "pdf":
+        return f'<iframe src="{url}" title="{esc(book["title"])}"></iframe>'
+    if book["kind"] == "image":
+        return f'<img src="{url}" alt="{esc(book["title"])}">'
+    if book["kind"] == "video":
+        return f'<video src="{url}" controls></video>'
+    return f'<div style="padding:30px;text-align:center"><a href="{url}">دانلود فایل: {esc(book["title"])}</a></div>'
+
+
+def kind_for_filename(filename: str) -> str | None:
+    ext = os.path.splitext(filename.lower())[1]
+    if ext not in BOOK_EXTS:
+        return None
+    if ext == ".pdf":
+        return "pdf"
+    if ext in (".mp4", ".webm", ".mov", ".mkv"):
+        return "video"
+    if ext in (".jpg", ".jpeg", ".png", ".webp", ".gif"):
+        return "image"
+    return "other"
+
+
+def import_student_records(db, records, default_class: str = "") -> dict:
+    stats = {"created": 0, "updated": 0, "classes_created": 0, "enrolled": 0, "skipped": 0}
+    for rec in records:
+        username = (rec.get("username") or "").strip()
+        code = (rec.get("student_code") or "").strip()
+        if not username:
+            username = code or f"student{secrets.randbelow(900000) + 100000}"
+        username = re.sub(r"\s+", ".", username)
+        role = (rec.get("role") or "student").strip()
+        if role not in ("admin", "teacher", "student"):
+            role = "student"
+        full_name = rec.get("full_name", "")
+        phone = rec.get("phone", "")
+        class_label = (rec.get("class_label") or default_class or "").strip()
+        existing = db.get_user_by_username(username)
+        if existing:
+            db.execute(
+                "UPDATE users SET full_name=?, student_code=?, phone=?, class_label=? WHERE id=?",
+                (full_name or existing["full_name"], code or existing["student_code"],
+                 phone or existing["phone"], class_label or existing["class_label"], existing["id"]))
+            user_id = existing["id"]
+            stats["updated"] += 1
+        else:
+            password = (rec.get("password") or "").strip() or code or "123456"
+            try:
+                user_id = db.create_user(username, password, role, full_name,
+                                         student_code=code, phone=phone, class_label=class_label)
+                stats["created"] += 1
+            except Exception:
+                stats["skipped"] += 1
+                continue
+        if class_label:
+            cls = db.conn.execute(
+                "SELECT * FROM classes WHERE title=? OR slug=? OR galene_group=? LIMIT 1",
+                (class_label, class_label, class_label)).fetchone()
+            if cls is None:
+                slug = unique_slug(db, class_label)
+                cur = db.execute(
+                    "INSERT INTO classes(title,slug,galene_group,grade) VALUES(?,?,?,?)",
+                    (class_label, slug, slug, rec.get("grade", "")))
+                class_id = cur.lastrowid
+                stats["classes_created"] += 1
+            else:
+                class_id = cls["id"]
+                if role == "teacher" and cls["teacher_id"] is None:
+                    db.execute("UPDATE classes SET teacher_id=? WHERE id=?", (user_id, class_id))
+            db.execute("INSERT OR IGNORE INTO class_members(class_id,user_id) VALUES(?,?)",
+                       (class_id, user_id))
+            stats["enrolled"] += 1
+    return stats
+
+
+def parse_multipart(body: bytes, content_type: str):
+    """Minimal multipart/form-data parser -> (fields, files)."""
+    fields, files = {}, {}
+    m = re.search(r"boundary=([^;]+)", content_type or "")
+    if not m:
+        return fields, files
+    boundary = m.group(1).strip().strip('"').encode()
+    delimiter = b"--" + boundary
+    for part in body.split(delimiter):
+        if part in (b"", b"--", b"--\r\n", b"\r\n"):
+            continue
+        if part.startswith(b"--"):
+            break
+        if part.startswith(b"\r\n"):
+            part = part[2:]
+        if part.endswith(b"\r\n"):
+            part = part[:-2]
+        head, sep, data = part.partition(b"\r\n\r\n")
+        if not sep:
+            continue
+        headers = head.decode("utf-8", "replace")
+        name_m = re.search(r'name="([^"]+)"', headers)
+        if not name_m:
+            continue
+        name = name_m.group(1)
+        file_m = re.search(r'filename="([^"]*)"', headers)
+        if file_m:
+            files[name] = {"filename": file_m.group(1), "data": data}
+        else:
+            fields[name] = data.decode("utf-8", "replace")
+    return fields, files
+
+
+# --------------------------------------------------------------------------
+# HTML layout
+# --------------------------------------------------------------------------
+
+def layout(db, user, title, content, settings=None, extra_head=""):
+    settings = settings or db.get_settings()
+    primary = settings.get("primary_color") or "#2563eb"
+    accent = settings.get("accent_color") or "#0ea5e9"
+    school = esc(settings.get("school_name") or "مدرسه")
+    logo = esc((settings.get("logo_text") or school[:1]))
+    if user:
+        if user["role"] == "admin":
+            links = [("/dashboard", "داشبورد"), ("/classes", "کلاس‌ها"),
+                     ("/admin/users", "کاربران"), ("/admin/import", "ورود از اکسل"),
+                     ("/books", "بانک کتاب"), ("/recordings", "ضبط و رندر"),
+                     ("/admin/settings", "تنظیمات و برندینگ"), ("/profile", "حساب من")]
+        elif user["role"] == "teacher":
+            links = [("/dashboard", "داشبورد"), ("/classes", "کلاس‌های من"),
+                     ("/books", "بانک کتاب"), ("/recordings", "ضبط کلاس‌ها"),
+                     ("/profile", "حساب من")]
+        else:
+            links = [("/dashboard", "داشبورد من"), ("/classes", "کلاس‌های من"),
+                     ("/books", "کتاب‌های درسی"), ("/profile", "حساب من")]
+        nav = "".join(f'<a href="{u}">{esc(t)}</a>' for u, t in links)
+        nav += (f'<span class="role-pill">{esc(user["full_name"] or user["username"])}'
+                f' · {esc(ROLE_LABELS.get(user["role"], user["role"]))}</span>'
+                f'<a href="/logout">خروج</a>')
+        sidebar = '<div class="sidebar">' + "".join(
+            f'<a href="{u}">{esc(t)}</a>' for u, t in links) + "</div>"
+    else:
+        nav = '<a href="/login">ورود</a>'
+        sidebar = ""
+    return f"""<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{esc(title)} | {school}</title>
+<link rel="stylesheet" href="/static/style.css">
+<style>:root{{--primary:{esc(primary)};--accent:{esc(accent)}}}</style>
+{extra_head}
+</head>
+<body>
+<header class="topbar">
+  <a class="logo" href="/"><span class="logo-badge">{logo}</span><span>{school}</span></a>
+  <nav>{nav}</nav>
+</header>
+<div class="layout">{sidebar}<main class="main">{content}</main></div>
+<footer>{school} · {esc(settings.get("term_name",""))} · پورتال آموزش آنلاین روی Galene</footer>
+</body></html>"""
+
+
+def flash(query) -> str:
+    out = ""
+    if query.get("msg"):
+        out += f'<div class="alert ok">{esc(query["msg"][0])}</div>'
+    if query.get("err"):
+        out += f'<div class="alert err">{esc(query["err"][0])}</div>'
+    return out
+
+
+# --------------------------------------------------------------------------
+# Pages
+# --------------------------------------------------------------------------
+
+def landing_page(db):
+    s = db.get_settings()
+    content = f"""
+    <div class="hero">
+      <h1>{esc(s.get("school_name"))} — {esc(s.get("school_subtitle"))}</h1>
+      <p>{esc(s.get("welcome_text"))}</p>
+      <p><a class="btn" style="background:#fff;color:var(--primary)" href="/login">ورود به پورتال</a></p>
+    </div>
+    <div class="grid">
+      <div class="stat"><b>🎥</b><span>کلاس آنلاین با Galene، تخته تعاملی و ارائه کتاب درسی</span></div>
+      <div class="stat"><b>📚</b><span>بانک کتاب درسی (PDF، فیلم و عکس) برای تدریس روی تخته</span></div>
+      <div class="stat"><b>✅</b><span>حضور و غیاب لحظه‌ای و گزارش‌گیری</span></div>
+      <div class="stat"><b>⏱️</b><span>رندر ضبط کلاس با تأخیر تنظیم‌شده، خارج از ساعت کلاس</span></div>
+    </div>
+    <div class="card"><h2>نحوه ورود</h2>
+      <p>مدیر، دبیر یا دانش‌آموز با نام کاربری مدرسه وارد شوید. صفحه داشبورد بر اساس نقش شما
+      (مدیر / دبیر / دانش‌آموز) کلاس‌ها و ابزارهای مربوط را نشان می‌دهد.</p>
+    </div>"""
+    return layout(db, None, "پورتال مدرسه", content, s)
+
+
+def login_page(db, query):
+    s = db.get_settings()
+    nxt = esc(query.get("next", ["/dashboard"])[0])
+    content = f"""<div class="login-wrap"><div class="card">
+      <h1>ورود به پورتال {esc(s.get("school_name"))}</h1>{flash(query)}
+      <form method="post" action="/login">
+        <input type="hidden" name="next" value="{nxt}">
+        <label>نام کاربری</label><input name="username" required autofocus>
+        <label>رمز عبور</label><input name="password" type="password" required>
+        <p><button class="btn" style="width:100%">ورود</button></p>
+      </form>
+      <p class="muted">حساب‌های نمونه اولیه: admin / teacher / student
+      (رمزها در README آمده‌اند — در نصب واقعی حتماً تغییر دهید)</p>
+    </div></div>"""
+    return layout(db, None, "ورود", content, s)
+
+
+def dashboard_page(db, user):
+    s = db.get_settings()
+    classes = visible_classes(db, user)
+    books = db.conn.execute("SELECT COUNT(*) c FROM books").fetchone()["c"]
+    recordings = db.conn.execute(
+        "SELECT COUNT(*) c FROM recordings WHERE status IN ('scheduled','rendering')"
+    ).fetchone()["c"]
+    today_att = db.conn.execute(
+        "SELECT COUNT(*) c FROM attendance WHERE date=? AND last_seen<>''", (today_str(),)
+    ).fetchone()["c"]
+    role_titles = {"admin": "داشبورد مدیر مدرسه", "teacher": "داشبورد دبیر", "student": "داشبورد دانش‌آموز"}
+    cards = ""
+    for cls in classes[:6]:
+        cards += (f'<div class="card class-card"><h3>{esc(cls["title"])}</h3>'
+                  f'<p class="muted">{esc(cls["subject"])} · {esc(cls["grade"])} · {esc(cls["schedule_text"])}</p>'
+                  f'<div class="flex"><a class="btn small" href="/classroom/{cls["id"]}">ورود به کلاس</a>'
+                  f'<a class="btn small secondary" href="/classes/{cls["id"]}">جزئیات</a></div></div>')
+    content = f"""
+    <h1>{esc(role_titles.get(user["role"], "داشبورد"))}</h1>
+    <p class="muted">سلام {esc(user["full_name"] or user["username"])} عزیز! {esc(s.get("term_name",""))}</p>
+    <div class="grid" style="margin-bottom:18px">
+      <div class="stat"><b>{len(classes)}</b><span>کلاس در دسترس</span></div>
+      <div class="stat"><b>{books}</b><span>کتاب/فایل در بانک کتاب</span></div>
+      <div class="stat"><b>{today_att}</b><span>حضور ثبت‌شده امروز</span></div>
+      <div class="stat"><b>{recordings}</b><span>ضبط در صف رندر</span></div>
+    </div>
+    <h2>کلاس‌های من</h2>
+    <div class="grid">{cards or '<div class="card">هنوز کلاسی برای شما ثبت نشده است.</div>'}</div>
+    """
+    return layout(db, user, "داشبورد", content, s)
+
+
+def settings_page(db, user, query):
+    s = db.get_settings()
+    def field(key, label, **kw):
+        attrs = "".join(f' {k}="{esc(v)}"' for k, v in kw.items())
+        return (f'<div><label>{label}</label>'
+                f'<input name="{key}" value="{esc(s.get(key,""))}"{attrs}></div>')
+    def select_field(key, label, options):
+        opts = "".join(
+            f'<option value="{esc(v)}"{" selected" if s.get(key)==v else ""}>{esc(t)}</option>'
+            for v, t in options)
+        return f'<div><label>{label}</label><select name="{key}">{opts}</select></div>'
+    content = f"""
+    <h1>تنظیمات و برندینگ پورتال</h1>{flash(query)}
+    <form method="post" action="/admin/settings" class="card">
+      <h2 style="margin-top:0">برندینگ</h2>
+      <div class="field-row">
+        {field("school_name","نام مدرسه")} {field("school_subtitle","زیرعنوان")}
+        {field("logo_text","حرف/متن لوگوتایپ")} {field("term_name","سال تحصیلی")}
+        {field("primary_color","رنگ اصلی (HEX)", type="color")}
+        {field("accent_color","رنگ accent (HEX)", type="color")}
+      </div>
+      <label>متن خوش‌آمد لندینگ/پورتال</label>
+      <textarea name="welcome_text" rows="3">{esc(s.get("welcome_text",""))}</textarea>
+
+      <h2>اتصال به Galene</h2>
+      <div class="field-row">
+        {field("galene_base_url","آدرس Galene")}
+        {field("portal_public_url","آدرس عمومی پورتال (برای SSO)")}
+        {field("galene_groups_dir","پوشه groups گالنه")}
+        {field("galene_admin_username","کاربر ادمین گالنه (حالت API)")}
+        {field("galene_admin_password","رمز ادمین گالنه (حالت API)")}
+        {select_field("galene_sync_mode","روش همگام‌سازی گروه‌ها",
+            [("groups-dir","نوشتن فایل گروه (همان سرور)"),("api","Galene Admin API"),("off","خاموش")])}
+      </div>
+      <p class="muted">برای ورود بدون رمز دوم (SSO) یک کلید محرک به‌صورت خودکار ساخته و در دیتابیس
+      پورتال نگه‌داری می‌شود؛ در فایل گروه گالنه همان کلید عمومی JWK قرار می‌گیرد.
+      پوشه groups را فقط روی سرور نگه دارید و پشتیبان بگیرید.</p>
+
+      <h2>تخته تعاملی و حضورغیاب</h2>
+      <div class="field-row">
+        {select_field("whiteboard_enabled","تخته تعاملی",[("1","فعال"),("0","غیرفعال")])}
+        {select_field("allow_student_draw","دانش‌آموز هم روی تخته بنویسد؟",[("0","خیر (فقط دبیر)"),("1","بله")])}
+        {field("heartbeat_seconds","فاصله heartbeat حضور (ثانیه)")}
+      </div>
+
+      <h2>ضبط و رندر با تأخیر (Delay)</h2>
+      <p class="muted">ضبط‌ها بلافاصله رندر نمی‌شوند تا کلاس‌ها کند نشوند. بعد از تأخیر زیر
+      (و در صورت فعال بودن، فقط خارج از ساعت کلاس / در بازه کم‌ترافیک) صف رندر فعال می‌شود.</p>
+      <div class="field-row">
+        {field("recording_delay_minutes","تأخیر شروع رندر (دقیقه)")}
+        {select_field("recording_render_mode","حالت رندر",[("copy","Copy سریع بدون تبدیل"),("transcode","تبدیل با ffmpeg به MP4")])}
+        {field("recording_offpeak_start","شروع بازه کم‌ترافیک (HH:MM)")}
+        {field("recording_offpeak_end","پایان بازه کم‌ترافیک (HH:MM)")}
+        {select_field("recording_only_when_no_class","رندر فقط وقتی کلاسی زنده نیست",[("1","بله"),("0","خیر")])}
+        {field("max_upload_mb","حداکثر حجم آپلود (MB)")}
+      </div>
+      <p><button class="btn">ذخیره تنظیمات</button></p>
+    </form>"""
+    return layout(db, user, "تنظیمات", content, s)
+
+
+def users_page(db, user, query):
+    rows = db.conn.execute("SELECT * FROM users ORDER BY role, full_name").fetchall()
+    body_rows = "".join(
+        f'<tr><td>{esc(r["username"])}</td><td>{esc(r["full_name"])}</td>'
+        f'<td><span class="badge">{esc(ROLE_LABELS.get(r["role"], r["role"]))}</span></td>'
+        f'<td>{esc(r["student_code"])}</td><td>{esc(r["class_label"])}</td>'
+        f'<td>{"فعال" if r["is_active"] else "غیرفعال"}</td>'
+        f'<td><form method="post" action="/admin/users/{r["id"]}/toggle">'
+        f'<button class="btn small secondary">فعال/غیرفعال</button></form></td></tr>'
+        for r in rows)
+    content = f"""
+    <h1>کاربران</h1>{flash(query)}
+    <form method="post" action="/admin/users/create" class="card">
+      <h2 style="margin-top:0">افزودن کاربر</h2>
+      <div class="field-row">
+        <div><label>نام کاربری</label><input name="username" required></div>
+        <div><label>رمز عبور</label><input name="password" required></div>
+        <div><label>نام و نام خانوادگی</label><input name="full_name"></div>
+        <div><label>نقش</label><select name="role">
+          <option value="student">دانش‌آموز</option><option value="teacher">دبیر</option>
+          <option value="admin">مدیر</option></select></div>
+        <div><label>کد دانش‌آموزی/ملی</label><input name="student_code"></div>
+        <div><label>موبایل</label><input name="phone"></div>
+        <div><label>کلاس (برچسب)</label><input name="class_label"></div>
+      </div>
+      <p><button class="btn">افزودن</button></p>
+    </form>
+    <div class="card"><table><tr><th>نام کاربری</th><th>نام</th><th>نقش</th><th>کد</th>
+    <th>کلاس</th><th>وضعیت</th><th></th></tr>{body_rows}</table></div>"""
+    return layout(db, user, "کاربران", content)
+
+
+def import_page(db, user, query, stats=None):
+    stats_html = ""
+    if stats:
+        stats_html = ('<div class="alert ok">ایمپورت انجام شد — ایجاد: '
+                      f'{stats["created"]} · به‌روزرسانی: {stats["updated"]} · '
+                      f'کلاس جدید: {stats["classes_created"]} · عضویت: {stats["enrolled"]} · '
+                      f'ردشده: {stats["skipped"]}</div>')
+    content = f"""
+    <h1>ورود دانش‌آموزان از فایل اکسل</h1>{flash(query)}{stats_html}
+    <div class="card">
+      <p>فایل <b>.xlsx</b> یا <b>.csv</b> را انتخاب کنید. ستون‌ها می‌توانند فارسی یا انگلیسی باشند:
+      نام کاربری، نام و نام خانوادگی (یا نام/نام خانوادگی جدا)، کد دانش‌آموزی/کد ملی، کلاس، پایه، موبایل، رمز عبور.</p>
+      <p class="muted">اگر رمز عبور در فایل نباشد، رمز اولیه همان کد دانش‌آموزی می‌شود (یا 123456).
+      دانش‌آموزان رمز را بعد از اولین ورود از «حساب من» تغییر دهند.
+      اگر ستون «کلاس» مقدار جدیدی داشته باشد، کلاس و اتاق گالنه آن به‌صورت خودکار ساخته می‌شود.</p>
+      <form method="post" action="/admin/import" enctype="multipart/form-data">
+        <label>فایل اکسل/CSV دانش‌آموزان</label>
+        <input type="file" name="students_file" accept=".xlsx,.csv" required>
+        <label>کلاس پیش‌فرض (اختیاری، اگر ستون کلاس در فایل نبود)</label>
+        <input name="default_class">
+        <p><button class="btn">ایمپورت دانش‌آموزان</button></p>
+      </form>
+      <h3>قالب نمونه</h3>
+      <p><a href="/samples/students.csv">دانلود فایل نمونه CSV</a> — همین ساختار را در Excel ذخیره و آپلود کنید.</p>
+    </div>"""
+    return layout(db, user, "ورود از اکسل", content)
+
+
+def classes_page(db, user, query):
+    classes = visible_classes(db, user)
+    teachers = {(t["id"]): t for t in db.list_users("teacher")}
+    cards = ""
+    for cls in classes:
+        teacher = teachers.get(cls["teacher_id"])
+        teacher_name = (teacher["full_name"] if teacher else "—")
+        cards += f"""<div class="card class-card"><h3>{esc(cls["title"])}</h3>
+          <p class="muted">{esc(cls["subject"])} · پایه {esc(cls["grade"])} · دبیر: {esc(teacher_name)}<br>
+          {esc(cls["schedule_text"])} · گروه گالنه: <code dir="ltr">{esc(cls["galene_group"] or cls["slug"])}</code></p>
+          <div class="flex"><a class="btn small" href="/classroom/{cls["id"]}">ورود به کلاس</a>
+          <a class="btn small secondary" href="/classes/{cls["id"]}">مدیریت کلاس</a></div></div>"""
+    create_form = ""
+    if user["role"] in ("admin", "teacher"):
+        teacher_opts = "".join(
+            f'<option value="{t["id"]}"{" selected" if t["id"]==user["id"] else ""}>{esc(t["full_name"] or t["username"])}</option>'
+            for t in db.list_users("teacher"))
+        if user["role"] == "admin":
+            teacher_opts += "".join(
+                f'<option value="{t["id"]}">{esc(t["full_name"] or t["username"])} (مدیر)</option>'
+                for t in db.list_users("admin") if t["id"] != user["id"])
+        create_form = f"""
+        <form method="post" action="/classes" class="card">
+          <h2 style="margin-top:0">ساخت اتاق کلاس جدید</h2>
+          <div class="field-row">
+            <div><label>عنوان کلاس</label><input name="title" required placeholder="مثال: ریاضی هفتم - ساعت ۱"></div>
+            <div><label>دبیر</label><select name="teacher_id">{teacher_opts}</select></div>
+            <div><label>درس</label><input name="subject"></div>
+            <div><label>پایه</label><input name="grade"></div>
+            <div><label>زمان/برنامه کلاس</label><input name="schedule_text" placeholder="شنبه و دوشنبه ۸ تا ۹"></div>
+            <div><label>شناسه گروه گالنه (خالی = خودکار)</label><input name="galene_group" dir="ltr"></div>
+          </div>
+          <label>توضیحات</label><textarea name="description" rows="2"></textarea>
+          <p><button class="btn">ساخت کلاس و اتاق گالنه</button></p>
+        </form>"""
+    content = f"<h1>کلاس‌ها</h1>{flash(query)}{create_form}<div class='grid'>{cards or '<div class=card>کلاسی یافت نشد.</div>'}</div>"
+    return layout(db, user, "کلاس‌ها", content)
+
+
+def class_detail_page(db, user, cls, query):
+    members = class_members(db, cls["id"])
+    member_ids = {m["id"] for m in members}
+    teacher = db.get_user(cls["teacher_id"]) if cls["teacher_id"] else None
+    galene_url = group_url(db.get_settings(), cls)
+    member_rows = "".join(
+        f'<tr><td>{esc(m["full_name"] or m["username"])}</td><td>{esc(m["username"])}</td>'
+        f'<td>{esc(ROLE_LABELS.get(m["role"], m["role"]))}</td><td>{esc(m["student_code"])}</td>'
+        f'<td><form method="post" action="/classes/{cls["id"]}/members/remove">'
+        f'<input type="hidden" name="user_id" value="{m["id"]}"><button class="btn small danger">حذف از کلاس</button></form></td></tr>'
+        for m in members)
+    candidates = [u for u in db.list_users() if u["id"] not in member_ids and u["id"] != cls["teacher_id"]]
+    cand_opts = "".join(f'<option value="{u["id"]}">{esc(u["full_name"] or u["username"])} ({esc(u["username"])} — {esc(ROLE_LABELS.get(u["role"], u["role"]))})</option>' for u in candidates)
+    # today's attendance
+    att_rows = db.conn.execute(
+        "SELECT a.*, u.full_name, u.username, u.role FROM attendance a JOIN users u ON u.id=a.user_id "
+        "WHERE a.class_id=? AND a.date=? ORDER BY u.full_name", (cls["id"], today_str())).fetchall()
+    att_html = "".join(
+        f'<tr><td>{esc(r["full_name"] or r["username"])}</td><td>{esc(r["manual_status"] or "حاضر (آنلاین)")}</td>'
+        f'<td dir="ltr">{esc((r["last_seen"] or "")[11:19])}</td></tr>' for r in att_rows)
+    books = db.conn.execute(
+        "SELECT * FROM books WHERE class_id=? ORDER BY title", (cls["id"],)).fetchall()
+    book_html = "".join(f'<li><a href="/files/books/{b["id"]}">{esc(b["title"])}</a> <span class="muted">({esc(b["kind"])})</span></li>' for b in books)
+    manage = can_manage_class(user, cls)
+    content = f"""
+    <h1>{esc(cls["title"])}</h1>{flash(query)}
+    <div class="card">
+      <p class="muted">{esc(cls["subject"])} · پایه {esc(cls["grade"])} · دبیر: {esc((teacher["full_name"] if teacher else "—") or "")}
+      · {esc(cls["schedule_text"])}</p>
+      <p>{esc(cls["description"])}</p>
+      <div class="flex">
+        <a class="btn" href="/classroom/{cls['id']}">🎥 ورود به صفحه کلاس (تخته + گالنه)</a>
+        <a class="btn secondary" href="{esc(galene_url)}" target="_blank" rel="noopener">باز کردن مستقیم در گالنه</a>
+        <a class="btn secondary" href="/classes/{cls['id']}/attendance.csv">دانلود حضورغیاب امروز (CSV)</a>
+      </div>
+      <p class="muted" dir="ltr" style="text-align:left">Galene group: {esc(cls["galene_group"] or cls["slug"])}</p>
+      {f'<form method="post" action="/classes/{cls["id"]}/sync"><button class="btn secondary">همگام‌سازی اتاق با Galene</button></form>' if manage else ""}
+    </div>
+    <div class="card"><h2>اعضای کلاس ({len(members)})</h2>
+      <table><tr><th>نام</th><th>نام کاربری</th><th>نقش</th><th>کد</th><th></th></tr>{member_rows}</table>
+      {f'''<form method="post" action="/classes/{cls["id"]}/members/add" class="flex" style="margin-top:14px">
+        <select name="user_id" style="max-width:420px">{cand_opts}</select>
+        <button class="btn small">افزودن به کلاس</button></form>''' if manage else ""}
+    </div>
+    <div class="card"><h2>حضور و غیاب امروز</h2>
+      {"<table><tr><th>دانش‌آموز</th><th>وضعیت</th><th>آخرین حضور</th></tr>"+att_html+"</table>" if att_html else '<p class="muted">هنوز برای امروز حضوری ثبت نشده است.</p>'}
+      {'''<form method="post" action="/classes/''' + str(cls["id"]) + '''/attendance/manual" class="flex" style="margin-top:14px">
+        <select name="user_id" style="max-width:300px">''' + "".join(f'<option value="{m["id"]}">{esc(m["full_name"] or m["username"])}</option>' for m in members) + '''</select>
+        <select name="status" style="max-width:180px"><option>حاضر</option><option>غایب</option><option>دیر آمده</option><option>مرخصی</option></select>
+        <button class="btn small secondary">ثبت دستی وضعیت</button></form>''' if manage else ""}
+    </div>
+    <div class="card"><h2>کتاب‌های این کلاس</h2><ul>{book_html or '<li class="muted">کتابی برای این کلاس در بانک کتاب ثبت نشده است.</li>'}</ul>
+    <a href="/books">مشاهده بانک کتاب</a></div>"""
+    return layout(db, user, cls["title"], content)
+
+
+def classroom_page(db, user, cls):
+    s = db.get_settings()
+    ensure_whiteboard(db, cls["id"])
+    wb = db.conn.execute("SELECT * FROM whiteboards WHERE class_id=?", (cls["id"],)).fetchone()
+    bg_book = db.conn.execute("SELECT * FROM books WHERE id=?", (wb["background_book_id"],)).fetchone() if wb and wb["background_book_id"] else None
+    can_draw = can_manage_class(user, cls) or (s.get("allow_student_draw") == "1" and user["role"] == "student")
+    galene_url = group_url(s, cls)
+    books = [b for b in db.conn.execute("SELECT * FROM books ORDER BY title").fetchall()
+             if book_visible_to(b, user, db)]
+    book_opts = '<option value="">— تخته خالی —</option>' + "".join(
+        f'<option value="{b["id"]}"{" selected" if bg_book and bg_book["id"]==b["id"] else ""}>{esc(b["title"])} ({esc(b["kind"])})</option>' for b in books)
+    board_tools = ""
+    if s.get("whiteboard_enabled") == "1":
+        tools_inner = ""
+        if can_manage_class(user, cls):
+            tools_inner = f"""
+            <select id="backgroundBook" style="max-width:320px">{book_opts}</select>
+            <button class="btn small" id="setBackground" type="button">قرار دادن روی تخته</button>"""
+        if can_draw:
+            tools_inner += """
+            <button class="btn small secondary" id="toggleDraw" type="button">🖱️ تعامل با فایل (اسکرول PDF / کنترل فیلم)</button>
+            <label style="margin:0">رنگ قلم</label><input type="color" id="brushColor" value="#dc2626">
+            <label style="margin:0">ضخامت</label><input type="number" id="brushSize" value="3" min="1" max="12" style="width:64px">
+            <button class="btn small danger" id="clearBoard" type="button">پاک کردن تخته</button>"""
+        board_tools = f"""
+        <div class="card"><h2>تخته تعاملی</h2>
+          <p class="muted">کتاب درسی/PDF/عکس/فیلم را انتخاب کنید تا برای همه روی تخته بیاید؛
+          با قلم روی آن بنویسید — نوشته‌ها لحظه‌ای برای دانش‌آموزان به‌روز می‌شود.</p>
+          <div class="board-tools">{tools_inner}</div>
+          <div class="board-wrap" id="boardWrap" data-class-id="{cls['id']}" data-can-draw="{1 if can_draw else 0}">
+            <div class="board-bg" id="boardBg">{book_background_html(db, bg_book)}</div>
+            <canvas id="boardCanvas" style="pointer-events:{'auto' if can_draw else 'none'}"></canvas>
+          </div>
+        </div>"""
+    extra = (f'<meta name="class-id" content="{cls["id"]}">'
+             f'<meta name="heartbeat-seconds" content="{esc(s.get("heartbeat_seconds","15"))}">')
+    content = f"""
+    <h1>{esc(cls["title"])} — صفحه کلاس زنده</h1>
+    <div class="classroom-grid">
+      <div>
+        <div class="card">
+          <div class="flex">
+            <a class="btn" href="{esc(galene_url)}" target="_blank" rel="noopener">🎥 ورود به کلاس آنلاین (Galene)</a>
+            <span class="muted">ورود با همان حساب پورتال انجام می‌شود (SSO)؛ رمز دوم لازم نیست.</span>
+          </div>
+          <p class="muted">اگر گالنه روی همین سرور نصب شده ولی هنوز در دسترس نیست، راهنمای نصب در README را ببینید.
+          تخته و حضورغیاب پورتال همین‌جا کار می‌کند.</p>
+        </div>
+        {board_tools}
+      </div>
+      <div class="card"><h2 style="margin-top:0">حضور لحظه‌ای</h2>
+        <p class="muted">با باز بودن این صفحه، حضور شما ثبت و هر چند ثانیه به‌روز می‌شود.</p>
+        <div id="presence-list">در حال دریافت…</div>
+      </div>
+    </div>"""
+    scripts = ('<script src="/static/app.js" defer></script>'
+               '<script src="/static/whiteboard.js" defer></script>') if s.get("whiteboard_enabled") == "1" \
+        else '<script src="/static/app.js" defer></script>'
+    return layout(db, user, "کلاس زنده", content + scripts, s, extra_head=extra)
+
+
+def books_page(db, user, query):
+    all_books = db.conn.execute(
+        "SELECT b.*, c.title class_title FROM books b LEFT JOIN classes c ON c.id=b.class_id ORDER BY b.created_at DESC"
+    ).fetchall()
+    visible = [b for b in all_books if book_visible_to(b, user, db)]
+    rows = "".join(
+        f'<tr><td><a href="/files/books/{b["id"]}">{esc(b["title"])}</a></td><td>{esc(b["subject"])}</td>'
+        f'<td>{esc(b["grade"])}</td><td>{esc(b["author"])}</td><td><span class="badge">{esc(b["kind"])}</span></td>'
+        f'<td>{esc(b["class_title"] or "بانک عمومی")}</td></tr>' for b in visible)
+    upload_form = ""
+    if user["role"] in ("admin", "teacher"):
+        class_opts = '<option value="">— بانک عمومی (همه کلاس‌ها) —</option>' + "".join(
+            f'<option value="{c["id"]}">{esc(c["title"])}</option>' for c in visible_classes(db, user))
+        upload_form = f"""
+        <form method="post" action="/books/upload" enctype="multipart/form-data" class="card">
+          <h2 style="margin-top:0">افزودن کتاب/فایل به بانک کتاب</h2>
+          <div class="field-row">
+            <div><label>عنوان کتاب</label><input name="title" required></div>
+            <div><label>فایل (PDF، عکس، فیلم)</label><input type="file" name="book_file" accept=".pdf,.mp4,.webm,.mov,.mkv,.jpg,.jpeg,.png,.webp,.gif" required></div>
+            <div><label>درس</label><input name="subject"></div>
+            <div><label>پایه</label><input name="grade"></div>
+            <div><label>پدیدآورنده</label><input name="author"></div>
+            <div><label>اختصاص به کلاس</label><select name="class_id">{class_opts}</select></div>
+          </div>
+          <label>توضیحات</label><textarea name="description" rows="2"></textarea>
+          <p><button class="btn">آپلود در بانک کتاب</button></p>
+        </form>"""
+    content = f"""<h1>بانک کتاب و منابع تدریس</h1>{flash(query)}{upload_form}
+    <div class="card"><table><tr><th>عنوان</th><th>درس</th><th>پایه</th><th>پدیدآورنده</th><th>نوع</th><th>کلاس</th></tr>
+    {rows or '<tr><td colspan="6" class="muted">هنوز کتابی ثبت نشده است.</td></tr>'}</table></div>
+    <p class="muted">از صفحه کلاس زنده می‌توانید هر کتابی را روی تخته تعاملی قرار دهید تا دانش‌آموزان همان صفحه را ببینند و دبیر روی آن تدریس کند.</p>"""
+    return layout(db, user, "بانک کتاب", content)
+
+
+def recordings_page(db, user, query):
+    rows = db.conn.execute(
+        "SELECT r.*, c.title class_title FROM recordings r LEFT JOIN classes c ON c.id=r.class_id "
+        "ORDER BY r.scheduled_at DESC, r.id DESC").fetchall()
+    status_label = {"scheduled": "در صف (زمان‌بندی‌شده)", "rendering": "در حال رندر",
+                    "done": "آماده", "failed": "ناموفق", "cancelled": "لغوشده"}
+    body = ""
+    for r in rows:
+        badge_cls = {"scheduled": "wait", "rendering": "wait", "done": "on", "failed": "off", "cancelled": "off"}.get(r["status"], "")
+        remaining = ""
+        if r["status"] == "scheduled":
+            sched = r["scheduled_at"] or ""
+            remaining = f'<br><span class="muted">رندر از: {esc(sched[11:16])} ({esc(sched[:10])})</span>'
+        out = f'<a href="/recording-output/{r["id"]}">{esc(os.path.basename(r["output_path"] or ""))}</a>' if r["status"] == "done" and r["output_path"] else ""
+        cancel = (f'<form method="post" action="/recordings/{r["id"]}/cancel"><button class="btn small danger">لغو</button></form>'
+                  if r["status"] == "scheduled" else "")
+        log_html = ""
+        if r["log"]:
+            log_html = ('<details><summary>لاگ</summary><pre class="log">'
+                        + esc(r["log"]) + "</pre></details>")
+        body += (f'<tr><td>{esc(r["title"])}</td><td>{esc(r["class_title"] or "—")}</td>'
+                 f'<td><span class="badge {badge_cls}">{esc(status_label.get(r["status"], r["status"]))}</span>{remaining}</td>'
+                 f'<td>{out}</td><td>{cancel}{log_html}</td></tr>')
+    s = db.get_settings()
+    content = f"""
+    <h1>ضبط کلاس‌ها و صف رندر با تأخیر</h1>{flash(query)}
+    <div class="alert warn">تنظیم فعلی: رندر هر ضبط <b>{esc(s.get("recording_delay_minutes"))} دقیقه</b> بعد از پایان کلاس
+    به صف می‌رود{(" و فقط در بازه کم‌ترافیک " + esc(s.get("recording_offpeak_start")) + " تا " + esc(s.get("recording_offpeak_end"))) if s.get("recording_offpeak_start") else ""}؛
+    حداکثر یک رندر هم‌زمان و با اولویت پایین CPU اجرا می‌شود تا کلاس‌های زنده کند نشوند.
+    این تنظیمات را مدیر از «تنظیمات و برندینگ» تغییر می‌دهد.</div>
+    <form method="post" action="/recordings/queue" class="card">
+      <h2 style="margin-top:0">ثبت دستی ضبط برای رندر</h2>
+      <div class="field-row">
+        <div><label>عنوان</label><input name="title" required placeholder="ضبط ریاضی - فصل ۲"></div>
+        <div><label>مسیر فایل ضبط روی سرور (Galene recordings)</label><input name="source_path" required dir="ltr" placeholder="/var/galene/recordings/math7/file.webm"></div>
+        <div><label>کلاس</label><select name="class_id"><option value="">—</option>
+        {''.join(f'<option value="{c["id"]}">{esc(c["title"])}</option>' for c in visible_classes(db, user))}</select></div>
+      </div>
+      <p><button class="btn">افزودن به صف رندر با تأخیر</button></p>
+    </form>
+    <form method="post" action="/recordings/scan" style="margin-bottom:14px">
+      <button class="btn secondary">اسکن پوشه ضبط‌های گالنه و افزودن فایل‌های جدید</button>
+      <span class="muted">پوشه پیش‌فرض: galene/recordings (با GALENE_RECORDINGS_DIR قابل تغییر است)</span>
+    </form>
+    <div class="card"><table><tr><th>عنوان</th><th>کلاس</th><th>وضعیت</th><th>خروجی</th><th></th></tr>
+    {body or '<tr><td colspan="5" class="muted">هنوز ضبطی در صف نیست.</td></tr>'}</table></div>"""
+    return layout(db, user, "ضبط و رندر", content)
+
+
+def profile_page(db, user, query):
+    content = f"""
+    <h1>حساب من</h1>{flash(query)}
+    <div class="card"><p><b>{esc(user["full_name"] or user["username"])}</b> · {esc(user["username"])}
+    · {esc(ROLE_LABELS.get(user["role"], user["role"]))}</p>
+    <form method="post" action="/profile/password">
+      <label>رمز فعلی</label><input type="password" name="current" required>
+      <label>رمز جدید</label><input type="password" name="new_password" required>
+      <p><button class="btn">تغییر رمز عبور</button></p>
+    </form></div>"""
+    return layout(db, user, "حساب من", content)
+
+
+# --------------------------------------------------------------------------
+# HTTP handler
+# --------------------------------------------------------------------------
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "SchoolPortal/1.0"
+
+    def log_message(self, fmt, *args):  # quieter logs
+        sys.stderr.write("[portal] %s - %s\n" % (self.address_string(), fmt % args))
+
+    # -- plumbing ---------------------------------------------------------
+    @property
+    def db(self) -> DB:
+        return DB_INSTANCE
+
+    def send_html(self, text, status=200):
+        data = text.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def send_json(self, obj, status=200):
+        data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def redirect(self, location):
+        self.send_response(302)
+        self.send_header("Location", location)
+        self.end_headers()
+
+    def current_user(self):
+        cookie = self.headers.get("Cookie", "")
+        token = ""
+        for part in cookie.split(";"):
+            part = part.strip()
+            if part.startswith("session="):
+                token = part[len("session="):]
+        return self.db.user_for_session(token) if token else None
+
+    def require(self, path):
+        user = self.current_user()
+        if user is None:
+            self.redirect(f"/login?next={urllib.parse.quote(path)}")
+            return None
+        return user
+
+    def read_body(self) -> bytes:
+        length = int(self.headers.get("Content-Length") or 0)
+        return self.rfile.read(length) if length else b""
+
+    def form_fields(self):
+        body = self.read_body()
+        parsed = urllib.parse.parse_qs(body.decode("utf-8", "replace"))
+        return {k: v[0] for k, v in parsed.items()}
+
+    def forbidden(self):
+        self.send_html(layout(self.db, self.current_user(), "دسترسی ندارید",
+                              '<div class="card"><h1>دسترسی ندارید</h1><p>این بخش برای نقش شما مجاز نیست.</p></div>'), 403)
+
+    # -- GET --------------------------------------------------------------
+    def do_GET(self):
+        with LOCK:
+            try:
+                self.route_get()
+            except BrokenPipeError:
+                pass
+            except Exception:
+                traceback.print_exc()
+                try:
+                    self.send_html("<h1>خطای سرور</h1><p>لطفاً چند لحظه دیگر تلاش کنید.</p>", 500)
+                except Exception:
+                    pass
+
+    def do_POST(self):
+        with LOCK:
+            try:
+                self.route_post()
+            except BrokenPipeError:
+                pass
+            except Exception:
+                traceback.print_exc()
+                try:
+                    self.send_html("<h1>خطای سرور</h1>", 500)
+                except Exception:
+                    pass
+
+    def route_get(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path, query = parsed.path, urllib.parse.parse_qs(parsed.query)
+        db = self.db
+
+        if path == "/healthz":
+            return self.send_json({"ok": True})
+
+        if path.startswith("/static/"):
+            name = os.path.basename(path)
+            full = os.path.join(STATIC_DIR, name)
+            if os.path.isfile(full):
+                ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
+                data = open(full, "rb").read()
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "public, max-age=3600")
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            return self.send_html("یافت نشد", 404)
+
+        if path == "/samples/students.csv":
+            sample = os.path.join(BASE_DIR, "samples", "students.csv")
+            if os.path.isfile(sample):
+                data = open(sample, "rb").read()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/csv; charset=utf-8")
+                self.send_header("Content-Disposition", 'attachment; filename="students.csv"')
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            return self.send_html("یافت نشد", 404)
+
+        m = re.match(r"^/files/books/(\d+)$", path)
+        if m:
+            user = self.require(path)
+            if not user:
+                return
+            book = db.conn.execute("SELECT * FROM books WHERE id=?", (int(m.group(1)),)).fetchone()
+            if not book or not book_visible_to(book, user, db):
+                return self.send_html("یافت نشد", 404)
+            full = os.path.join(UPLOADS_DIR, book["stored_name"])
+            if not os.path.isfile(full):
+                return self.send_html("فایل روی سرور نیست", 404)
+            ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
+            data = open(full, "rb").read()
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Content-Disposition", f'inline; filename="{book["original_name"]}"')
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        m = re.match(r"^/recording-output/(\d+)$", path)
+        if m:
+            user = self.require(path)
+            if not user:
+                return
+            if user["role"] == "student":
+                return self.forbidden()
+            rec = db.conn.execute("SELECT * FROM recordings WHERE id=?", (int(m.group(1)),)).fetchone()
+            if not rec or not rec["output_path"] or not os.path.isfile(rec["output_path"]):
+                return self.send_html("فایل خروجی یافت نشد", 404)
+            data = open(rec["output_path"], "rb").read()
+            self.send_response(200)
+            self.send_header("Content-Type", mimetypes.guess_type(rec["output_path"])[0] or "video/webm")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        if path == "/":
+            if self.current_user():
+                return self.redirect("/dashboard")
+            return self.send_html(landing_page(db))
+
+        if path == "/login":
+            if self.current_user():
+                nxt = query.get("next", ["/dashboard"])[0]
+                return self.redirect(nxt if nxt.startswith("/") else "/dashboard")
+            return self.send_html(login_page(db, query))
+
+        if path == "/logout":
+            cookie = self.headers.get("Cookie", "")
+            for part in cookie.split(";"):
+                part = part.strip()
+                if part.startswith("session="):
+                    db.delete_session(part[len("session="):])
+            self.send_response(302)
+            self.send_header("Location", "/")
+            self.send_header("Set-Cookie", "session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")
+            self.end_headers()
+            return
+
+        if path == "/dashboard":
+            user = self.require(path)
+            if not user:
+                return
+            return self.send_html(dashboard_page(db, user))
+
+        if path == "/profile":
+            user = self.require(path)
+            if not user:
+                return
+            return self.send_html(profile_page(db, user, query))
+
+        if path in ("/admin/settings", "/admin/users", "/admin/import"):
+            user = self.require(path)
+            if not user:
+                return
+            if user["role"] != "admin":
+                return self.forbidden()
+            if path == "/admin/settings":
+                return self.send_html(settings_page(db, user, query))
+            if path == "/admin/users":
+                return self.send_html(users_page(db, user, query))
+            return self.send_html(import_page(db, user, query))
+
+        if path == "/classes":
+            user = self.require(path)
+            if not user:
+                return
+            return self.send_html(classes_page(db, user, query))
+
+        m = re.match(r"^/classes/(\d+)/attendance\.csv$", path)
+        if m:
+            user = self.require(path)
+            if not user:
+                return
+            cls = get_class(db, int(m.group(1)))
+            if not can_enter_class(user, cls):
+                return self.forbidden()
+            rows = db.conn.execute(
+                "SELECT u.full_name,u.username,u.student_code,a.first_seen,a.last_seen,a.manual_status "
+                "FROM users u LEFT JOIN class_members m ON m.user_id=u.id "
+                "LEFT JOIN attendance a ON a.user_id=u.id AND a.class_id=? AND a.date=? "
+                "WHERE m.class_id=? ORDER BY u.full_name", (cls["id"], today_str(), cls["id"])).fetchall()
+            out = io.StringIO()
+            w = csv.writer(out)
+            w.writerow(["نام", "نام کاربری", "کد دانش‌آموزی", "اولین حضور", "آخرین حضور", "وضعیت دستی"])
+            for r in rows:
+                w.writerow([r["full_name"] or r["username"], r["username"], r["student_code"],
+                            r["first_seen"] or "", r["last_seen"] or "", r["manual_status"] or ""])
+            data = b"\xef\xbb\xbf" + out.getvalue().encode("utf-8")  # BOM for Excel
+            self.send_response(200)
+            self.send_header("Content-Type", "text/csv; charset=utf-8")
+            self.send_header("Content-Disposition", f'attachment; filename="attendance-{cls["id"]}.csv"')
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        m = re.match(r"^/classes/(\d+)$", path)
+        if m:
+            user = self.require(path)
+            if not user:
+                return
+            cls = get_class(db, int(m.group(1)))
+            if not can_enter_class(user, cls):
+                return self.forbidden()
+            return self.send_html(class_detail_page(db, user, cls, query))
+
+        m = re.match(r"^/classroom/(\d+)$", path)
+        if m:
+            user = self.require(path)
+            if not user:
+                return
+            cls = get_class(db, int(m.group(1)))
+            if not can_enter_class(user, cls):
+                return self.forbidden()
+            return self.send_html(classroom_page(db, user, cls))
+
+        m = re.match(r"^/galene-auth/([^/]+)$", path)
+        if m:
+            slug = urllib.parse.unquote(m.group(1))
+            user = self.require(path)
+            if not user:
+                return
+            cls = db.conn.execute(
+                "SELECT * FROM classes WHERE slug=? OR galene_group=?", (slug, slug)).fetchone()
+            if not cls or not can_enter_class(user, cls):
+                return self.forbidden()
+            settings = db.get_settings()
+            secret = get_or_create_secret(db)
+            audience = group_url(settings, cls)
+            token = make_jwt(secret, settings.get("galene_jwt_kid") or "school-portal-1",
+                             user["username"], audience,
+                             permissions_for_role(user["role"]),
+                             issuer=settings.get("portal_public_url") or "school-portal")
+            join_url = audience + ("&" if "?" in audience else "?") + \
+                f"token={urllib.parse.quote(token)}&username={urllib.parse.quote(user['username'])}"
+            return self.redirect(join_url)
+
+        if path == "/books":
+            user = self.require(path)
+            if not user:
+                return
+            return self.send_html(books_page(db, user, query))
+
+        if path == "/recordings":
+            user = self.require(path)
+            if not user:
+                return
+            if user["role"] == "student":
+                return self.forbidden()
+            return self.send_html(recordings_page(db, user, query))
+
+        m = re.match(r"^/api/classes/(\d+)/presence$", path)
+        if m:
+            user = self.require(path)
+            if not user:
+                return
+            cls = get_class(db, int(m.group(1)))
+            if not can_enter_class(user, cls):
+                return self.send_json({"error": "forbidden"}, 403)
+            members = class_members(db, cls["id"])
+            everyone = list(members)
+            if cls["teacher_id"]:
+                t = db.get_user(cls["teacher_id"])
+                if t and t["id"] not in {m["id"] for m in everyone}:
+                    everyone.append(t)
+            att = {r["user_id"]: r for r in db.conn.execute(
+                "SELECT * FROM attendance WHERE class_id=? AND date=?", (cls["id"], today_str())).fetchall()}
+            cutoff = (datetime.now().astimezone().timestamp() - 90)
+            out_members = []
+            for member in everyone:
+                a = att.get(member["id"])
+                online = False
+                if a and a["last_seen"]:
+                    try:
+                        online = datetime.fromisoformat(a["last_seen"]).timestamp() >= cutoff
+                    except Exception:
+                        online = False
+                out_members.append({
+                    "username": member["username"], "full_name": member["full_name"] or member["username"],
+                    "role": member["role"], "role_label": ROLE_LABELS.get(member["role"], member["role"]),
+                    "online": online,
+                    "status": (a["manual_status"] if a and a["manual_status"] else ("آنلاین" if online else "")),
+                })
+            return self.send_json({"members": out_members})
+
+        m = re.match(r"^/api/classes/(\d+)/whiteboard$", path)
+        if m:
+            user = self.require(path)
+            if not user:
+                return
+            cls = get_class(db, int(m.group(1)))
+            if not can_enter_class(user, cls):
+                return self.send_json({"error": "forbidden"}, 403)
+            ensure_whiteboard(db, cls["id"])
+            wb = db.conn.execute("SELECT * FROM whiteboards WHERE class_id=?", (cls["id"],)).fetchone()
+            book = db.conn.execute("SELECT * FROM books WHERE id=?", (wb["background_book_id"],)).fetchone() if wb["background_book_id"] else None
+            try:
+                strokes = json.loads(wb["strokes_json"] or "[]")
+            except Exception:
+                strokes = []
+            return self.send_json({
+                "background_book_id": wb["background_book_id"],
+                "background_html": book_background_html(db, book),
+                "strokes": strokes,
+                "version": (wb["updated_at"] or "") + ":" + str(len(strokes)),
+            })
+
+        return self.send_html(layout(db, self.current_user(), "یافت نشد",
+                                     '<div class="card"><h1>صفحه پیدا نشد</h1></div>'), 404)
+
+    # -- POST -------------------------------------------------------------
+    def route_post(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        db = self.db
+
+        if path == "/login":
+            form = self.form_fields()
+            user = db.get_user_by_username(form.get("username", ""))
+            nxt = form.get("next") or "/dashboard"
+            if not nxt.startswith("/") or nxt.startswith("//"):
+                nxt = "/dashboard"
+            if user and user["is_active"] and verify_password(form.get("password", ""), user["password_hash"]):
+                token = db.create_session(user["id"])
+                self.send_response(302)
+                self.send_header("Location", nxt)
+                self.send_header("Set-Cookie", f"session={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={12*3600}")
+                self.end_headers()
+                return
+            return self.redirect("/login?err=" + urllib.parse.quote("نام کاربری یا رمز عبور اشتباه است")
+                                 + f"&next={urllib.parse.quote(nxt)}")
+
+        user = self.require(path)
+        if not user:
+            return
+
+        if path == "/profile/password":
+            form = self.form_fields()
+            fresh = db.get_user(user["id"])
+            if not verify_password(form.get("current", ""), fresh["password_hash"]):
+                return self.redirect("/profile?err=" + urllib.parse.quote("رمز فعلی اشتباه است"))
+            from portal.db import hash_password
+            db.execute("UPDATE users SET password_hash=? WHERE id=?",
+                       (hash_password(form.get("new_password", "")), user["id"]))
+            return self.redirect("/profile?msg=" + urllib.parse.quote("رمز عبور تغییر کرد"))
+
+        if path == "/admin/settings":
+            if user["role"] != "admin":
+                return self.forbidden()
+            form = self.form_fields()
+            # colour fields come back as #rrggbb; keep them sane
+            db.set_settings(form)
+            return self.redirect("/admin/settings?msg=" + urllib.parse.quote("تنظیمات ذخیره شد"))
+
+        if path == "/admin/users/create":
+            if user["role"] != "admin":
+                return self.forbidden()
+            form = self.form_fields()
+            try:
+                db.create_user(form.get("username", ""), form.get("password", ""),
+                               form.get("role", "student"), form.get("full_name", ""),
+                               form.get("student_code", ""), form.get("phone", ""),
+                               form.get("class_label", ""))
+                return self.redirect("/admin/users?msg=" + urllib.parse.quote("کاربر افزوده شد"))
+            except Exception as exc:
+                return self.redirect("/admin/users?err=" + urllib.parse.quote(f"خطا: {exc}"))
+
+        m = re.match(r"^/admin/users/(\d+)/toggle$", path)
+        if m:
+            if user["role"] != "admin":
+                return self.forbidden()
+            db.execute("UPDATE users SET is_active=1-is_active WHERE id=?", (int(m.group(1)),))
+            return self.redirect("/admin/users")
+
+        if path == "/admin/import":
+            if user["role"] != "admin":
+                return self.forbidden()
+            body = self.read_body()
+            fields, files = parse_multipart(body, self.headers.get("Content-Type", ""))
+            f = files.get("students_file")
+            if not f or not f["data"]:
+                return self.redirect("/admin/import?err=" + urllib.parse.quote("فایلی انتخاب نشده است"))
+            try:
+                rows = parse_spreadsheet(f["data"], f["filename"])
+                records, _mapping = rows_to_dicts(rows)
+                if not records:
+                    return self.redirect("/admin/import?err=" + urllib.parse.quote("فایل ردیفی ندارد یا ستون‌ها شناخته نشدند"))
+                stats = import_student_records(db, records, fields.get("default_class", ""))
+                return self.redirect("/admin/import?msg=" + urllib.parse.quote(
+                    f"ایمپورت انجام شد: ایجاد {stats['created']}، به‌روزرسانی {stats['updated']}، "
+                    f"کلاس جدید {stats['classes_created']}، عضویت {stats['enrolled']}"))
+            except Exception as exc:
+                return self.redirect("/admin/import?err=" + urllib.parse.quote(f"خطا در خواندن فایل: {exc}"))
+
+        if path == "/classes":
+            if user["role"] not in ("admin", "teacher"):
+                return self.forbidden()
+            form = self.form_fields()
+            title = form.get("title", "").strip()
+            if not title:
+                return self.redirect("/classes?err=" + urllib.parse.quote("عنوان کلاس الزامی است"))
+            teacher_id = int(form.get("teacher_id") or user["id"])
+            if user["role"] == "teacher":
+                teacher_id = user["id"]
+            galene_group = slugify_ascii(form.get("galene_group", ""), "")
+            slug = unique_slug(db, galene_group or f"{title} {form.get('subject','')} {form.get('grade','')}")
+            if not galene_group:
+                galene_group = slug
+            cur = db.execute(
+                "INSERT INTO classes(title,slug,subject,grade,teacher_id,schedule_text,description,galene_group,created_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?)",
+                (title, slug, form.get("subject", ""), form.get("grade", ""), teacher_id,
+                 form.get("schedule_text", ""), form.get("description", ""), galene_group, now_iso()))
+            class_id = cur.lastrowid
+            ensure_whiteboard(db, class_id)
+            cls = get_class(db, class_id)
+            sync_class_to_galene(db, cls)
+            return self.redirect(f"/classes/{class_id}?msg=" + urllib.parse.quote("کلاس و اتاق گالنه ساخته شد"))
+
+        m = re.match(r"^/classes/(\d+)/sync$", path)
+        if m:
+            cls = get_class(db, int(m.group(1)))
+            if not can_manage_class(user, cls):
+                return self.forbidden()
+            result = sync_class_to_galene(db, cls)
+            key = "msg" if result["ok"] else "err"
+            return self.redirect(f"/classes/{cls['id']}?{key}=" + urllib.parse.quote(result["message"]))
+
+        m = re.match(r"^/classes/(\d+)/members/(add|remove)$", path)
+        if m:
+            cls = get_class(db, int(m.group(1)))
+            if not can_manage_class(user, cls):
+                return self.forbidden()
+            form = self.form_fields()
+            uid = int(form.get("user_id") or 0)
+            if m.group(2) == "add" and uid:
+                db.execute("INSERT OR IGNORE INTO class_members(class_id,user_id) VALUES(?,?)", (cls["id"], uid))
+            elif m.group(2) == "remove":
+                db.execute("DELETE FROM class_members WHERE class_id=? AND user_id=?", (cls["id"], uid))
+            return self.redirect(f"/classes/{cls['id']}")
+
+        m = re.match(r"^/classes/(\d+)/attendance/manual$", path)
+        if m:
+            cls = get_class(db, int(m.group(1)))
+            if not can_manage_class(user, cls):
+                return self.forbidden()
+            form = self.form_fields()
+            status = form.get("status", "")
+            if status in ("حاضر", "غایب", "دیر آمده", "مرخصی"):
+                db.execute(
+                    "INSERT INTO attendance(class_id,user_id,date,manual_status) VALUES(?,?,?,?) "
+                    "ON CONFLICT(class_id,user_id,date) DO UPDATE SET manual_status=excluded.manual_status",
+                    (cls["id"], int(form.get("user_id") or 0), today_str(), status))
+            return self.redirect(f"/classes/{cls['id']}")
+
+        if path == "/books/upload":
+            if user["role"] not in ("admin", "teacher"):
+                return self.forbidden()
+            body = self.read_body()
+            fields, files = parse_multipart(body, self.headers.get("Content-Type", ""))
+            f = files.get("book_file")
+            if not f or not f["data"]:
+                return self.redirect("/books?err=" + urllib.parse.quote("فایلی انتخاب نشده است"))
+            kind = kind_for_filename(f["filename"])
+            if kind is None:
+                return self.redirect("/books?err=" + urllib.parse.quote("نوع فایل مجاز نیست (PDF/عکس/فیلم)"))
+            max_bytes = int(db.get_settings().get("max_upload_mb") or 200) * 1024 * 1024
+            if len(f["data"]) > max_bytes:
+                return self.redirect("/books?err=" + urllib.parse.quote("حجم فایل بیشتر از حد مجاز تنظیمات است"))
+            os.makedirs(UPLOADS_DIR, exist_ok=True)
+            ext = os.path.splitext(f["filename"].lower())[1]
+            stored = f"{secrets.token_hex(12)}{ext}"
+            with open(os.path.join(UPLOADS_DIR, stored), "wb") as fh:
+                fh.write(f["data"])
+            class_id = fields.get("class_id") or None
+            db.execute(
+                "INSERT INTO books(title,subject,grade,author,description,kind,original_name,stored_name,size,class_id,uploaded_by,created_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                (fields.get("title") or f["filename"], fields.get("subject", ""), fields.get("grade", ""),
+                 fields.get("author", ""), fields.get("description", ""), kind, f["filename"],
+                 stored, len(f["data"]), int(class_id) if class_id else None, user["id"], now_iso()))
+            return self.redirect("/books?msg=" + urllib.parse.quote("کتاب به بانک کتاب افزوده شد"))
+
+        if path == "/recordings/queue":
+            if user["role"] == "student":
+                return self.forbidden()
+            form = self.form_fields()
+            class_id = form.get("class_id") or None
+            queue_recording(db, title=form.get("title", "ضبط کلاس"),
+                            source_path=form.get("source_path", ""),
+                            class_id=int(class_id) if class_id else None, created_by=user["id"])
+            return self.redirect("/recordings?msg=" + urllib.parse.quote("ضبط به صف رندر با تأخیر افزوده شد"))
+
+        if path == "/recordings/scan":
+            if user["role"] != "admin":
+                return self.forbidden()
+            root = os.environ.get("GALENE_RECORDINGS_DIR", os.path.join(BASE_DIR, "galene", "recordings"))
+            added = 0
+            if os.path.isdir(root):
+                existing = {r["source_path"] for r in db.conn.execute("SELECT source_path FROM recordings").fetchall()}
+                for dirpath, _dirs, filenames in os.walk(root):
+                    parent = os.path.basename(dirpath)
+                    cls = db.conn.execute(
+                        "SELECT * FROM classes WHERE slug=? OR galene_group=?", (parent, parent)).fetchone()
+                    for fn in sorted(filenames):
+                        full = os.path.join(dirpath, fn)
+                        if os.path.splitext(fn.lower())[1] in RECORDING_EXTS and full not in existing:
+                            queue_recording(db, title=fn, source_path=full,
+                                            class_id=cls["id"] if cls else None, created_by=user["id"])
+                            added += 1
+            return self.redirect("/recordings?msg=" + urllib.parse.quote(f"{added} فایل ضبط جدید به صف رندر (با تأخیر) افزوده شد"))
+
+        m = re.match(r"^/recordings/(\d+)/cancel$", path)
+        if m:
+            if user["role"] == "student":
+                return self.forbidden()
+            db.execute("UPDATE recordings SET status='cancelled' WHERE id=? AND status='scheduled'", (int(m.group(1)),))
+            return self.redirect("/recordings")
+
+        # ---- APIs -------------------------------------------------------
+        m = re.match(r"^/api/classes/(\d+)/heartbeat$", path)
+        if m:
+            cls = get_class(db, int(m.group(1)))
+            if not can_enter_class(user, cls):
+                return self.send_json({"error": "forbidden"}, 403)
+            self.read_body()
+            stamp = now_iso()
+            db.execute(
+                "INSERT INTO attendance(class_id,user_id,date,first_seen,last_seen) VALUES(?,?,?,?,?) "
+                "ON CONFLICT(class_id,user_id,date) DO UPDATE SET last_seen=excluded.last_seen, "
+                "first_seen=CASE WHEN attendance.first_seen='' THEN excluded.first_seen ELSE attendance.first_seen END",
+                (cls["id"], user["id"], today_str(), stamp, stamp))
+            return self.send_json({"ok": True, "now": stamp})
+
+        m = re.match(r"^/api/classes/(\d+)/whiteboard/stroke$", path)
+        if m:
+            settings = db.get_settings()
+            cls = get_class(db, int(m.group(1)))
+            can_draw = can_manage_class(user, cls) or (settings.get("allow_student_draw") == "1")
+            if not can_enter_class(user, cls) or not can_draw:
+                return self.send_json({"error": "forbidden"}, 403)
+            try:
+                stroke = json.loads(self.read_body().decode("utf-8") or "{}")
+            except Exception:
+                return self.send_json({"error": "bad json"}, 400)
+            points = stroke.get("points") or []
+            if not isinstance(points, list) or len(points) < 2:
+                return self.send_json({"error": "points"}, 400)
+            clean_points = []
+            for p in points[:500]:
+                try:
+                    clean_points.append([max(0, min(1000, int(p[0]))), max(0, min(1000, int(p[1])))])
+                except Exception:
+                    continue
+            clean = {"color": str(stroke.get("color", "#dc2626"))[:16],
+                     "width": max(1, min(12, int(stroke.get("width", 3)))),
+                     "points": clean_points}
+            ensure_whiteboard(db, cls["id"])
+            wb = db.conn.execute("SELECT strokes_json FROM whiteboards WHERE class_id=?", (cls["id"],)).fetchone()
+            try:
+                strokes = json.loads(wb["strokes_json"] or "[]")
+            except Exception:
+                strokes = []
+            strokes.append(clean)
+            if len(strokes) > 2000:
+                strokes = strokes[-2000:]
+            db.execute("UPDATE whiteboards SET strokes_json=?, updated_at=?, updated_by=? WHERE class_id=?",
+                       (json.dumps(strokes), now_iso(), user["id"], cls["id"]))
+            return self.send_json({"ok": True, "count": len(strokes)})
+
+        m = re.match(r"^/api/classes/(\d+)/whiteboard/clear$", path)
+        if m:
+            cls = get_class(db, int(m.group(1)))
+            if not can_manage_class(user, cls):
+                return self.send_json({"error": "forbidden"}, 403)
+            self.read_body()
+            ensure_whiteboard(db, cls["id"])
+            db.execute("UPDATE whiteboards SET strokes_json='[]', updated_at=?, updated_by=? WHERE class_id=?",
+                       (now_iso(), user["id"], cls["id"]))
+            return self.send_json({"ok": True})
+
+        m = re.match(r"^/api/classes/(\d+)/whiteboard/background$", path)
+        if m:
+            cls = get_class(db, int(m.group(1)))
+            if not can_manage_class(user, cls):
+                return self.send_json({"error": "forbidden"}, 403)
+            try:
+                payload = json.loads(self.read_body().decode("utf-8") or "{}")
+            except Exception:
+                payload = {}
+            book_id = payload.get("book_id")
+            ensure_whiteboard(db, cls["id"])
+            if book_id:
+                book = db.conn.execute("SELECT * FROM books WHERE id=?", (int(book_id),)).fetchone()
+                if not book or not book_visible_to(book, user, db):
+                    return self.send_json({"error": "book not found"}, 404)
+                db.execute("UPDATE whiteboards SET background_book_id=?, updated_at=?, updated_by=? WHERE class_id=?",
+                           (book["id"], now_iso(), user["id"], cls["id"]))
+            else:
+                db.execute("UPDATE whiteboards SET background_book_id=NULL, updated_at=?, updated_by=? WHERE class_id=?",
+                           (now_iso(), user["id"], cls["id"]))
+            return self.send_json({"ok": True})
+
+        return self.send_html(layout(db, user, "یافت نشد", '<div class="card"><h1>صفحه پیدا نشد</h1></div>'), 404)
+
+
+def main(argv=None):
+    global DB_INSTANCE, UPLOADS_DIR
+    ap = argparse.ArgumentParser(description="School portal for Galene")
+    ap.add_argument("--host", default=os.environ.get("PORTAL_HOST", "0.0.0.0"))
+    ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8000")))
+    ap.add_argument("--db", default=os.environ.get("PORTAL_DB", os.path.join(BASE_DIR, "data", "portal.db")))
+    ap.add_argument("--uploads", default=UPLOADS_DIR)
+    args = ap.parse_args(argv)
+
+    UPLOADS_DIR = args.uploads
+    os.makedirs(UPLOADS_DIR, exist_ok=True)
+    DB_INSTANCE = DB(args.db)
+    server = ThreadingHTTPServer((args.host, args.port), Handler)
+    print(f"School portal listening on http://{args.host}:{args.port} (db={args.db})", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

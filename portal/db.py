@@ -1,0 +1,312 @@
+"""Database, settings, users and sessions for the school portal.
+
+Stdlib-only (sqlite3) so the portal runs on any plain Python 3.9+ server
+next to the Galene binary, with no pip installs required.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import os
+import secrets
+import sqlite3
+import time
+from datetime import datetime, timezone
+
+ROLE_LABELS = {"admin": "مدیر", "teacher": "دبیر", "student": "دانش‌آموز"}
+
+DEFAULT_SETTINGS = {
+    # --- Branding (edited in the admin panel) ---
+    "school_name": "مدرسه من",
+    "school_subtitle": "پورتال آموزش آنلاین",
+    "welcome_text": "به پورتال مدرسه خوش آمدید. از اینجا وارد کلاس‌های آنلاین شوید، کتاب‌های درسی را ببینید و در تخته تعاملی مشارکت کنید.",
+    "primary_color": "#2563eb",
+    "accent_color": "#0ea5e9",
+    "logo_text": "م",
+    "term_name": "سال تحصیلی ۱۴۰۵-۱۴۰۶",
+    # --- Galene integration ---
+    "galene_base_url": "https://localhost:8443",
+    "portal_public_url": "http://localhost:8000",
+    "galene_sync_mode": "groups-dir",  # groups-dir | api | off
+    "galene_groups_dir": "galene/groups",
+    "galene_admin_username": "admin",
+    "galene_admin_password": "",
+    "galene_jwt_kid": "school-portal-1",
+    # --- Whiteboard / attendance ---
+    "whiteboard_enabled": "1",
+    "allow_student_draw": "0",
+    "heartbeat_seconds": "15",
+    # --- Recording render queue (delayed, off-peak rendering) ---
+    "recording_delay_minutes": "30",
+    "recording_offpeak_start": "",   # HH:MM, empty = no window restriction
+    "recording_offpeak_end": "",     # HH:MM
+    "recording_only_when_no_class": "1",
+    "recording_render_mode": "copy",  # copy (fast remux) | transcode (ffmpeg)
+    "max_upload_mb": "200",
+}
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL CHECK(role IN ('admin','teacher','student')),
+    full_name TEXT NOT NULL DEFAULT '',
+    student_code TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    class_label TEXT NOT NULL DEFAULT '',
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS classes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    slug TEXT NOT NULL UNIQUE,
+    subject TEXT NOT NULL DEFAULT '',
+    grade TEXT NOT NULL DEFAULT '',
+    teacher_id INTEGER REFERENCES users(id),
+    schedule_text TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    galene_group TEXT NOT NULL DEFAULT '',
+    galene_join_code TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS class_members (
+    class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    PRIMARY KEY(class_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS attendance (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    date TEXT NOT NULL,
+    first_seen TEXT NOT NULL DEFAULT '',
+    last_seen TEXT NOT NULL DEFAULT '',
+    manual_status TEXT NOT NULL DEFAULT '',
+    UNIQUE(class_id, user_id, date)
+);
+CREATE TABLE IF NOT EXISTS books (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    subject TEXT NOT NULL DEFAULT '',
+    grade TEXT NOT NULL DEFAULT '',
+    author TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'pdf',
+    original_name TEXT NOT NULL DEFAULT '',
+    stored_name TEXT NOT NULL DEFAULT '',
+    size INTEGER NOT NULL DEFAULT 0,
+    class_id INTEGER REFERENCES classes(id),
+    uploaded_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS whiteboards (
+    class_id INTEGER PRIMARY KEY REFERENCES classes(id) ON DELETE CASCADE,
+    background_book_id INTEGER REFERENCES books(id),
+    strokes_json TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT NOT NULL DEFAULT '',
+    updated_by INTEGER REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS recordings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    class_id INTEGER REFERENCES classes(id),
+    title TEXT NOT NULL DEFAULT '',
+    source_path TEXT NOT NULL DEFAULT '',
+    output_path TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'scheduled',
+    delay_minutes INTEGER NOT NULL DEFAULT 30,
+    scheduled_at TEXT NOT NULL DEFAULT '',
+    started_at TEXT NOT NULL DEFAULT '',
+    finished_at TEXT NOT NULL DEFAULT '',
+    render_mode TEXT NOT NULL DEFAULT 'copy',
+    log TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT '',
+    created_by INTEGER REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    token TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL DEFAULT '',
+    expires_at INTEGER NOT NULL DEFAULT 0
+);
+"""
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def today_str() -> str:
+    return datetime.now().astimezone().strftime("%Y-%m-%d")
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 220_000)
+    return f"pbkdf2_sha256$220000${salt.hex()}${dk.hex()}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        algo, iters, salt_hex, hash_hex = stored.split("$", 3)
+        if algo != "pbkdf2_sha256":
+            return False
+        dk = hashlib.pbkdf2_hmac(
+            "sha256", password.encode("utf-8"), bytes.fromhex(salt_hex), int(iters)
+        )
+        return hmac.compare_digest(dk.hex(), hash_hex)
+    except Exception:
+        return False
+
+
+class DB:
+    def __init__(self, path: str):
+        self.path = path
+        if path != ":memory:":
+            directory = os.path.dirname(os.path.abspath(path))
+            os.makedirs(directory, exist_ok=True)
+        self.conn = sqlite3.connect(path, check_same_thread=False)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA foreign_keys = ON")
+        self.conn.execute("PRAGMA journal_mode = WAL")
+        self.conn.executescript(SCHEMA)
+        self._apply_env_settings()
+        self._seed_defaults()
+
+    def close(self):
+        self.conn.close()
+
+    # -- settings ---------------------------------------------------------
+    def get_settings(self) -> dict:
+        out = dict(DEFAULT_SETTINGS)
+        for row in self.conn.execute("SELECT key, value FROM settings"):
+            out[row["key"]] = row["value"]
+        return out
+
+    def set_setting(self, key: str, value: str):
+        self.conn.execute(
+            "INSERT INTO settings(key,value) VALUES(?,?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (key, str(value)),
+        )
+        self.conn.commit()
+
+    def set_settings(self, mapping: dict):
+        for k, v in mapping.items():
+            if k in DEFAULT_SETTINGS:  # never store arbitrary keys from forms
+                self.set_setting(k, v)
+        self.conn.commit()
+
+    def _apply_env_settings(self):
+        """Seed settings from environment on first run (Docker/systemd).
+
+        Only keys not already stored in the DB are set, so values later
+        changed in the admin panel are never overwritten on restart.
+        """
+        env_map = {
+            "PORTAL_PUBLIC_URL": "portal_public_url",
+            "GALENE_BASE_URL": "galene_base_url",
+            "GALENE_GROUPS_DIR": "galene_groups_dir",
+            "GALENE_SYNC_MODE": "galene_sync_mode",
+        }
+        for env_key, setting_key in env_map.items():
+            value = os.environ.get(env_key)
+            if not value:
+                continue
+            exists = self.conn.execute(
+                "SELECT 1 FROM settings WHERE key=?", (setting_key,)
+            ).fetchone()
+            if not exists:
+                self.conn.execute(
+                    "INSERT INTO settings(key,value) VALUES(?,?)", (setting_key, value)
+                )
+        self.conn.commit()
+
+    def _seed_defaults(self):
+        self.conn.commit()
+        count = self.conn.execute("SELECT COUNT(*) c FROM users").fetchone()["c"]
+        if count:
+            return
+        stamp = now_iso()
+        seed = [
+            (os.environ.get("PORTAL_ADMIN_USER", "admin"),
+             os.environ.get("PORTAL_ADMIN_PASSWORD", "admin123"),
+             "admin", "مدیر مدرسه"),
+            ("teacher", os.environ.get("PORTAL_TEACHER_PASSWORD", "teacher123"),
+             "teacher", "دبیر نمونه"),
+            ("student", os.environ.get("PORTAL_STUDENT_PASSWORD", "student123"),
+             "student", "دانش‌آموز نمونه"),
+        ]
+        for username, password, role, name in seed:
+            self.conn.execute(
+                "INSERT OR IGNORE INTO users(username,password_hash,role,full_name,created_at) "
+                "VALUES(?,?,?,?,?)",
+                (username, hash_password(password), role, name, stamp),
+            )
+        self.conn.commit()
+
+    # -- users ------------------------------------------------------------
+    def get_user(self, user_id: int):
+        return self.conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+
+    def get_user_by_username(self, username: str):
+        return self.conn.execute(
+            "SELECT * FROM users WHERE lower(username)=lower(?)", (username,)
+        ).fetchone()
+
+    def create_user(self, username, password, role, full_name="",
+                    student_code="", phone="", class_label=""):
+        cur = self.conn.execute(
+            "INSERT INTO users(username,password_hash,role,full_name,student_code,phone,class_label,created_at) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            (username.strip(), hash_password(password), role, full_name.strip(),
+             student_code.strip(), phone.strip(), class_label.strip(), now_iso()),
+        )
+        self.conn.commit()
+        return cur.lastrowid
+
+    def list_users(self, role=None):
+        if role:
+            return self.conn.execute(
+                "SELECT * FROM users WHERE role=? ORDER BY full_name, username", (role,)
+            ).fetchall()
+        return self.conn.execute(
+            "SELECT * FROM users ORDER BY role, full_name, username"
+        ).fetchall()
+
+    # -- sessions ---------------------------------------------------------
+    def create_session(self, user_id: int) -> str:
+        token = secrets.token_urlsafe(32)
+        expires = int(time.time()) + 12 * 3600
+        self.conn.execute(
+            "INSERT INTO sessions(token,user_id,created_at,expires_at) VALUES(?,?,?,?)",
+            (token, user_id, now_iso(), expires),
+        )
+        self.conn.commit()
+        return token
+
+    def user_for_session(self, token: str):
+        if not token:
+            return None
+        row = self.conn.execute(
+            "SELECT u.*, s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id "
+            "WHERE s.token=?",
+            (token,),
+        ).fetchone()
+        if not row or row["expires_at"] < int(time.time()) or not row["is_active"]:
+            return None
+        return row
+
+    def delete_session(self, token: str):
+        self.conn.execute("DELETE FROM sessions WHERE token=?", (token,))
+        self.conn.commit()
+
+    # -- helpers ----------------------------------------------------------
+    def execute(self, sql, params=()):
+        cur = self.conn.execute(sql, params)
+        self.conn.commit()
+        return cur

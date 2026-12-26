@@ -1,0 +1,16 @@
+# Caddy reverse proxy with automatic TLS.
+# Domains come from the environment (docker-compose.yml).
+
+{$PORTAL_DOMAIN:portal.example.org} {
+	reverse_proxy portal:8000
+}
+
+{$MEET_DOMAIN:meet.example.org} {
+	reverse_proxy galene:8443 {
+		# Galene serves its own (self-signed) TLS inside the compose
+		# network; Caddy terminates public TLS and forwards WebSocket.
+		transport http {
+			tls_insecure_skip_verify
+		}
+	}
+}

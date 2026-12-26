@@ -1,0 +1,84 @@
+# School deployment: Galene (video) + Portal (roles, whiteboard, books,
+# attendance) + recording render worker (delayed, off-peak) + Caddy TLS.
+#
+# 1) Copy .env.example to .env and set your domains / passwords.
+# 2) docker compose up -d --build
+# 3) Portal:  https://portal.example.org   (admin / admin123 — CHANGE IT)
+#    Galene:  https://meet.example.org:8443/group/<class>/
+#
+# Firewall: 80/443 (Caddy), 8443/tcp (Galene), 1194/tcp+udp (TURN).
+
+services:
+  galene:
+    build:
+      context: .
+      dockerfile: Dockerfile.galene
+    restart: unless-stopped
+    ports:
+      - "8443:8443"
+      - "1194:1194/tcp"
+      - "1194:1194/udp"
+    volumes:
+      - galene-groups:/app/groups
+      - galene-data:/app/data
+      - galene-recordings:/app/recordings
+    command: ["-http", ":8443", "-turn", ":1194"]
+
+  portal:
+    build:
+      context: .
+      dockerfile: Dockerfile.portal
+    restart: unless-stopped
+    environment:
+      # Public URLs used for Galene SSO redirects — set to YOUR domains.
+      PORTAL_PUBLIC_URL: "${PORTAL_PUBLIC_URL:-https://portal.example.org}"
+      GALENE_BASE_URL: "${GALENE_BASE_URL:-https://meet.example.org:8443}"
+      GALENE_RECORDINGS_DIR: "/app/galene/recordings"
+      PORTAL_ADMIN_USER: "${PORTAL_ADMIN_USER:-admin}"
+      PORTAL_ADMIN_PASSWORD: "${PORTAL_ADMIN_PASSWORD:-admin123}"
+    volumes:
+      - portal-data:/app/data
+      - galene-groups:/app/galene/groups
+      - galene-recordings:/app/galene/recordings
+    depends_on:
+      - galene
+
+  # Delayed recording renderer: renders max 1 job at a time, low priority.
+  # The delay / off-peak window is configured in the admin panel and is
+  # read from the portal DB on every poll.
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.portal
+    restart: unless-stopped
+    command: ["python3", "-m", "portal.recording_worker", "--db", "data/portal.db", "--out-dir", "data/recordings-out"]
+    volumes:
+      - portal-data:/app/data
+      - galene-recordings:/app/galene/recordings
+    depends_on:
+      - galene
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      PORTAL_DOMAIN: "${PORTAL_DOMAIN:-portal.example.org}"
+      MEET_DOMAIN: "${MEET_DOMAIN:-meet.example.org}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - portal
+      - galene
+
+volumes:
+  galene-groups:
+  galene-data:
+  galene-recordings:
+  portal-data:
+  caddy-data:
+  caddy-config:

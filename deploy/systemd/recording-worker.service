@@ -1,0 +1,18 @@
+[Unit]
+Description=Delayed recording render worker (off-peak, one at a time)
+After=network.target
+
+[Service]
+Type=simple
+User=galene
+Group=galene
+WorkingDirectory=/opt/school
+ExecStart=/usr/bin/python3 -m portal.recording_worker --db data/portal.db --out-dir data/recordings-out
+Restart=always
+RestartSec=5
+# Render at low CPU/IO priority so live classes are never slowed down.
+Nice=10
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target

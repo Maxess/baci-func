@@ -1,0 +1,17 @@
+# Galene (vendored in ./galene) — build the upstream Go server.
+FROM golang:1.24-alpine AS build
+WORKDIR /src
+COPY galene/go.mod galene/go.sum ./
+RUN go mod download
+COPY galene/ ./
+RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /galene-binary .
+
+FROM alpine:3.20
+RUN apk add --no-cache ca-certificates
+WORKDIR /app
+COPY --from=build /galene-binary /app/galene
+COPY galene/static /app/static
+RUN mkdir -p /app/groups /app/data /app/recordings
+EXPOSE 8443 1194
+VOLUME ["/app/groups", "/app/data", "/app/recordings"]
+ENTRYPOINT ["/app/galene"]

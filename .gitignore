@@ -161,3 +161,17 @@ cython_debug/
 
 # Directory used by Appwrite CLI for local development
 .appwrite
+# --- School portal / Galene runtime data (never commit) ---
+data/*.db
+data/*.db-*
+data/uploads/*
+!data/uploads/.gitkeep
+data/recordings-out/*
+!data/recordings-out/.gitkeep
+galene/groups/*.json
+galene/data/*
+!galene/data/.gitkeep
+galene/recordings/*
+!galene/recordings/.gitkeep
+galene/galene
+.env

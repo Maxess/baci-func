@@ -1,0 +1,356 @@
+"""End-to-end tests for the school portal (stdlib unittest)."""
+import http.client
+import io
+import json
+import os
+import sqlite3
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.parse
+import zipfile
+from datetime import datetime, timedelta
+from http.server import ThreadingHTTPServer
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import portal.app as app  # noqa: E402
+from portal.db import DB, today_str  # noqa: E402
+from portal.excel_import import parse_xlsx, rows_to_dicts  # noqa: E402
+from portal.galene_sync import verify_jwt, get_or_create_secret  # noqa: E402
+from portal.recording_worker import (  # noqa: E402
+    compute_scheduled_at, next_due_job, queue_recording, render_job,
+)
+
+
+def build_multipart(fields, files):
+    boundary = "----portal-test-boundary"
+    out = io.BytesIO()
+    for name, value in fields.items():
+        out.write(f"--{boundary}\r\n".encode())
+        out.write(f'Content-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
+    for name, (filename, data, ctype) in files.items():
+        out.write(f"--{boundary}\r\n".encode())
+        out.write(f'Content-Disposition: form-data; name="{name}"; filename="{filename}"\r\n'.encode())
+        out.write(f"Content-Type: {ctype}\r\n\r\n".encode())
+        out.write(data + b"\r\n")
+    out.write(f"--{boundary}--\r\n".encode())
+    return out.getvalue(), f"multipart/form-data; boundary={boundary}"
+
+
+def make_minimal_xlsx():
+    shared = (
+        '<?xml version="1.0"?><sst xmlns="http://schemas.openxmlformats.org/'
+        'spreadsheetml/2006/main" count="9" uniqueCount="9">'
+        + "".join(
+            f"<si><t>{t}</t></si>"
+            for t in ["نام کاربری", "نام و نام خانوادگی", "کد دانش آموزی", "کلاس",
+                      "xlsx.student", "دانش اکسلی", "777", "کلاس اکسل", "هفتم"]
+        )
+        + "</sst>"
+    )
+    # A1..A2 B1..B2 ... : row1 headers (shared 0-3), row2 data (shared 4-7 + grade not used)
+    sheet = (
+        '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/'
+        'spreadsheetml/2006/main"><sheetData>'
+        '<row r="1">'
+        '<c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c>'
+        '<c r="C1" t="s"><v>2</v></c><c r="D1" t="s"><v>3</v></c></row>'
+        '<row r="2">'
+        '<c r="A2" t="s"><v>4</v></c><c r="B2" t="s"><v>5</v></c>'
+        '<c r="C2" t="s"><v>6</v></c><c r="D2" t="s"><v>7</v></c></row>'
+        "</sheetData></worksheet>"
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("xl/sharedStrings.xml", shared)
+        zf.writestr("xl/worksheets/sheet1.xml", sheet)
+    return buf.getvalue()
+
+
+class Client:
+    def __init__(self, port):
+        self.port = port
+        self.cookie = ""
+
+    def request(self, method, path, body=None, headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        hdrs = dict(headers or {})
+        if self.cookie and "Cookie" not in hdrs:
+            hdrs["Cookie"] = self.cookie
+        conn.request(method, path, body=body, headers=hdrs)
+        resp = conn.getresponse()
+        data = resp.read()
+        conn.close()
+        for key, value in resp.getheaders():
+            if key.lower() == "set-cookie" and value.startswith("session="):
+                self.cookie = value.split(";")[0]
+        return resp.status, dict(resp.getheaders()), data
+
+    def form(self, path, fields):
+        body = urllib.parse.urlencode(fields).encode()
+        return self.request("POST", path, body,
+                            {"Content-Type": "application/x-www-form-urlencoded"})
+
+    def login(self, username, password):
+        return self.form("/login", {"username": username, "password": password,
+                                    "next": "/dashboard"})
+
+
+class PortalTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+        cls.port = cls.server.server_address[1]
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db_path = os.path.join(self.tmp.name, "portal.db")
+        self.uploads = os.path.join(self.tmp.name, "uploads")
+        self.groups = os.path.join(self.tmp.name, "groups")
+        app.DB = DB
+        self.db = DB(self.db_path)
+        app.DB_INSTANCE = self.db
+        app.UPLOADS_DIR = self.uploads
+        self.db.set_setting("galene_groups_dir", self.groups)
+        self.db.set_setting("galene_base_url", "https://meet.example.org:8443")
+        self.db.set_setting("portal_public_url", "https://portal.example.org")
+        self.admin = Client(self.port)
+        self.admin.login("admin", "admin123")
+
+    def tearDown(self):
+        self.db.close()
+        self.tmp.cleanup()
+
+    def create_class(self, title="ریاضی هفتم", teacher_role_user="teacher"):
+        teacher = self.db.get_user_by_username(teacher_role_user)
+        status, _h, _b = self.admin.form("/classes", {
+            "title": title, "teacher_id": str(teacher["id"]), "subject": "ریاضی",
+            "grade": "هفتم", "schedule_text": "شنبه ۸", "galene_group": ""})
+        self.assertIn(status, (200, 302))
+        cls = self.db.conn.execute(
+            "SELECT * FROM classes WHERE title=?", (title,)).fetchone()
+        self.assertIsNotNone(cls)
+        return cls
+
+    def test_landing_login_and_branding_settings(self):
+        anon = Client(self.port)
+        status, _h, body = anon.request("GET", "/")
+        self.assertEqual(status, 200)
+        self.assertIn("مدرسه من".encode("utf-8"), body)
+
+        status, headers, _b = self.admin.form("/admin/settings", {
+            "school_name": "دبیرستان نمونه نور", "primary_color": "#15803d"})
+        self.assertIn(status, (200, 302))
+        anon2 = Client(self.port)
+        _s, _h, body = anon2.request("GET", "/")
+        self.assertIn("دبیرستان نمونه نور".encode("utf-8"), body)
+        self.assertIn(b"#15803d", body)
+
+        # student cannot open the admin panel
+        student = Client(self.port)
+        student.login("student", "student123")
+        status, _h, _b = student.request("GET", "/admin/settings")
+        self.assertEqual(status, 403)
+
+    def test_class_creation_syncs_galene_group(self):
+        cls = self.create_class()
+        path = os.path.join(self.groups, f"{cls['galene_group']}.json")
+        self.assertTrue(os.path.isfile(path), "Galene group file was not written")
+        definition = json.loads(open(path, encoding="utf-8").read())
+        self.assertTrue(definition["allow-recording"])
+        self.assertIn("authPortal", definition)
+        self.assertIn("authKeys", definition)
+        self.assertTrue(definition["authPortal"].endswith(f"/galene-auth/{cls['slug']}"))
+
+    def test_csv_and_xlsx_import(self):
+        csv_data = (
+            "نام کاربری,نام,نام خانوادگی,کد دانش آموزی,کلاس,پایه,موبایل\n"
+            "new.student,دانش,جدید,9001,فیزیک دهم,دهم,09120000000\n"
+        ).encode("utf-8")
+        body, ctype = build_multipart({}, {"students_file": ("students.csv", csv_data, "text/csv")})
+        status, _h, _b = self.admin.request("POST", "/admin/import", body,
+                                            {"Content-Type": ctype})
+        self.assertIn(status, (200, 302))
+        user = self.db.get_user_by_username("new.student")
+        self.assertIsNotNone(user)
+        cls = self.db.conn.execute(
+            "SELECT * FROM classes WHERE title='فیزیک دهم'").fetchone()
+        self.assertIsNotNone(cls)
+        member = self.db.conn.execute(
+            "SELECT 1 FROM class_members WHERE class_id=? AND user_id=?",
+            (cls["id"], user["id"])).fetchone()
+        self.assertIsNotNone(member)
+        # imported with default password = student code
+        client = Client(self.port)
+        status, _h, _b = client.login("new.student", "9001")
+        self.assertIn(status, (200, 302))
+
+        # .xlsx parser (stdlib zip/xml)
+        rows = parse_xlsx(make_minimal_xlsx())
+        records, _mapping = rows_to_dicts(rows)
+        self.assertEqual(records[0]["username"], "xlsx.student")
+        stats = app.import_student_records(self.db, records)
+        self.assertEqual(stats["created"], 1)
+        self.assertIsNotNone(self.db.get_user_by_username("xlsx.student"))
+
+    def test_whiteboard_attendance_and_books(self):
+        cls = self.create_class()
+        student = self.db.get_user_by_username("student")
+        self.db.execute("INSERT OR IGNORE INTO class_members(class_id,user_id) VALUES(?,?)",
+                        (cls["id"], student["id"]))
+        teacher = Client(self.port)
+        teacher.login("teacher", "teacher123")
+        student_c = Client(self.port)
+        student_c.login("student", "student123")
+
+        # --- attendance heartbeat + presence
+        status, _h, body = student_c.request("POST", f"/api/classes/{cls['id']}/heartbeat", b"{}",
+                                             {"Content-Type": "application/json"})
+        self.assertEqual(status, 200)
+        att = self.db.conn.execute(
+            "SELECT * FROM attendance WHERE class_id=? AND user_id=? AND date=?",
+            (cls["id"], student["id"], today_str())).fetchone()
+        self.assertIsNotNone(att)
+        status, _h, body = teacher.request("GET", f"/api/classes/{cls['id']}/presence")
+        presence = json.loads(body)
+        mine = [m for m in presence["members"] if m["username"] == "student"]
+        self.assertTrue(mine and mine[0]["online"])
+
+        # --- book upload by teacher, then put on whiteboard
+        pdf_bytes = b"%PDF-1.4 fake textbook"
+        body, ctype = build_multipart(
+            {"title": "کتاب ریاضی هفتم", "subject": "ریاضی", "grade": "هفتم",
+             "class_id": str(cls["id"])},
+            {"book_file": ("math7.pdf", pdf_bytes, "application/pdf")})
+        status, _h, _b = teacher.request("POST", "/books/upload", body, {"Content-Type": ctype})
+        self.assertIn(status, (200, 302))
+        book = self.db.conn.execute("SELECT * FROM books ORDER BY id DESC").fetchone()
+        self.assertIsNotNone(book)
+
+        status, _h, body = teacher.request(
+            "POST", f"/api/classes/{cls['id']}/whiteboard/background",
+            json.dumps({"book_id": book["id"]}).encode(),
+            {"Content-Type": "application/json"})
+        self.assertEqual(status, 200)
+
+        # student stroke must be rejected by default
+        status, _h, _b = student_c.request(
+            "POST", f"/api/classes/{cls['id']}/whiteboard/stroke",
+            json.dumps({"points": [[10, 10], [100, 100]]}).encode(),
+            {"Content-Type": "application/json"})
+        self.assertEqual(status, 403)
+
+        # teacher stroke visible to student, background is the book PDF
+        status, _h, _b = teacher.request(
+            "POST", f"/api/classes/{cls['id']}/whiteboard/stroke",
+            json.dumps({"color": "#dc2626", "width": 3,
+                        "points": [[10, 10], [200, 150], [300, 200]]}).encode(),
+            {"Content-Type": "application/json"})
+        self.assertEqual(status, 200)
+        status, _h, body = student_c.request("GET", f"/api/classes/{cls['id']}/whiteboard")
+        data = json.loads(body)
+        self.assertEqual(len(data["strokes"]), 1)
+        self.assertIn(f"/files/books/{book['id']}", data["background_html"])
+
+    def test_galene_sso_token(self):
+        cls = self.create_class()
+        student = self.db.get_user_by_username("student")
+        self.db.execute("INSERT OR IGNORE INTO class_members(class_id,user_id) VALUES(?,?)",
+                        (cls["id"], student["id"]))
+        student_c = Client(self.port)
+        student_c.login("student", "student123")
+        status, headers, _b = student_c.request("GET", f"/galene-auth/{cls['slug']}")
+        self.assertEqual(status, 302)
+        location = headers.get("Location") or headers.get("location") or ""
+        self.assertIn("/group/", location)
+        token = urllib.parse.parse_qs(urllib.parse.urlparse(location).query)["token"][0]
+        payload = verify_jwt(get_or_create_secret(self.db), token)
+        self.assertEqual(payload["sub"], "student")
+        self.assertEqual(payload["permissions"], ["message"])
+        self.assertIn(f"/group/{cls['slug']}/", payload["aud"])
+
+        teacher = Client(self.port)
+        teacher.login("teacher", "teacher123")
+        status, headers, _b = teacher.request("GET", f"/galene-auth/{cls['slug']}")
+        token = urllib.parse.parse_qs(
+            urllib.parse.urlparse(headers.get("Location") or headers.get("location") or "").query)["token"][0]
+        payload = verify_jwt(get_or_create_secret(self.db), token)
+        self.assertIn("record", payload["permissions"])
+        self.assertIn("op", payload["permissions"])
+
+        # a student of no class gets 403 for another class
+        other = self.create_class("تاریخ دهم")
+        status, _h, _b = student_c.request("GET", f"/galene-auth/{other['slug']}")
+        self.assertEqual(status, 403)
+
+    def test_recording_delay_and_offpeak(self):
+        finished = datetime.now().astimezone().replace(second=0, microsecond=0)
+        settings = {"recording_offpeak_start": "", "recording_offpeak_end": ""}
+        scheduled = compute_scheduled_at(finished, 45, settings)
+        self.assertGreaterEqual((scheduled - finished).total_seconds(), 44 * 60)
+
+        # off-peak window: 22:00-06:00; finished 10:00 + 0 delay -> next 22:00
+        settings2 = {"recording_offpeak_start": "22:00", "recording_offpeak_end": "06:00"}
+        morning = finished.replace(hour=10, minute=0)
+        scheduled2 = compute_scheduled_at(morning, 0, settings2)
+        self.assertEqual(scheduled2.hour, 22)
+        self.assertGreater(scheduled2, morning)
+
+        # queue: not due before its time; deferred while a class is live
+        self.db.set_setting("recording_delay_minutes", "30")
+        self.db.set_setting("recording_offpeak_start", "")
+        self.db.set_setting("recording_offpeak_end", "")
+        src = os.path.join(self.tmp.name, "lesson.webm")
+        open(src, "wb").write(b"fake-webm")  # test fixture file
+        job_id = queue_recording(self.db, title="lesson", source_path=src)
+        self.assertIsNone(next_due_job(self.db))
+        self.db.execute(
+            "UPDATE recordings SET scheduled_at=? WHERE id=?",
+            ((datetime.now().astimezone() - timedelta(minutes=1)).isoformat(), job_id))
+        # simulate a live class heartbeat -> must defer
+        cls = self.create_class()
+        student = self.db.get_user_by_username("student")
+        self.db.execute(
+            "INSERT INTO attendance(class_id,user_id,date,first_seen,last_seen) VALUES(?,?,?,?,?)",
+            (cls["id"], student["id"], today_str(),
+             datetime.now().astimezone().isoformat(), datetime.now().astimezone().isoformat()))
+        self.assertIsNone(next_due_job(self.db))
+        # class ended (stale heartbeat) -> job is due
+        self.db.execute("UPDATE attendance SET last_seen='2000-01-01T00:00:00+00:00'")
+        job = next_due_job(self.db)
+        self.assertIsNotNone(job)
+        self.assertEqual(job["id"], job_id)
+        out_dir = os.path.join(self.tmp.name, "out")
+        self.assertTrue(render_job(self.db, job, out_dir))
+        done = self.db.conn.execute("SELECT * FROM recordings WHERE id=?", (job_id,)).fetchone()
+        self.assertEqual(done["status"], "done")
+        self.assertTrue(os.path.isfile(done["output_path"]))
+
+    def test_school_db_sync(self):
+        from portal.sync_school_db import sync
+        src_path = os.path.join(self.tmp.name, "school.db")
+        src = sqlite3.connect(src_path)
+        src.execute("CREATE TABLE classes(id INTEGER, title TEXT, grade TEXT, subject TEXT)")
+        src.execute("INSERT INTO classes VALUES(1,'ادبیات هشتم','هشتم','ادبیات فارسی')")
+        src.execute(
+            "CREATE TABLE students(id INTEGER, full_name TEXT, student_code TEXT, "
+            "class_name TEXT, phone TEXT)")
+        src.execute("INSERT INTO students VALUES(1,'رضا رضایی','8001','ادبیات هشتم','0912')")
+        src.commit()
+        src.close()
+        stats = sync(src_path, self.db)
+        self.assertEqual(stats["classes_created"], 1)
+        self.assertEqual(stats["users_created"], 1)
+        self.assertIsNotNone(self.db.get_user_by_username("8001"))
+
+
+if __name__ == "__main__":
+    unittest.main()
