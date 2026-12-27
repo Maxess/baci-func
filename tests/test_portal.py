@@ -387,7 +387,9 @@ class PortalTest(unittest.TestCase):
 
         class FakeResp:
             def read(self):
-                return b'{"endpoint": "wss://media.example.org/group/x/ws"}'
+                # Simulate Galene behind Caddy reporting loopback.
+                return (b'{"endpoint": "wss://127.0.0.1:8443/ws",'
+                        b'"location": "https://127.0.0.1:8443/group/x/"}')
 
             def __enter__(self):
                 return self
@@ -404,7 +406,9 @@ class PortalTest(unittest.TestCase):
                 "GET", f"/api/classes/{cls['id']}/galene-status")
         self.assertEqual(status, 200)
         data = json.loads(body.decode("utf-8"))
-        self.assertIn("/group/", data["endpoint"])
+        # Endpoint host is rewritten to the configured public base.
+        self.assertEqual(data["endpoint"], "wss://meet.example.org:8443/ws")
+        self.assertEqual(data["location"], "https://meet.example.org:8443/group/x/")
         self.assertIn(f"/group/{cls['galene_group']}/.status", seen["url"])
 
         other = self.create_class("تاریخ دهم")

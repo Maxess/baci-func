@@ -1210,7 +1210,24 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 with urllib.request.urlopen(url, timeout=10) as resp:  # noqa: S310 (own server)
                     raw = resp.read().decode("utf-8", "replace")
-                return self.send_json(json.loads(raw))
+                data = json.loads(raw)
+                # Behind Caddy, Galene may report its loopback address
+                # (127.0.0.1:8443) as the endpoint host because Caddy
+                # rewrites the Host header upstream. Rewrite
+                # scheme+host from the configured public base URL,
+                # keeping Galene's own path (/ws).
+                base_parts = urllib.parse.urlparse(base)
+                if base_parts.netloc:
+                    ws_scheme = "wss" if base_parts.scheme == "https" else "ws"
+                    for field, scheme in (("endpoint", ws_scheme),
+                                          ("location", base_parts.scheme)):
+                        value = data.get(field)
+                        if value:
+                            parts = urllib.parse.urlparse(value)
+                            data[field] = urllib.parse.urlunparse(
+                                (scheme, base_parts.netloc, parts.path, "",
+                                 parts.query, ""))
+                return self.send_json(data)
             except urllib.error.HTTPError as exc:
                 return self.send_json({"error": "group status", "status": exc.code},
                                       exc.code if exc.code == 404 else 502)

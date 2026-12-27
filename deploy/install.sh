@@ -239,9 +239,9 @@ mkdir -p groups data recordings
 # Galene server config: writable groups + allow the portal origin so
 # the integrated classroom page (on the portal domain) may open the
 # media WebSocket / .status endpoints cross-origin.
-python3 - data/config.json "https://$PORTAL_DOMAIN" <<'PYEOF'
+python3 - data/config.json "https://$PORTAL_DOMAIN" "https://$MEET_DOMAIN" <<'PYEOF'
 import json, sys
-path, origin = sys.argv[1], sys.argv[2]
+path, origin, proxy = sys.argv[1], sys.argv[2], sys.argv[3]
 try:
     with open(path) as fh:
         cfg = json.load(fh)
@@ -252,6 +252,9 @@ origins = cfg.get("allowOrigin") or []
 if origin not in origins:
     origins.append(origin)
 cfg["allowOrigin"] = origins
+# Public base URL Galene must report in .status (endpoint/location),
+# instead of the loopback address Caddy forwards to.
+cfg["proxyURL"] = proxy
 with open(path, "w") as fh:
     json.dump(cfg, fh, indent=2)
 PYEOF
@@ -380,6 +383,7 @@ $MEET_DOMAIN {
     header Access-Control-Allow-Origin https://$PORTAL_DOMAIN
     header Vary Origin
     reverse_proxy https://127.0.0.1:8443 {
+        header_up Host {host}
         transport http {
             tls_insecure_skip_verify
         }
