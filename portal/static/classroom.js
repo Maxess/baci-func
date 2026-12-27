@@ -60,6 +60,7 @@ var captionTimer = null;
 
 var tiles = {};                  // key -> {tile, video, avatar}
 var joinTimes = {};              // Galene user id -> first-seen time (attendance)
+var diagStage = 'status';        // last connection stage, for error hints
 
 /* ------------------------------------------------------------------ */
 /* small helpers                                                       */
@@ -228,7 +229,13 @@ function scheduleReconnect() {
     reconnectAttempts++;
     if (reconnectAttempts > 6) {
         setStatus('اتصال برقرار نشد', 'off');
-        showError('اتصال به کلاس آنلاین برقرار نشد. لطفاً «تلاش دوباره» را بزنید یا کمی بعد صفحه را بازنشانی کنید.');
+        var hint = diagStage === 'ws'
+            ? 'مرورگر به سرور رسانه وصل نشد (احتمالاً allowOrigin در کانفیگ Galene)'
+            : diagStage === 'join'
+                ? 'اتصال برقرار شد ولی ورود رد شد (توکن/مجوز گروه)'
+                : 'پاسخ سرور رسانه دریافت نشد (وجود اتاق کلاس و آدرس رسانه بررسی شود)';
+        console.error('[classroom] failed at stage:', diagStage);
+        showError('اتصال به کلاس آنلاین برقرار نشد (' + hint + '). لطفاً «تلاش دوباره» را بزنید یا کمی بعد صفحه را بازنشانی کنید.');
         return;
     }
     var delay = Math.min(2000 * reconnectAttempts, 10000);
@@ -267,11 +274,13 @@ async function connectOnce() {
     if (!r.ok) throw new Error('status ' + r.status);
     var status = await r.json();
     if (!status.endpoint) throw new Error('no endpoint');
+    diagStage = 'ws';
 
     var conn = new ServerConnection();
     sc = conn;
 
     conn.onconnected = async function () {
+        diagStage = 'join';
         try {
             var token = await fetchToken();
             await conn.join(GROUP, USERNAME, {type: 'token', token: token});
@@ -317,6 +326,7 @@ function onJoined(kind, group, perms, status, data, error, message) {
     switch (kind) {
     case 'join':
     case 'change':
+        diagStage = 'joined';
         joined = true;
         reconnectAttempts = 0;
         hideError();
