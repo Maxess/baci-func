@@ -1,46 +1,294 @@
 #!/bin/sh
-# Bare-metal install (Debian/Ubuntu): builds Galene, installs the portal
-# and the recording worker as systemd services.
-# Run as root from the repository root:  sudo sh deploy/install.sh
+# One-command bare-metal install for a clean Debian/Ubuntu server
+# (tested target: Ubuntu 24.04). No Docker required.
+#
+#   sudo sh deploy/install.sh \
+#       --portal-domain class.example.ir \
+#       --meet-domain   media.example.ir
+#
+# What it does, in order:
+#   1. apt-installs python3, ffmpeg, curl, git, ufw (skippable), etc.
+#   2. installs Go 1.24 if missing/too old (to /usr/local/go)
+#   3. adds a 2 GiB swap file if the server has none (build safety)
+#   4. creates the `galene` system user, copies the app to /opt/school,
+#      builds Galene, creates the portal DB (random admin password on
+#      first run, saved to /root/school-portal-admin.txt)
+#   5. installs + starts galene / school-portal / recording-worker
+#   6. installs Caddy, writes a host Caddyfile for your two domains
+#      (automatic HTTPS) and opens the firewall (80/443/8443/1194)
+#
+# Options:
+#   --portal-domain D     public portal domain (default: env or class.example.ir)
+#   --meet-domain D       public Galene domain (default: env or media.example.ir)
+#   --admin-password P    first admin password (default: generated, see above)
+#   --skip-caddy          do not install/configure Caddy (bring your own proxy)
+#   --skip-firewall       do not configure ufw
+#   --skip-swap           do not create a swap file
+#   -h, --help            show this help
+#
+# Re-running the script is an update: code is refreshed, the portal DB,
+# groups, recordings and uploads in /opt/school are preserved.
 set -eu
 
+PORTAL_DOMAIN="${PORTAL_DOMAIN:-}"
+MEET_DOMAIN="${MEET_DOMAIN:-}"
+ADMIN_PASSWORD="${PORTAL_ADMIN_PASSWORD:-}"
+SKIP_CADDY=0
+SKIP_FIREWALL=0
+SKIP_SWAP=0
+
+usage() {
+    sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --portal-domain)    shift; PORTAL_DOMAIN="${1:?--portal-domain needs a value}" ;;
+        --portal-domain=*)  PORTAL_DOMAIN="${1#*=}" ;;
+        --meet-domain)      shift; MEET_DOMAIN="${1:?--meet-domain needs a value}" ;;
+        --meet-domain=*)    MEET_DOMAIN="${1#*=}" ;;
+        --admin-password)   shift; ADMIN_PASSWORD="${1:?--admin-password needs a value}" ;;
+        --admin-password=*) ADMIN_PASSWORD="${1#*=}" ;;
+        --skip-caddy|--no-caddy)         SKIP_CADDY=1 ;;
+        --skip-firewall|--no-firewall)   SKIP_FIREWALL=1 ;;
+        --skip-swap)                     SKIP_SWAP=1 ;;
+        -h|--help) usage; exit 0 ;;
+        *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
+    esac
+    shift
+done
+
+PORTAL_DOMAIN="${PORTAL_DOMAIN:-class.example.ir}"
+MEET_DOMAIN="${MEET_DOMAIN:-media.example.ir}"
 APP_DIR="${APP_DIR:-/opt/school}"
 SERVICE_USER="${SERVICE_USER:-galene}"
+GO_VERSION="${GO_VERSION:-1.24.0}"
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
+SRC_DIR="$(dirname "$SCRIPT_DIR")"
 
-echo "==> Installing to $APP_DIR (user: $SERVICE_USER)"
-id "$SERVICE_USER" >/dev/null 2>&1 || useradd --system --create-home --home-dir "$APP_DIR" "$SERVICE_USER"
+log()  { printf '\n==> %s\n' "$*"; }
+warn() { printf '!! %s\n' "$*" >&2; }
 
-# Dependencies: Go (build only), Python 3, ffmpeg (for transcode mode).
-if ! command -v go >/dev/null 2>&1; then
-  echo "!! Go toolchain not found — install golang >= 1.24 first (see galene/galene-install.md), then re-run."
-  exit 1
+if [ "$(id -u)" != "0" ]; then
+    echo "Please run as root:  sudo sh deploy/install.sh --portal-domain class.YOURDOMAIN --meet-domain media.YOURDOMAIN" >&2
+    exit 1
 fi
+command -v apt-get >/dev/null 2>&1 || {
+    echo "This installer targets Debian/Ubuntu (apt-get not found)." >&2
+    echo "On other distros use the Docker install (docker-compose.yml)." >&2
+    exit 1
+}
+
+# ---------------------------------------------------------------- packages
+log "Installing base packages (python3, ffmpeg, curl, git, ...)"
+export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
-apt-get install -y python3 ffmpeg ca-certificates || true
+PKGS="python3 ffmpeg ca-certificates curl git"
+[ "$SKIP_FIREWALL" = "1" ] || PKGS="$PKGS ufw"
+[ "$SKIP_CADDY" = "1" ] || PKGS="$PKGS gnupg debian-archive-keyring debian-keyring apt-transport-https"
+# shellcheck disable=SC2086
+apt-get install -y $PKGS
+
+# ------------------------------------------------------------------- Go
+go_ok() {
+    command -v go >/dev/null 2>&1 || return 1
+    ver="$(go version 2>/dev/null | awk '{print $3}')"   # e.g. go1.24.0
+    major="$(printf '%s' "$ver" | sed -E 's/^go([0-9]+)\..*/\1/')"
+    minor="$(printf '%s' "$ver" | sed -E 's/^go[0-9]+\.([0-9]+).*/\1/')"
+    [ "$major" = "1" ] && [ "$minor" -ge 24 ] 2>/dev/null
+}
+if go_ok; then
+    log "Go already OK: $(go version)"
+else
+    log "Installing Go $GO_VERSION"
+    case "$(uname -m)" in
+        x86_64|amd64)  GOARCH=amd64 ;;
+        aarch64|arm64) GOARCH=arm64 ;;
+        *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+    esac
+    tarball="go${GO_VERSION}.linux-${GOARCH}.tar.gz"
+    curl -fsSLO "https://go.dev/dl/$tarball" || curl -fsSLO "https://dl.google.com/go/$tarball"
+    rm -rf /usr/local/go
+    tar -C /usr/local -xzf "$tarball"
+    rm -f "$tarball"
+    ln -sf /usr/local/go/bin/go /usr/local/bin/go
+    ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
+    hash -r 2>/dev/null || true
+    log "Installed: $(go version)"
+fi
+export PATH="/usr/local/bin:$PATH"
+
+# ------------------------------------------------------------------ swap
+if [ "$SKIP_SWAP" != "1" ] && [ -z "$(swapon --show=NAME --noheadings 2>/dev/null || true)" ]; then
+    log "No swap found — creating a 2 GiB swap file (helps Go builds on small VPS)"
+    if [ ! -f /swapfile ]; then
+        fallocate -l 2G /swapfile 2>/dev/null || dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none
+        chmod 600 /swapfile
+        mkswap /swapfile >/dev/null
+    fi
+    swapon /swapfile 2>/dev/null || warn "could not enable /swapfile (continuing)"
+    grep -q '^/swapfile' /etc/fstab 2>/dev/null || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+
+# ------------------------------------------------------------ DNS preflight
+if [ "$PORTAL_DOMAIN" != "class.example.ir" ] && [ "$MEET_DOMAIN" != "media.example.ir" ]; then
+    PUBLIC_IP="$(curl -fsS -m 5 -4 https://api.ipify.org 2>/dev/null || true)"
+    for d in "$PORTAL_DOMAIN" "$MEET_DOMAIN"; do
+        resolved="$(getent ahostsv4 "$d" 2>/dev/null | awk 'NR==1{print $1}')"
+        if [ -z "$resolved" ]; then
+            warn "domain $d does not resolve yet — HTTPS certificates will fail until its A record points to this server"
+        elif [ -n "$PUBLIC_IP" ] && [ "$resolved" != "$PUBLIC_IP" ]; then
+            warn "domain $d resolves to $resolved, but this server is $PUBLIC_IP — fix the A record for automatic HTTPS"
+        fi
+    done
+fi
+
+# ------------------------------------------------------------------- app
+log "Installing app to $APP_DIR (user: $SERVICE_USER)"
+id "$SERVICE_USER" >/dev/null 2>&1 || \
+    useradd --system --create-home --home-dir "$APP_DIR" "$SERVICE_USER"
 
 mkdir -p "$APP_DIR"
-tar -C . -cf - --exclude=.git --exclude=data . | tar -C "$APP_DIR" -xf -
+tar -C "$SRC_DIR" -cf - --exclude=.git --exclude='./data' \
+    --exclude='__pycache__' --exclude='*.pyc' . | tar -C "$APP_DIR" -xf -
 
 cd "$APP_DIR/galene"
+log "Building Galene (first build downloads Go modules, a few minutes)"
 CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o galene .
 mkdir -p groups data recordings
-[ -f data/config.json ] || cat > data/config.json <<'JSON'
-{"writableGroups": true}
-JSON
+[ -f data/config.json ] || printf '{"writableGroups": true}\n' > data/config.json
 
 mkdir -p "$APP_DIR/data/uploads" "$APP_DIR/data/recordings-out"
 chown -R "$SERVICE_USER:$SERVICE_USER" "$APP_DIR"
 
+# ------------------------------------------------------- first-run admin
+DB_FILE="$APP_DIR/data/portal.db"
+if [ ! -f "$DB_FILE" ]; then
+    if [ -z "$ADMIN_PASSWORD" ]; then
+        ADMIN_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_urlsafe(18))')"
+    fi
+    log "Initialising portal database (admin user: admin)"
+    if command -v runuser >/dev/null 2>&1; then
+        runuser -u "$SERVICE_USER" -- env SCHOOL_APP_DIR="$APP_DIR" PORTAL_ADMIN_PASSWORD="$ADMIN_PASSWORD" \
+            python3 -c 'import os; os.chdir(os.environ["SCHOOL_APP_DIR"]); from portal.db import DB; DB("data/portal.db").close()'
+    else
+        su -s /bin/sh "$SERVICE_USER" -c "cd '$APP_DIR' && PORTAL_ADMIN_PASSWORD='$ADMIN_PASSWORD' python3 -c 'from portal.db import DB; DB(\"data/portal.db\").close()'"
+    fi
+    umask 077
+    {
+        printf 'School portal admin login\n'
+        printf 'URL:      https://%s\n' "$PORTAL_DOMAIN"
+        printf 'Username: admin\n'
+        printf 'Password: %s\n' "$ADMIN_PASSWORD"
+        printf '\nChange this password immediately after first login.\n'
+    } > /root/school-portal-admin.txt
+    umask 022
+    chown -R "$SERVICE_USER:$SERVICE_USER" "$APP_DIR/data"
+else
+    log "Existing portal database found — keeping users/settings as-is"
+fi
+
+# ------------------------------------------------------------- systemd
+log "Installing systemd services"
 for unit in galene school-portal recording-worker; do
-  cp "$APP_DIR/deploy/systemd/$unit.service" "/etc/systemd/system/$unit.service"
+    cp "$APP_DIR/deploy/systemd/$unit.service" "/etc/systemd/system/$unit.service"
 done
+# Point the portal service at the real public domains.
+sed -i "s#https://portal.example.org#https://$PORTAL_DOMAIN#g" /etc/systemd/system/school-portal.service
+sed -i "s#https://meet.example.org:8443#https://$MEET_DOMAIN:8443#g" /etc/systemd/system/school-portal.service
 systemctl daemon-reload
 systemctl enable --now galene school-portal recording-worker
 
-echo
-echo "Installed. Next steps:"
-echo "  1. Put Caddy/Nginx (deploy/Caddyfile or deploy/nginx.conf.example) in front,"
-echo "     with portal.<your-domain> -> 127.0.0.1:8000 and meet.<your-domain> -> 127.0.0.1:8443."
-echo "  2. Open the portal, log in as admin (env PORTAL_ADMIN_PASSWORD or admin123 on first run),"
-echo "     then set Branding + Galene/portal public URLs in Admin Settings."
-echo "  3. Firewall: 8443/tcp and 1194/tcp+udp for Galene/TURN."
+i=0
+while [ $i -lt 30 ]; do
+    curl -fsS -m 2 http://127.0.0.1:8000/healthz >/dev/null 2>&1 && break
+    i=$((i + 1)); sleep 1
+done
+curl -fsS -m 2 http://127.0.0.1:8000/healthz >/dev/null 2>&1 \
+    || warn "portal health check failed — inspect: journalctl -u school-portal -f"
+
+# ----------------------------------------------------------------- Caddy
+if [ "$SKIP_CADDY" != "1" ]; then
+    log "Installing and configuring Caddy for $PORTAL_DOMAIN / $MEET_DOMAIN"
+    if ! command -v caddy >/dev/null 2>&1; then
+        curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' \
+            | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+        curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' \
+            | tee /etc/apt/sources.list.d/caddy-stable.list >/dev/null
+        apt-get update -y
+        apt-get install -y caddy
+    fi
+    mkdir -p /etc/caddy
+    if [ -f /etc/caddy/Caddyfile ]; then
+        cp /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.bak.$(date +%Y%m%d%H%M%S)"
+    fi
+    cat > /etc/caddy/Caddyfile <<EOF
+# School portal (bare-metal install, generated by deploy/install.sh)
+$PORTAL_DOMAIN {
+    reverse_proxy 127.0.0.1:8000
+}
+
+$MEET_DOMAIN {
+    reverse_proxy https://127.0.0.1:8443 {
+        transport http {
+            tls_insecure_skip_verify
+        }
+    }
+}
+EOF
+    if command -v caddy >/dev/null 2>&1; then
+        caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 \
+            || warn "Caddyfile validation reported problems — run: caddy validate --config /etc/caddy/Caddyfile"
+    fi
+    systemctl enable --now caddy 2>/dev/null || true
+    systemctl reload caddy 2>/dev/null || systemctl restart caddy
+fi
+
+# -------------------------------------------------------------- firewall
+if [ "$SKIP_FIREWALL" != "1" ] && command -v ufw >/dev/null 2>&1; then
+    log "Configuring firewall (ufw)"
+    SSH_PORT="$(printf '%s' "${SSH_CONNECTION:-}" | awk '{print $4}')"
+    if [ -z "$SSH_PORT" ]; then
+        SSH_PORT="$(awk '$1=="Port"{print $2; exit}' /etc/ssh/sshd_config 2>/dev/null || true)"
+    fi
+    [ -n "$SSH_PORT" ] || SSH_PORT=22
+    ufw allow "$SSH_PORT/tcp" >/dev/null
+    ufw allow OpenSSH >/dev/null 2>&1 || true
+    ufw allow 80/tcp >/dev/null
+    ufw allow 443/tcp >/dev/null
+    ufw allow 8443/tcp >/dev/null
+    ufw allow 1194/tcp >/dev/null
+    ufw allow 1194/udp >/dev/null
+    ufw --force enable >/dev/null
+    log "Firewall on (SSH port $SSH_PORT, 80, 443, 8443, 1194/tcp+udp)"
+fi
+
+# --------------------------------------------------------------- summary
+cat <<EOF
+
+====================================================================
+  Installation finished
+====================================================================
+  Portal : https://$PORTAL_DOMAIN
+  Galene : https://$MEET_DOMAIN:8443   (direct)  /  https://$MEET_DOMAIN
+  Login  : admin  (password in /root/school-portal-admin.txt)
+
+  Next steps:
+  1. Open the portal, log in, change the admin password.
+  2. Admin panel -> Settings: check school branding + the two URLs,
+     and the recording delay. Then create a class (its Galene room
+     is created automatically) and press "Sync with Galene".
+  3. Import students from Excel: Admin -> "Import from Excel".
+
+  Useful commands:
+    systemctl status galene school-portal recording-worker caddy
+    journalctl -u school-portal -f
+    journalctl -u galene -f
+
+  Update later:  git pull  &&  sudo sh deploy/install.sh \\
+      --portal-domain $PORTAL_DOMAIN --meet-domain $MEET_DOMAIN
+====================================================================
+EOF
+if [ "$SKIP_CADDY" = "1" ]; then
+    warn "Caddy skipped: put your own HTTPS proxy in front of 127.0.0.1:8000 (portal) and 127.0.0.1:8443 (Galene)"
+fi

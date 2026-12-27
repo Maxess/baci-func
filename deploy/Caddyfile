@@ -1,4 +1,7 @@
 # Caddy reverse proxy with automatic TLS.
+# This file is for Docker Compose (service names portal/galene only
+# resolve inside the Compose network). Bare-metal systemd installs get
+# a host Caddyfile written by deploy/install.sh instead.
 # Domains come from the environment (docker-compose.yml).
 
 {$PORTAL_DOMAIN:portal.example.org} {

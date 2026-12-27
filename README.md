@@ -47,16 +47,40 @@ docker compose up -d --build
 - پورتال: `https://portal.example.org`
 - گالنه: `https://meet.example.org:8443/group/<class-slug>/`
 
-## نصب روی سرور (بدون Docker، systemd)
+## نصب روی سرور خام (بدون Docker) — ساده‌ترین روش
+
+روی یک سرور تازه‌ی Ubuntu 24.04 (یا Debian) که فقط دو دامنه‌اش به IP سرور
+اشاره می‌کنند — مثلاً `class.example.ir` برای پورتال و `media.example.ir`
+برای گالنه — کافی است **یک دستور** اجرا شود (به جای `example.ir` دامنه‌ی
+واقعی خودتان را بگذارید):
 
 ```bash
-# روی سرور دبیان/اوبونتو، از ریشه ریپو:
-sudo sh deploy/install.sh
+curl -fsSL https://raw.githubusercontent.com/Maxess/baci-func/refs/heads/arena/17da2057-baci-func/deploy/bootstrap.sh \
+  | sudo bash -s -- --portal-domain class.example.ir --meet-domain media.example.ir
 ```
 
-این اسکریپت گالنه را build می‌کند و سه سرویس `galene`، `school-portal` و
-`recording-worker` را نصب می‌کند. بعد Caddy (`deploy/Caddyfile`) یا Nginx
-(`deploy/nginx.conf.example`) را جلوی آن‌ها بگذارید.
+یا معادل دستی آن:
+
+```bash
+git clone -b arena/17da2057-baci-func https://github.com/Maxess/baci-func.git
+cd baci-func
+sudo sh deploy/install.sh \
+  --portal-domain class.example.ir \
+  --meet-domain media.example.ir
+```
+
+اسکریپت همه‌ی پیش‌نیازها را خودش نصب می‌کند: `python3` و `ffmpeg`، گـو ۱٫۲۴
+(اگر نباشد)، swap کمکی برای سرورهای کوچک، Caddy با HTTPS خودکار برای هر دو
+دامنه، فایروال `ufw` (پورت‌های ۸۰/۴۴۳/۸۴۴۳/۱۱۹۴ با حفظ SSH فعلی)، و سه سرویس
+`galene`، `school-portal` و `recording-worker` در systemd. اجرای دوباره‌ی
+اسکریپت نقش به‌روزرسانی را دارد و دیتابیس/فایل‌های موجود را نگه می‌دارد.
+
+- رمز مدیر در اولین نصب به‌صورت تصادفی ساخته و در
+  `/root/school-portal-admin.txt` ذخیره می‌شود (یا با `--admin-password` خودتان تعیینش کنید).
+- دامنه‌ها باید A رکورد عمومی به IP سرور داشته باشند و پورت‌های ۸۰/۴۴۳ از
+  اینترنت باز باشند تا Caddy گواهی بگیرد؛ وگرنه اسکریپت هشدار می‌دهد و ادامه می‌دهد.
+- گزینه‌ها: `--skip-caddy` (پروکسی خودتان مثل `deploy/nginx.conf.example`)،
+  `--skip-firewall`، `--skip-swap`.
 
 ## اولین ورود — حتماً رمزها را عوض کنید ⚠️
 
@@ -69,8 +93,9 @@ sudo sh deploy/install.sh
 | دانش‌آموز نمونه | `student` | `student123` |
 
 بلافاصله از «حساب من» رمز هر سه حساب را عوض کنید (و حساب نمونه را غیرفعال کنید).
-در Docker با `PORTAL_ADMIN_PASSWORD` در `.env` می‌توانید رمز مدیر را از ابتدا
-تعیین کنید.
+در Docker با `PORTAL_ADMIN_PASSWORD` در `.env` و در نصب bare-metal با گزینه‌ی
+`--admin-password` می‌توانید رمز مدیر را از ابتدا تعیین کنید؛ اگر تعیین نکنید
+در نصب bare-metal رمز تصادفی در `/root/school-portal-admin.txt` ذخیره می‌شود.
 
 ## راهنمای استفاده
 
