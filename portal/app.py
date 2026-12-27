@@ -20,6 +20,8 @@ import sys
 import threading
 import traceback
 import urllib.parse
+import urllib.request
+import urllib.error
 from contextlib import nullcontext
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1188,6 +1190,32 @@ class Handler(BaseHTTPRequestHandler):
                     "status": (a["manual_status"] if a and a["manual_status"] else ("آنلاین" if online else "")),
                 })
             return self.send_json({"members": out_members})
+
+        m = re.match(r"^/api/classes/(\d+)/galene-status$", path)
+        if m:
+            # Galene's .status handler sends no CORS header, so the
+            # browser cannot read it cross-origin from the portal
+            # domain. Fetch it server-side and hand the endpoint back
+            # same-origin; the media connection itself stays Galene.
+            user = self.require(path)
+            if not user:
+                return
+            cls = get_class(db, int(m.group(1)))
+            if not cls or not can_enter_class(user, cls):
+                return self.send_json({"error": "forbidden"}, 403)
+            settings = db.get_settings()
+            base = (settings.get("galene_base_url") or "").rstrip("/")
+            slug = cls["galene_group"] or cls["slug"]
+            url = f"{base}/group/{urllib.parse.quote(slug)}/.status"
+            try:
+                with urllib.request.urlopen(url, timeout=10) as resp:  # noqa: S310 (own server)
+                    raw = resp.read().decode("utf-8", "replace")
+                return self.send_json(json.loads(raw))
+            except urllib.error.HTTPError as exc:
+                return self.send_json({"error": "group status", "status": exc.code},
+                                      exc.code if exc.code == 404 else 502)
+            except Exception:
+                return self.send_json({"error": "media unreachable"}, 502)
 
         m = re.match(r"^/api/classes/(\d+)/whiteboard$", path)
         if m:

@@ -9,6 +9,8 @@
 }
 
 {$MEET_DOMAIN:meet.example.org} {
+	header Access-Control-Allow-Origin https://{$PORTAL_DOMAIN:portal.example.org}
+	header Vary Origin
 	reverse_proxy galene:8443 {
 		# Galene serves its own (self-signed) TLS inside the compose
 		# network; Caddy terminates public TLS and forwards WebSocket.

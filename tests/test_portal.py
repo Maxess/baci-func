@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 import urllib.parse
 import zipfile
 from datetime import datetime, timedelta
@@ -369,6 +370,45 @@ class PortalTest(unittest.TestCase):
         status, _h, _b = student_c.request("GET", f"/galene-auth/{other['slug']}")
         self.assertEqual(status, 403)
         status, _h, _b = student_c.request("POST", f"/api/classes/{other['id']}/galene-token", b"")
+        self.assertEqual(status, 403)
+
+    def test_galene_status_proxy(self):
+        # The browser cannot fetch Galene's .status cross-origin (the
+        # handler sends no CORS header), so the portal proxies it
+        # same-origin and hands back the WebSocket endpoint.
+        cls = self.create_class()
+        student = self.db.get_user_by_username("student")
+        self.db.execute("INSERT OR IGNORE INTO class_members(class_id,user_id) VALUES(?,?)",
+                        (cls["id"], student["id"]))
+        student_c = Client(self.port)
+        student_c.login("student", "student123")
+
+        seen = {}
+
+        class FakeResp:
+            def read(self):
+                return b'{"endpoint": "wss://media.example.org/group/x/ws"}'
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def fake_open(url, timeout=None):
+            seen["url"] = url
+            return FakeResp()
+
+        with mock.patch("portal.app.urllib.request.urlopen", side_effect=fake_open):
+            status, _h, body = student_c.request(
+                "GET", f"/api/classes/{cls['id']}/galene-status")
+        self.assertEqual(status, 200)
+        data = json.loads(body.decode("utf-8"))
+        self.assertIn("/group/", data["endpoint"])
+        self.assertIn(f"/group/{cls['galene_group']}/.status", seen["url"])
+
+        other = self.create_class("تاریخ دهم")
+        status, _h, _b = student_c.request("GET", f"/api/classes/{other['id']}/galene-status")
         self.assertEqual(status, 403)
 
     def test_jwt_key_lengths_match_galene(self):

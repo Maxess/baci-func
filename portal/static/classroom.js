@@ -256,7 +256,14 @@ async function connectOnce() {
     hideError();
     setStatus('در حال اتصال به کلاس…', 'wait');
 
-    var r = await fetch(BASE + '/group/' + encodeURIComponent(GROUP) + '/.status');
+    // Galene's .status sends no CORS header, so the portal fetches
+    // it server-side (same-origin) and hands back the endpoint.
+    var r = await fetch('/api/classes/' + CLASS_ID + '/galene-status', {credentials: 'same-origin'});
+    if (r.status === 404) {
+        setStatus('اتاق کلاس یافت نشد', 'off');
+        showError('اتاق این کلاس هنوز روی سرور رسانه ساخته نشده است. مدیر پورتال از صفحه‌ی کلاس «همگام‌سازی اتاق» را بزند، سپس «تلاش دوباره» را امتحان کنید.');
+        return;
+    }
     if (!r.ok) throw new Error('status ' + r.status);
     var status = await r.json();
     if (!status.endpoint) throw new Error('no endpoint');
