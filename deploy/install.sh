@@ -15,7 +15,8 @@
 #      first run, saved to /root/school-portal-admin.txt)
 #   5. installs + starts galene / school-portal / recording-worker
 #   6. installs Caddy, writes a host Caddyfile for your two domains
-#      (automatic HTTPS) and opens the firewall (80/443/8443/1194)
+#      (automatic HTTPS) and opens the firewall (80/443/1194;
+#      Galene's own 8443 stays loopback-only behind Caddy)
 #
 # Options:
 #   --portal-domain D     public portal domain (default: env or class.example.ir)
@@ -235,7 +236,25 @@ cd "$APP_DIR/galene"
 log "Building Galene (first build downloads Go modules, a few minutes)"
 CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o galene .
 mkdir -p groups data recordings
-[ -f data/config.json ] || printf '{"writableGroups": true}\n' > data/config.json
+# Galene server config: writable groups + allow the portal origin so
+# the integrated classroom page (on the portal domain) may open the
+# media WebSocket / .status endpoints cross-origin.
+python3 - data/config.json "https://$PORTAL_DOMAIN" <<'PYEOF'
+import json, sys
+path, origin = sys.argv[1], sys.argv[2]
+try:
+    with open(path) as fh:
+        cfg = json.load(fh)
+except Exception:
+    cfg = {}
+cfg["writableGroups"] = True
+origins = cfg.get("allowOrigin") or []
+if origin not in origins:
+    origins.append(origin)
+cfg["allowOrigin"] = origins
+with open(path, "w") as fh:
+    json.dump(cfg, fh, indent=2)
+PYEOF
 
 mkdir -p "$APP_DIR/data/uploads" "$APP_DIR/data/recordings-out"
 chown -R "$SERVICE_USER:$SERVICE_USER" "$APP_DIR"
@@ -273,8 +292,8 @@ for unit in galene school-portal recording-worker; do
     cp "$APP_DIR/deploy/systemd/$unit.service" "/etc/systemd/system/$unit.service"
 done
 # Point the portal service at the real public domains.
-sed -i "s#https://portal.example.org#https://$PORTAL_DOMAIN#g" /etc/systemd/system/school-portal.service
-sed -i "s#https://meet.example.org:8443#https://$MEET_DOMAIN:8443#g" /etc/systemd/system/school-portal.service
+sed -i -E "s#Environment=PORTAL_PUBLIC_URL=https://[^[:space:]\"']+#Environment=PORTAL_PUBLIC_URL=https://$PORTAL_DOMAIN#g" /etc/systemd/system/school-portal.service
+sed -i -E "s#Environment=GALENE_BASE_URL=https://[^[:space:]\"']+#Environment=GALENE_BASE_URL=https://$MEET_DOMAIN#g" /etc/systemd/system/school-portal.service
 systemctl daemon-reload
 systemctl enable --now galene school-portal recording-worker
 
@@ -378,11 +397,16 @@ if [ "$SKIP_FIREWALL" != "1" ] && command -v ufw >/dev/null 2>&1; then
     ufw allow OpenSSH >/dev/null 2>&1 || true
     ufw allow 80/tcp >/dev/null
     ufw allow 443/tcp >/dev/null
-    ufw allow 8443/tcp >/dev/null
+    # Galene's own TLS port (8443, self-signed) must never be public:
+    # users only see the media domain on 443 through Caddy. Remove any
+    # old public 8443 rule from previous installs, keep loopback only.
+    ufw delete allow 8443/tcp >/dev/null 2>&1 || true
+    ufw delete allow from 127.0.0.1 to any port 8443 proto tcp >/dev/null 2>&1 || true
+    ufw allow from 127.0.0.1 to any port 8443 proto tcp >/dev/null
     ufw allow 1194/tcp >/dev/null
     ufw allow 1194/udp >/dev/null
     ufw --force enable >/dev/null
-    log "Firewall on (SSH port $SSH_PORT, 80, 443, 8443, 1194/tcp+udp)"
+    log "Firewall on (SSH port $SSH_PORT, 80, 443, 1194/tcp+udp; 8443 loopback-only)"
 fi
 
 # --------------------------------------------------------------- summary
@@ -392,7 +416,8 @@ cat <<EOF
   Installation finished
 ====================================================================
   Portal : https://$PORTAL_DOMAIN
-  Galene : https://$MEET_DOMAIN:8443   (direct)  /  https://$MEET_DOMAIN
+  Classroom media: https://$MEET_DOMAIN  (reached from inside the portal;
+                     raw Galene port 8443 is loopback-only, never public)
   Login  : admin  (password in /root/school-portal-admin.txt)
 
   Next steps:

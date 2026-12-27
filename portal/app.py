@@ -29,7 +29,7 @@ from portal.db import DB, ROLE_LABELS, verify_password, now_iso, today_str  # no
 from portal.excel_import import parse_spreadsheet, rows_to_dicts  # noqa: E402
 from portal.galene_sync import (  # noqa: E402
     get_or_create_secret, make_jwt, permissions_for_role,
-    sync_class_to_galene, group_url,
+    sync_class_to_galene, group_url, sync_school_branding,
 )
 from portal.recording_worker import queue_recording  # noqa: E402
 
@@ -431,7 +431,7 @@ def settings_page(db, user, query):
 
       <h2>اتصال به Galene</h2>
       <div class="field-row">
-        {field("galene_base_url","آدرس Galene")}
+        {field("galene_base_url","آدرس سرور کلاس آنلاین (رسانه)")}
         {field("portal_public_url","آدرس عمومی پورتال (برای SSO)")}
         {field("galene_groups_dir","پوشه groups گالنه")}
         {field("galene_admin_username","کاربر ادمین گالنه (حالت API)")}
@@ -569,7 +569,6 @@ def class_detail_page(db, user, cls, query):
     members = class_members(db, cls["id"])
     member_ids = {m["id"] for m in members}
     teacher = db.get_user(cls["teacher_id"]) if cls["teacher_id"] else None
-    galene_url = group_url(db.get_settings(), cls)
     member_rows = "".join(
         f'<tr><td>{esc(m["full_name"] or m["username"])}</td><td>{esc(m["username"])}</td>'
         f'<td>{esc(ROLE_LABELS.get(m["role"], m["role"]))}</td><td>{esc(m["student_code"])}</td>'
@@ -596,11 +595,10 @@ def class_detail_page(db, user, cls, query):
       · {esc(cls["schedule_text"])}</p>
       <p>{esc(cls["description"])}</p>
       <div class="flex">
-        <a class="btn" href="/classroom/{cls['id']}">🎥 ورود به صفحه کلاس (تخته + گالنه)</a>
-        <a class="btn secondary" href="{esc(galene_url)}" target="_blank" rel="noopener">باز کردن مستقیم در گالنه</a>
+        <a class="btn" href="/classroom/{cls['id']}">🎥 ورود به کلاس زنده</a>
         <a class="btn secondary" href="/classes/{cls['id']}/attendance.csv">دانلود حضورغیاب امروز (CSV)</a>
       </div>
-      <p class="muted" dir="ltr" style="text-align:left">Galene group: {esc(cls["galene_group"] or cls["slug"])}</p>
+      <p class="muted">کلاس آنلاین، گفت‌وگو و تخته همه در صفحه‌ی کلاسِ همین پورتال برگزار می‌شود؛ ورود جداگانه‌ای لازم نیست.</p>
       {f'<form method="post" action="/classes/{cls["id"]}/sync"><button class="btn secondary">همگام‌سازی اتاق با Galene</button></form>' if manage else ""}
     </div>
     <div class="card"><h2>اعضای کلاس ({len(members)})</h2>
@@ -622,12 +620,13 @@ def class_detail_page(db, user, cls, query):
 
 
 def classroom_page(db, user, cls):
+    """Integrated live classroom: our own UI on top of the Galene media
+    protocol (audio/video/chat/recording stay inside the portal)."""
     s = db.get_settings()
     ensure_whiteboard(db, cls["id"])
     wb = db.conn.execute("SELECT * FROM whiteboards WHERE class_id=?", (cls["id"],)).fetchone()
     bg_book = db.conn.execute("SELECT * FROM books WHERE id=?", (wb["background_book_id"],)).fetchone() if wb and wb["background_book_id"] else None
     can_draw = can_manage_class(user, cls) or (s.get("allow_student_draw") == "1" and user["role"] == "student")
-    galene_url = group_url(s, cls)
     books = [b for b in db.conn.execute("SELECT * FROM books ORDER BY title").fetchall()
              if book_visible_to(b, user, db)]
     book_opts = '<option value="">— تخته خالی —</option>' + "".join(
@@ -655,33 +654,69 @@ def classroom_page(db, user, cls):
             <canvas id="boardCanvas" style="pointer-events:{'auto' if can_draw else 'none'}"></canvas>
           </div>
         </div>"""
+    slug = cls["galene_group"] or cls["slug"]
+    record_btn = ('<button class="btn small danger" id="btnRecord" type="button" hidden>⏺ شروع ضبط</button>'
+                  if user["role"] in ("admin", "teacher") else "")
     extra = (f'<meta name="class-id" content="{cls["id"]}">'
-             f'<meta name="heartbeat-seconds" content="{esc(s.get("heartbeat_seconds","15"))}">')
+             f'<meta name="galene-group" content="{esc(urllib.parse.quote(slug))}">'
+             f'<meta name="galene-base" content="{esc((s.get("galene_base_url") or "").rstrip("/"))}">'
+             f'<meta name="galene-username" content="{esc(urllib.parse.quote(user["username"]))}">'
+             f'<meta name="heartbeat-seconds" content="{esc(s.get("heartbeat_seconds", "15"))}">')
     content = f"""
-    <h1>{esc(cls["title"])} — صفحه کلاس زنده</h1>
+    <h1>{esc(cls["title"])} — کلاس زنده</h1>
     <div class="classroom-grid">
       <div>
         <div class="card">
-          <div class="flex">
-            <a class="btn" href="{esc(galene_url)}" target="_blank" rel="noopener">🎥 ورود به کلاس آنلاین (Galene)</a>
-            <span class="muted">ورود با همان حساب پورتال انجام می‌شود (SSO)؛ رمز دوم لازم نیست.</span>
+          <div class="flex" style="margin-bottom:10px">
+            <span class="badge wait" id="liveStatus">در حال اتصال به کلاس…</span>
+            <span class="muted">صدا، تصویر، گفت‌وگو و ضبط — همه همین‌جا در پورتال مدرسه.</span>
           </div>
-          <p class="muted">اگر گالنه روی همین سرور نصب شده ولی هنوز در دسترس نیست، راهنمای نصب در README را ببینید.
-          تخته و حضورغیاب پورتال همین‌جا کار می‌کند.</p>
+          <div class="alert err" id="liveError" hidden>
+            <span id="liveErrorText"></span>
+            <button class="btn small" id="btnReconnect" type="button">تلاش دوباره</button>
+          </div>
+          <div class="flex controls" id="liveControls" style="margin-bottom:12px">
+            <button class="btn small secondary" id="btnCamera" type="button" disabled>🎥 دوربین</button>
+            <button class="btn small secondary" id="btnMic" type="button" disabled>🎤 میکروفون</button>
+            <button class="btn small secondary" id="btnScreen" type="button" disabled>🖥️ اشتراک صفحه</button>
+            {record_btn}
+            <button class="btn small secondary" id="btnRaise" type="button" disabled>✋ دست بلند</button>
+            <a class="btn small danger" id="btnLeave" href="/classes/{cls['id']}">ترک کلاس</a>
+          </div>
+          <div class="video-grid" id="videoGrid"></div>
+          <div id="captionBar" class="caption-bar" hidden></div>
+          <p class="muted" style="margin-top:10px">برای روشن کردن دوربین/میکروفون مرورگر از شما اجازه می‌خواهد.
+          اگر تصویر کسی نیامد یا اتصال قطع شد، «تلاش دوباره» را بزنید.</p>
         </div>
         {board_tools}
       </div>
-      <div class="card"><h2 style="margin-top:0">حضور لحظه‌ای</h2>
-        <p class="muted">با باز بودن این صفحه، حضور شما ثبت و هر چند ثانیه به‌روز می‌شود.</p>
-        <div id="presence-list">در حال دریافت…</div>
+      <div>
+        <div class="card"><h2 style="margin-top:0">شرکت‌کنندگان</h2>
+          <div id="participants"><p class="muted">در حال اتصال…</p></div>
+        </div>
+        <div class="card">
+          <h2 style="margin-top:0">گفت‌وگو</h2>
+          <div class="muted" id="chatDestWrap" hidden>پیام خصوصی به <b id="chatDestName"></b>
+            <button class="btn small secondary" id="chatDestClear" type="button">لغو (ارسال برای همه)</button></div>
+          <div class="chat-box" id="chatBox"></div>
+          <div class="flex" style="margin-top:10px">
+            <input id="chatInput" placeholder="پیام بنویسید و Enter بزنید…" autocomplete="off" style="flex:1">
+            <button class="btn small" id="chatSend" type="button">ارسال</button>
+          </div>
+          <input type="file" id="fileInput" hidden>
+        </div>
+        <div class="card"><h2 style="margin-top:0">حضور لحظه‌ای</h2>
+          <p class="muted">با باز بودن این صفحه، حضور شما ثبت و هر چند ثانیه به‌روز می‌شود.</p>
+          <div id="presence-list">در حال دریافت…</div>
+        </div>
       </div>
     </div>"""
-    scripts = ('<script src="/static/app.js?v=2" defer></script>'
-               '<script src="/static/whiteboard.js?v=2" defer></script>') if s.get("whiteboard_enabled") == "1" \
-        else '<script src="/static/app.js?v=2" defer></script>'
+    scripts = ('<script src="/static/galene-protocol.js?v=1"></script>'
+               '<script src="/static/classroom.js?v=1" defer></script>'
+               '<script src="/static/app.js?v=2" defer></script>')
+    if s.get("whiteboard_enabled") == "1":
+        scripts += '<script src="/static/whiteboard.js?v=2" defer></script>'
     return layout(db, user, "کلاس زنده", content + scripts, s, extra_head=extra)
-
-
 def books_page(db, user, query):
     all_books = db.conn.execute(
         "SELECT b.*, c.title class_title FROM books b LEFT JOIN classes c ON c.id=b.class_id ORDER BY b.created_at DESC"
@@ -1104,16 +1139,9 @@ class Handler(BaseHTTPRequestHandler):
                 "SELECT * FROM classes WHERE slug=? OR galene_group=?", (slug, slug)).fetchone()
             if not cls or not can_enter_class(user, cls):
                 return self.forbidden()
-            settings = db.get_settings()
-            secret = get_or_create_secret(db)
-            audience = group_url(settings, cls)
-            token = make_jwt(secret, settings.get("galene_jwt_kid") or "school-portal-1",
-                             user["username"], audience,
-                             permissions_for_role(user["role"]),
-                             issuer=settings.get("portal_public_url") or "school-portal")
-            join_url = audience + ("&" if "?" in audience else "?") + \
-                f"token={urllib.parse.quote(token)}&username={urllib.parse.quote(user['username'])}"
-            return self.redirect(join_url)
+            # The classroom lives inside the portal: bounce straight to
+            # the integrated class page, which mints its own media token.
+            return self.redirect(f"/classroom/{cls['id']}")
 
         if path == "/books":
             user = self.require(path)
@@ -1255,6 +1283,12 @@ class Handler(BaseHTTPRequestHandler):
             form = self.form_fields()
             # colour fields come back as #rrggbb; keep them sane
             db.set_settings(form)
+            try:
+                sync_school_branding(db, BASE_DIR)
+                for row in db.conn.execute("SELECT * FROM classes").fetchall():
+                    sync_class_to_galene(db, row)
+            except Exception:
+                traceback.print_exc()
             return self.redirect("/admin/settings?msg=" + urllib.parse.quote("تنظیمات ذخیره شد"))
 
         if path == "/admin/users/create":
@@ -1423,6 +1457,26 @@ class Handler(BaseHTTPRequestHandler):
             return self.redirect("/recordings")
 
         # ---- APIs -------------------------------------------------------
+        m = re.match(r"^/api/classes/(\d+)/galene-token$", path)
+        if m:
+            cls = get_class(db, int(m.group(1)))
+            if not cls or not can_enter_class(user, cls):
+                return self.send_json({"error": "forbidden"}, 403)
+            self.read_body()
+            settings = db.get_settings()
+            secret = get_or_create_secret(db)
+            audience = group_url(settings, cls)
+            token = make_jwt(secret, settings.get("galene_jwt_kid") or "school-portal-1",
+                             user["username"], audience,
+                             permissions_for_role(user["role"]),
+                             issuer=settings.get("portal_public_url") or "school-portal")
+            return self.send_json({
+                "token": token,
+                "group": cls["galene_group"] or cls["slug"],
+                "base": (settings.get("galene_base_url") or "").rstrip("/"),
+                "username": user["username"],
+            })
+
         m = re.match(r"^/api/classes/(\d+)/heartbeat$", path)
         if m:
             cls = get_class(db, int(m.group(1)))
@@ -1533,6 +1587,14 @@ def main(argv=None):
     UPLOADS_DIR = args.uploads
     os.makedirs(UPLOADS_DIR, exist_ok=True)
     DB_INSTANCE = DB(args.db)
+    # Self-heal upgraded installs: rewrite Galene groups (fresh JWT keys)
+    # and the Galene skin with the current school branding.
+    try:
+        sync_school_branding(DB_INSTANCE, BASE_DIR)
+        for row in DB_INSTANCE.conn.execute("SELECT * FROM classes").fetchall():
+            sync_class_to_galene(DB_INSTANCE, row)
+    except Exception:
+        traceback.print_exc()
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     print(f"School portal listening on http://{args.host}:{args.port} (db={args.db})", flush=True)
     try:

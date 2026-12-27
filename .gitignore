@@ -175,3 +175,5 @@ galene/recordings/*
 !galene/recordings/.gitkeep
 galene/galene
 .env
+# generated at runtime from admin branding settings
+galene/static/school-branding.css

@@ -18,7 +18,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import portal.app as app  # noqa: E402
 from portal.db import DB, today_str  # noqa: E402
 from portal.excel_import import parse_xlsx, rows_to_dicts  # noqa: E402
-from portal.galene_sync import verify_jwt, get_or_create_secret  # noqa: E402
+from portal.galene_sync import (  # noqa: E402
+    verify_jwt, get_or_create_secret, auth_keys_jwk, make_jwt, _b64url_decode,
+)
 from portal.recording_worker import (  # noqa: E402
     compute_scheduled_at, next_due_job, queue_recording, render_job,
 )
@@ -335,29 +337,63 @@ class PortalTest(unittest.TestCase):
                         (cls["id"], student["id"]))
         student_c = Client(self.port)
         student_c.login("student", "student123")
+
+        # Direct hits on the media side bounce into the integrated
+        # portal classroom (never into a Galene-branded page).
         status, headers, _b = student_c.request("GET", f"/galene-auth/{cls['slug']}")
         self.assertEqual(status, 302)
         location = headers.get("Location") or headers.get("location") or ""
-        self.assertIn("/group/", location)
-        token = urllib.parse.parse_qs(urllib.parse.urlparse(location).query)["token"][0]
-        payload = verify_jwt(get_or_create_secret(self.db), token)
+        self.assertEqual(location, f"/classroom/{cls['id']}")
+
+        # The classroom client mints its token from the portal API.
+        status, _h, body = student_c.request("POST", f"/api/classes/{cls['id']}/galene-token", b"")
+        self.assertEqual(status, 200)
+        data = json.loads(body.decode("utf-8"))
+        payload = verify_jwt(get_or_create_secret(self.db), data["token"])
         self.assertEqual(payload["sub"], "student")
-        self.assertEqual(payload["permissions"], ["message"])
+        self.assertEqual(payload["permissions"], ["present", "message"])
         self.assertIn(f"/group/{cls['slug']}/", payload["aud"])
+        self.assertEqual(data["group"], cls["galene_group"])
 
         teacher = Client(self.port)
         teacher.login("teacher", "teacher123")
-        status, headers, _b = teacher.request("GET", f"/galene-auth/{cls['slug']}")
-        token = urllib.parse.parse_qs(
-            urllib.parse.urlparse(headers.get("Location") or headers.get("location") or "").query)["token"][0]
-        payload = verify_jwt(get_or_create_secret(self.db), token)
+        status, _h, body = teacher.request("POST", f"/api/classes/{cls['id']}/galene-token", b"")
+        self.assertEqual(status, 200)
+        payload = verify_jwt(get_or_create_secret(self.db),
+                             json.loads(body.decode("utf-8"))["token"])
         self.assertIn("record", payload["permissions"])
         self.assertIn("op", payload["permissions"])
 
-        # a student of no class gets 403 for another class
+        # a student of no class gets 403 for another class (both doors)
         other = self.create_class("تاریخ دهم")
         status, _h, _b = student_c.request("GET", f"/galene-auth/{other['slug']}")
         self.assertEqual(status, 403)
+        status, _h, _b = student_c.request("POST", f"/api/classes/{other['id']}/galene-token", b"")
+        self.assertEqual(status, 403)
+
+    def test_jwt_key_lengths_match_galene(self):
+        # Galene's token.ParseKey accepts ONLY exact raw key lengths
+        # (HS256=32, HS384=48, HS512=64). Anything else makes every
+        # join fail with "not authorised" server-side.
+        allowed = {"HS256": 32, "HS384": 48, "HS512": 64}
+
+        secret = get_or_create_secret(self.db)
+        jwk = auth_keys_jwk(secret, "kid")[0]
+        self.assertEqual(len(_b64url_decode(jwk["k"])), allowed[jwk["alg"]])
+
+        # Legacy installs stored token_urlsafe(48) (48 raw bytes): the
+        # JWK must advertise HS384 with a 48-byte key, and tokens must
+        # verify under the same scheme Galene will use.
+        legacy = "A" * 64  # 48 raw bytes once b64url-decoded
+        self.db.set_setting("galene_jwt_secret", legacy)
+        jwk = auth_keys_jwk(legacy, "kid")[0]
+        self.assertEqual(jwk["alg"], "HS384")
+        self.assertEqual(len(_b64url_decode(jwk["k"])), 48)
+        token = make_jwt(legacy, "kid", "student", "https://media.example.org/group/x/",
+                         ["message"])
+        header = json.loads(_b64url_decode(token.split(".")[0]))
+        self.assertEqual(header["alg"], "HS384")
+        self.assertEqual(verify_jwt(legacy, token)["sub"], "student")
 
     def test_recording_delay_and_offpeak(self):
         finished = datetime.now().astimezone().replace(second=0, microsecond=0)

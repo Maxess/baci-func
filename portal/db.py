@@ -196,6 +196,7 @@ class DB:
         self._main_conn.executescript(SCHEMA)
         self._migrate_whiteboards()
         self._apply_env_settings()
+        self._migrate_galene_base_url()
         self._seed_defaults()
 
     def _connect(self):
@@ -310,6 +311,24 @@ class DB:
                     "INSERT INTO settings(key,value) VALUES(?,?)", (setting_key, value)
                 )
         self.conn.commit()
+
+    def _migrate_galene_base_url(self):
+        """Drop the raw :8443 Galene port from stored public URLs.
+
+        Public traffic goes through the reverse proxy on 443
+        (https://media.example.org), not Galene's self-signed :8443.
+        Localhost dev URLs keep their port.
+        """
+        row = self.conn.execute(
+            "SELECT value FROM settings WHERE key='galene_base_url'").fetchone()
+        if not row:
+            return
+        value = (row["value"] or "").rstrip("/")
+        if value.endswith(":8443") and "localhost" not in value and "127.0.0.1" not in value:
+            self.conn.execute(
+                "UPDATE settings SET value=? WHERE key='galene_base_url'",
+                (value[: -len(":8443")],))
+            self.conn.commit()
 
     def _seed_defaults(self):
         self.conn.commit()

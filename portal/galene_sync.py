@@ -42,22 +42,51 @@ def get_or_create_secret(db) -> str:
     settings = db.get_settings()
     secret = settings.get("galene_jwt_secret", "")
     if not secret:
-        secret = secrets.token_urlsafe(48)  # >= 32 bytes for HS256
+        # token_urlsafe(32) is a 43-char b64url string decoding to the
+        # exact 32 raw key bytes Galene wants for HS256.
+        secret = secrets.token_urlsafe(32)
         db.set_setting("galene_jwt_secret", secret)
     return secret
 
 
+# Galene's token.ParseKey (galene/token/jwt.go) accepts only exact key
+# lengths: HS256 -> 32 bytes, HS384 -> 48 bytes, HS512 -> 64 bytes.
+# Anything else makes Galene reject every token ("not authorised").
+_ALG_BY_KEYLEN = {32: ("HS256", hashlib.sha256), 48: ("HS384", hashlib.sha384),
+                  64: ("HS512", hashlib.sha512)}
+
+
+def _key_bytes_and_alg(secret: str):
+    """(raw_key_bytes, alg, hashfn) for a stored secret string.
+
+    Stored secrets are b64url text (token_urlsafe). Older installs
+    generated token_urlsafe(48) (48 raw bytes -> HS384); those keep
+    working because we decode and pick the alg by raw length.
+    """
+    try:
+        raw = _b64url_decode(secret)
+    except Exception:
+        raw = secret.encode("utf-8")
+    if len(raw) not in _ALG_BY_KEYLEN:
+        # Unknown-length legacy secret: derive a proper 32-byte key.
+        raw = hashlib.sha256(raw).digest()
+    alg, hashfn = _ALG_BY_KEYLEN[len(raw)]
+    return raw, alg, hashfn
+
+
 def auth_keys_jwk(secret: str, kid: str):
+    raw, alg, _hashfn = _key_bytes_and_alg(secret)
     return [{
-        "kty": "oct", "alg": "HS256", "kid": kid, "use": "sig",
-        "k": _b64url(secret.encode("utf-8")),
+        "kty": "oct", "alg": alg, "kid": kid, "use": "sig",
+        "k": _b64url(raw),
     }]
 
 
 def make_jwt(secret: str, kid: str, username: str, audience: str,
-             permissions, issuer: str = "school-portal", ttl: int = 60) -> str:
+             permissions, issuer: str = "school-portal", ttl: int = 180) -> str:
+    raw, alg, hashfn = _key_bytes_and_alg(secret)
     now = int(time.time())
-    header = {"alg": "HS256", "typ": "JWT", "kid": kid}
+    header = {"alg": alg, "typ": "JWT", "kid": kid}
     payload = {
         "sub": username, "aud": audience, "permissions": list(permissions),
         "iat": now, "exp": now + ttl, "iss": issuer,
@@ -66,15 +95,15 @@ def make_jwt(secret: str, kid: str, username: str, audience: str,
         f"{_b64url(json.dumps(header, separators=(',', ':')).encode())}."
         f"{_b64url(json.dumps(payload, separators=(',', ':')).encode())}"
     )
-    sig = hmac.new(secret.encode("utf-8"), signing.encode("ascii"), hashlib.sha256).digest()
+    sig = hmac.new(raw, signing.encode("ascii"), hashfn).digest()
     return f"{signing}.{_b64url(sig)}"
 
 
 def verify_jwt(secret: str, token: str) -> dict:
     """Verify signature + expiry. Used by tests / debugging."""
     head, payload_b64, sig_b64 = token.split(".")
-    expected = hmac.new(secret.encode("utf-8"), f"{head}.{payload_b64}".encode("ascii"),
-                        hashlib.sha256).digest()
+    raw, _alg, hashfn = _key_bytes_and_alg(secret)
+    expected = hmac.new(raw, f"{head}.{payload_b64}".encode("ascii"), hashfn).digest()
     if not hmac.compare_digest(expected, _b64url_decode(sig_b64)):
         raise ValueError("invalid signature")
     payload = json.loads(_b64url_decode(payload_b64))
@@ -86,8 +115,9 @@ def verify_jwt(secret: str, token: str) -> dict:
 def permissions_for_role(role: str):
     if role in ("admin", "teacher"):
         return ["op", "present", "message", "caption", "token", "record"]
-    # student: chat + (teacher-controlled) presenting off by default via role
-    return ["message"]
+    # student: chat + own camera/screen (teacher can unpresent/kick
+    # from the classroom UI); prevents the old token-perms join failure
+    return ["present", "message"]
 
 
 def build_group_definition(db, cls) -> dict:
@@ -184,3 +214,46 @@ def sync_class_to_galene(db, cls) -> dict:
         return {"ok": False, "message": f"حالت همگام‌سازی ناشناخته: {mode}", "url": url}
     except Exception as exc:  # network/file errors must not crash the portal
         return {"ok": False, "message": f"خطا در همگام‌سازی با گالنه: {exc}", "url": url}
+
+
+def _css_escape(text: str) -> str:
+    return (str(text).replace("\\", "\\\\").replace('"', '\\"')
+            .replace("\n", " ").replace("\r", " "))
+
+
+def sync_school_branding(db, base_dir: str) -> bool:
+    """Write Galene's runtime branding CSS (same-server installs).
+
+    Galene's own group pages are never linked from the portal any more
+    (the integrated classroom client speaks the Galene protocol
+    directly), but if someone opens the media host directly the skin
+    still carries the school name/colours instead of "Galene".
+    Returns True when a file was written.
+    """
+    settings = db.get_settings()
+    candidates = []
+    groups_dir = settings.get("galene_groups_dir") or ""
+    if groups_dir:
+        candidates.append(os.path.join(os.path.dirname(os.path.abspath(groups_dir)), "static"))
+    candidates.append(os.path.join(base_dir, "galene", "static"))
+    static_dir = next((c for c in candidates if os.path.isdir(c)), None)
+    if not static_dir:
+        return False
+    school = _css_escape(settings.get("school_name") or "مدرسه")
+    primary = settings.get("primary_color") or "#2563eb"
+    accent = settings.get("accent_color") or "#0ea5e9"
+    css = (
+        "/* Generated by school portal admin settings - do not edit. */\n"
+        f":root{{--school-primary:{primary};--school-accent:{accent}}}\n"
+        ".galene-header{font-size:0 !important;line-height:1.4}\n"
+        f'.galene-header::before{{content:"{school}";font-size:17px;font-weight:bold;color:var(--school-primary)}}\n'
+        "#title{font-size:0 !important}\n"
+        f'#title::before{{content:"{school} - کلاس آنلاین";font-size:19px;color:var(--school-primary)}}\n'
+        ".btn-success{background-color:var(--school-primary) !important;border-color:var(--school-primary) !important}\n"
+    )
+    path = os.path.join(static_dir, "school-branding.css")
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(css)
+    os.replace(tmp, path)
+    return True
