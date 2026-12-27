@@ -310,7 +310,7 @@ def layout(db, user, title, content, settings=None, extra_head=""):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)} | {school}</title>
-<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/style.css?v=3">
 <style>:root{{--primary:{esc(primary)};--accent:{esc(accent)}}}</style>
 {extra_head}
 </head>
@@ -642,7 +642,7 @@ def classroom_page(db, user, cls):
             <button class="btn small" id="setBackground" type="button">قرار دادن روی تخته</button>"""
         if can_draw:
             tools_inner += """
-            <button class="btn small secondary" id="toggleDraw" type="button">🖱️ تعامل با فایل (اسکرول PDF / کنترل فیلم)</button>
+            <button class="btn small secondary" id="toggleDraw" type="button">تعامل با فایل (اسکرول PDF / کنترل فیلم)</button>
             <label style="margin:0">رنگ قلم</label><input type="color" id="brushColor" value="#dc2626">
             <label style="margin:0">ضخامت</label><input type="number" id="brushSize" value="3" min="1" max="12" style="width:64px">
             <button class="btn small danger" id="clearBoard" type="button">پاک کردن تخته</button>"""
@@ -657,7 +657,7 @@ def classroom_page(db, user, cls):
           </div>
         </div>"""
     slug = cls["galene_group"] or cls["slug"]
-    record_btn = ('<button class="btn small danger" id="btnRecord" type="button" hidden>⏺ شروع ضبط</button>'
+    record_btn = ('<button class="tbtn" id="btnRecord" type="button" hidden title="شروع ضبط" aria-label="ضبط کلاس">شروع ضبط</button>'
                   if user["role"] in ("admin", "teacher") else "")
     extra = (f'<meta name="class-id" content="{cls["id"]}">'
              f'<meta name="galene-group" content="{esc(urllib.parse.quote(slug))}">'
@@ -668,44 +668,49 @@ def classroom_page(db, user, cls):
     <h1>{esc(cls["title"])} — کلاس زنده</h1>
     <div class="classroom-grid">
       <div>
-        <div class="card">
-          <div class="flex" style="margin-bottom:10px">
-            <span class="badge wait" id="liveStatus">در حال اتصال به کلاس…</span>
-            <span class="muted">صدا، تصویر، گفت‌وگو و ضبط — همه همین‌جا در پورتال مدرسه.</span>
+        <div class="card live-card">
+          <div class="stage-head">
+            <span class="status-pill wait"><span class="status-dot"></span><span id="liveStatus">در حال اتصال به کلاس…</span></span>
+            <span class="stage-hint">صدا، تصویر، گفت‌وگو و ضبط — همه همین‌جا در پورتال مدرسه</span>
+            <span class="session-timer" id="sessionTimer" hidden>00:00</span>
           </div>
           <div class="alert err" id="liveError" hidden>
             <span id="liveErrorText"></span>
             <button class="btn small" id="btnReconnect" type="button">تلاش دوباره</button>
           </div>
-          <div class="flex controls" id="liveControls" style="margin-bottom:12px">
-            <button class="btn small secondary" id="btnCamera" type="button" disabled>🎥 دوربین</button>
-            <button class="btn small secondary" id="btnMic" type="button" disabled>🎤 میکروفون</button>
-            <button class="btn small secondary" id="btnScreen" type="button" disabled>🖥️ اشتراک صفحه</button>
-            {record_btn}
-            <button class="btn small secondary" id="btnRaise" type="button" disabled>✋ دست بلند</button>
-            <a class="btn small danger" id="btnLeave" href="/classes/{cls['id']}">ترک کلاس</a>
-          </div>
           <div class="video-grid" id="videoGrid"></div>
           <div id="captionBar" class="caption-bar" hidden></div>
-          <p class="muted" style="margin-top:10px">برای روشن کردن دوربین/میکروفون مرورگر از شما اجازه می‌خواهد.
-          اگر تصویر کسی نیامد یا اتصال قطع شد، «تلاش دوباره» را بزنید.</p>
+          <div class="toolbar" id="liveControls">
+            <button class="tbtn" id="btnCamera" type="button" disabled title="دوربین" aria-label="دوربین">دوربین</button>
+            <button class="tbtn" id="btnMic" type="button" disabled title="میکروفون" aria-label="میکروفون">میکروفون</button>
+            <button class="tbtn" id="btnScreen" type="button" disabled title="اشتراک صفحه" aria-label="اشتراک صفحه">اشتراک صفحه</button>
+            {record_btn}
+            <button class="tbtn" id="btnRaise" type="button" disabled title="دست بلند" aria-label="دست بلند">دست بلند</button>
+            <a class="tbtn leave" id="btnLeave" href="/classes/{cls['id']}" title="ترک کلاس">ترک کلاس</a>
+          </div>
+          <p class="stage-hint" style="text-align:center;margin-top:8px">برای روشن کردن دوربین/میکروفون مرورگر از شما اجازه می‌خواهد.</p>
         {board_tools}
         </div>
       </div>
       <div>
-        <div class="card"><h2 style="margin-top:0">شرکت‌کنندگان</h2>
-          <div id="participants"><p class="muted">در حال اتصال…</p></div>
-        </div>
-        <div class="card">
-          <h2 style="margin-top:0">گفت‌وگو</h2>
-          <div class="muted" id="chatDestWrap" hidden>پیام خصوصی به <b id="chatDestName"></b>
-            <button class="btn small secondary" id="chatDestClear" type="button">لغو (ارسال برای همه)</button></div>
-          <div class="chat-box" id="chatBox"></div>
-          <div class="flex" style="margin-top:10px">
-            <input id="chatInput" placeholder="پیام بنویسید و Enter بزنید…" autocomplete="off" style="flex:1">
-            <button class="btn small" id="chatSend" type="button">ارسال</button>
+        <div class="card side-card">
+          <div class="tabs" role="tablist">
+            <button class="tab-btn active" id="tabBtnParticipants" type="button">شرکت‌کنندگان <span class="tab-count" id="partCount" hidden>0</span></button>
+            <button class="tab-btn" id="tabBtnChat" type="button">گفت‌وگو <span class="tab-count alert" id="chatUnread" hidden>0</span></button>
           </div>
-          <input type="file" id="fileInput" hidden>
+          <div id="tabParticipants">
+            <div id="participants"><p class="muted">در حال اتصال…</p></div>
+          </div>
+          <div id="tabChat" hidden>
+            <div class="muted" id="chatDestWrap" hidden>پیام خصوصی به <b id="chatDestName"></b>
+              <button class="btn small secondary" id="chatDestClear" type="button">لغو (ارسال برای همه)</button></div>
+            <div class="chat-box" id="chatBox"></div>
+            <div class="chat-send">
+              <input id="chatInput" placeholder="پیام بنویسید و Enter بزنید…" autocomplete="off">
+              <button class="send-btn" id="chatSend" type="button" title="ارسال پیام" aria-label="ارسال پیام">ارسال</button>
+            </div>
+            <input type="file" id="fileInput" hidden>
+          </div>
         </div>
         <div class="card"><h2 style="margin-top:0">حضور لحظه‌ای</h2>
           <p class="muted">با باز بودن این صفحه، حضور شما ثبت و هر چند ثانیه به‌روز می‌شود.</p>
@@ -714,7 +719,7 @@ def classroom_page(db, user, cls):
       </div>
     </div>"""
     scripts = ('<script src="/static/galene-protocol.js?v=1"></script>'
-               '<script src="/static/classroom.js?v=2" defer></script>'
+               '<script src="/static/classroom.js?v=3" defer></script>'
                '<script src="/static/app.js?v=2" defer></script>')
     return layout(db, user, "کلاس زنده", content + scripts, s, extra_head=extra)
 def books_page(db, user, query):

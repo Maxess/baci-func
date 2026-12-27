@@ -66,10 +66,149 @@ var diagStage = 'status';        // last connection stage, for error hints
 /* small helpers                                                       */
 /* ------------------------------------------------------------------ */
 
+/* ---- inline SVG icon set (stroke style, currentColor) ---- */
+var ICONS = {
+    mic: '<path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/>',
+    micoff: '<path d="M1 1l22 22"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"/><path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/>',
+    video: '<polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/>',
+    videooff: '<path d="M16 16v1a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2m5.66 0H14a2 2 0 0 1 2 2v3.34l1 1L23 7v10"/><line x1="1" y1="1" x2="23" y2="23"/>',
+    screen: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 13.5v-4m0 0L10.2 11.3M12 9.5l1.8 1.8"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>',
+    record: '<circle cx="12" cy="12" r="6.5" fill="currentColor" stroke="none"/>',
+    stop: '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/>',
+    hand: '<path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3z"/><path d="M7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/>',
+    leave: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z" transform="rotate(135 12 12)"/>',
+    chat: '<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>',
+    file: '<path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
+    send: '<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>',
+    warn: '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
+    kick: '<path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="18" y1="8" x2="23" y2="13"/><line x1="23" y1="8" x2="18" y2="13"/>',
+    trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+    pen: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>',
+    mouse: '<path d="M4 3l7.5 18 2.4-7.4L21 11z"/><path d="M13.5 12.6L20 19"/>',
+    image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
+    users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>'
+};
+
+function icon(name, size) {
+    return '<svg class="ic" width="' + (size || 20) + '" height="' + (size || 20) +
+        '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"' +
+        ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        (ICONS[name] || '') + '</svg>';
+}
+
+function mkIconBtn(iconName, title, fn, danger) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'icon-btn' + (danger ? ' danger' : '');
+    b.title = title;
+    b.setAttribute('aria-label', title);
+    b.innerHTML = icon(iconName, 17);
+    b.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        fn();
+    });
+    return b;
+}
+
+/* speaking indicator: highlight the tile of whoever is talking */
+var audioCtx = null;
+
+function watchSpeaking(entry, stream) {
+    try {
+        if (!stream.getAudioTracks().length) return;
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        if (!audioCtx) audioCtx = new AC();
+        if (audioCtx.state === 'suspended') audioCtx.resume().catch(function () { });
+        var src = audioCtx.createMediaStreamSource(stream);
+        var an = audioCtx.createAnalyser();
+        an.fftSize = 256;
+        src.connect(an);
+        var data = new Uint8Array(an.frequencyBinCount);
+        var iv = setInterval(function () {
+            if (!document.body.contains(entry.tile)) {
+                clearInterval(iv);
+                try { src.disconnect(); } catch (e) { }
+                entry.tile.classList.remove('speaking');
+                return;
+            }
+            an.getByteTimeDomainData(data);
+            var sum = 0;
+            for (var i = 0; i < data.length; i++) {
+                var v = (data[i] - 128) / 128;
+                sum += v * v;
+            }
+            var lvl = Math.sqrt(sum / data.length);
+            entry.tile.classList.toggle('speaking', lvl > 0.02);
+        }, 120);
+    } catch (e) { }
+}
+
+document.addEventListener('pointerdown', function () {
+    if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(function () { });
+    }
+});
+
+/* side-panel tabs + chat unread badge */
+var activeTab = 'participants';
+var chatUnread = 0;
+
+function switchTab(name) {
+    activeTab = name;
+    var tp = $('tabParticipants'), tc = $('tabChat');
+    var bp = $('tabBtnParticipants'), bc = $('tabBtnChat');
+    if (!tp || !tc) return;
+    tp.hidden = name !== 'participants';
+    tc.hidden = name !== 'chat';
+    if (bp) bp.classList.toggle('active', name === 'participants');
+    if (bc) bc.classList.toggle('active', name === 'chat');
+    if (name === 'chat') {
+        chatUnread = 0;
+        var badge = $('chatUnread');
+        if (badge) badge.hidden = true;
+        elChatBox.scrollTop = elChatBox.scrollHeight;
+    }
+}
+
+function bumpUnread() {
+    chatUnread++;
+    var badge = $('chatUnread');
+    if (badge) {
+        badge.hidden = false;
+        badge.textContent = chatUnread;
+    }
+}
+
+/* session timer (starts at first successful join) */
+var sessionStart = null;
+var sessionTimerIv = null;
+
+function startSessionTimer() {
+    if (sessionStart) return;
+    sessionStart = Date.now();
+    var el = $('sessionTimer');
+    if (el) el.hidden = false;
+    var tick = function () {
+        if (!el) return;
+        var s = Math.floor((Date.now() - sessionStart) / 1000);
+        var hh = String(Math.floor(s / 3600)).padStart(2, '0');
+        var mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+        var ss = String(s % 60).padStart(2, '0');
+        el.textContent = hh === '00' ? (mm + ':' + ss) : (hh + ':' + mm + ':' + ss);
+    };
+    tick();
+    sessionTimerIv = setInterval(tick, 1000);
+}
+
+
 function setStatus(text, kind) {
     if (!elStatus) return;
     elStatus.textContent = text;
-    elStatus.className = 'badge ' + (kind || 'wait');
+    var pill = elStatus.parentElement;
+    if (pill && pill.className.indexOf('status-pill') === 0) {
+        pill.className = 'status-pill ' + (kind || 'wait');
+    }
 }
 
 function showError(text) {
@@ -111,6 +250,10 @@ function addBubble(opts) {
     if (!opts.sys) {
         var head = document.createElement('div');
         head.className = 'bubble-head';
+        var bav = document.createElement('span');
+        bav.className = 'bavatar';
+        bav.textContent = (opts.who || '؟').trim().charAt(0) || '؟';
+        head.appendChild(bav);
         var who = document.createElement('b');
         who.textContent = opts.who || '';
         head.appendChild(who);
@@ -161,7 +304,9 @@ function makeTile(key, label, kind) {
 
     var av = document.createElement('div');
     av.className = 'tile-avatar';
-    av.textContent = '🎤';
+    var initial = (label || '؟').trim().charAt(0) || '؟';
+    av.setAttribute('data-initial', initial);
+    av.textContent = initial;
     av.hidden = true;
     tile.appendChild(av);
 
@@ -192,6 +337,10 @@ function attach(entry, stream) {
     var audioOnly = stream.getVideoTracks().length === 0;
     entry.tile.classList.toggle('audio-only', audioOnly);
     entry.avatar.hidden = !audioOnly;
+    if (entry._src !== stream) {
+        entry._src = stream;
+        watchSpeaking(entry, stream);
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -329,6 +478,7 @@ function onJoined(kind, group, perms, status, data, error, message) {
         diagStage = 'joined';
         joined = true;
         reconnectAttempts = 0;
+        startSessionTimer();
         hideError();
         setStatus('متصل هستید', 'on');
         try { conn.request({'': ['audio', 'video']}); } catch (e) { }
@@ -391,6 +541,7 @@ function onChat(msgId, sourceId, dest, username, time, privileged, history, kind
         tag: tag,
         time: time,
     });
+    if (activeTab !== 'chat' && !mine) bumpUnread();
 }
 
 function showCaption(text) {
@@ -470,8 +621,10 @@ function onUserMessage(sourceId, dest, username, time, privileged, kind, error, 
 function renderParticipants() {
     var box = elParticipants;
     box.textContent = '';
+    var countEl = $('partCount');
 
     if (!sc || !sc.users || !Object.keys(sc.users).length) {
+        if (countEl) countEl.hidden = true;
         var p = document.createElement('p');
         p.className = 'muted';
         p.textContent = joined ? 'هنوز شرکت‌کننده دیگری نیست.' : 'در حال اتصال…';
@@ -479,56 +632,58 @@ function renderParticipants() {
         return;
     }
 
+    var ids = Object.keys(sc.users);
+    if (countEl) {
+        countEl.hidden = false;
+        countEl.textContent = ids.length;
+    }
     var amOp = (sc.permissions || []).indexOf('op') >= 0;
 
-    Object.keys(sc.users).forEach(function (id) {
+    ids.forEach(function (id) {
         var u = sc.users[id];
         var isMe = (id === sc.id);
+        if (!joinTimes[id]) joinTimes[id] = Date.now();
 
         var row = document.createElement('div');
         row.className = 'user-row';
 
+        var av = document.createElement('span');
+        av.className = 'uavatar';
+        av.textContent = (u.username || '؟').trim().charAt(0) || '؟';
+        row.appendChild(av);
+
         var info = document.createElement('div');
         info.className = 'uinfo';
-        if (!joinTimes[id]) joinTimes[id] = Date.now();
+        var nameLine = document.createElement('div');
+        nameLine.className = 'uname-line';
         var name = document.createElement('b');
         name.textContent = u.username || '—';
-        info.appendChild(name);
-        var jt = document.createElement('span');
-        jt.className = 'muted';
-        jt.textContent = ' · از ساعت ' + fmtTime(new Date(joinTimes[id]));
-        info.appendChild(jt);
-        if (isMe) {
-            var me = document.createElement('span');
-            me.className = 'badge on';
-            me.textContent = 'شما';
-            info.appendChild(document.createTextNode(' '));
-            info.appendChild(me);
+        nameLine.appendChild(name);
+        function badge(text, cls) {
+            var s = document.createElement('span');
+            s.className = 'ubadge ' + cls;
+            s.textContent = text;
+            nameLine.appendChild(s);
         }
-        if ((u.permissions || []).indexOf('op') >= 0) {
-            var op = document.createElement('span');
-            op.className = 'badge';
-            op.textContent = 'مدیر جلسه';
-            info.appendChild(document.createTextNode(' '));
-            info.appendChild(op);
-        }
-        if (u.data && u.data.raisehand) {
-            var hd = document.createElement('span');
-            hd.className = 'badge wait';
-            hd.textContent = '✋ دست بلند';
-            info.appendChild(document.createTextNode(' '));
-            info.appendChild(hd);
-        }
+        if (isMe) badge('شما', 'me');
+        if ((u.permissions || []).indexOf('op') >= 0) badge('مدیر جلسه', 'op');
+        if (u.data && u.data.raisehand) badge('دست بلند', 'hand');
+        info.appendChild(nameLine);
+        var sub = document.createElement('div');
+        sub.className = 'muted usub';
+        sub.textContent = 'از ساعت ' + fmtTime(new Date(joinTimes[id]));
+        info.appendChild(sub);
         row.appendChild(info);
 
         var actions = document.createElement('div');
         actions.className = 'uactions';
 
         if (!isMe) {
-            actions.appendChild(mkBtn('پیام خصوصی', 'گفت‌وگوی خصوصی', function () {
+            actions.appendChild(mkIconBtn('chat', 'پیام خصوصی', function () {
                 setPrivateDest(id, u.username);
+                switchTab('chat');
             }));
-            actions.appendChild(mkBtn('ارسال فایل', 'ارسال فایل برای این شرکت‌کننده', function () {
+            actions.appendChild(mkIconBtn('file', 'ارسال فایل', function () {
                 pendingFileDest = id;
                 elFileInput.value = '';
                 elFileInput.click();
@@ -536,29 +691,29 @@ function renderParticipants() {
         }
         if (amOp && !isMe) {
             var canPresent = (u.permissions || []).indexOf('present') >= 0;
-            actions.appendChild(mkBtn(canPresent ? 'قطع ارائه' : 'اجازه ارائه',
-                'کنترل اشتراک تصویر/صفحه', function () {
-                    try { sc.userAction(canPresent ? 'unpresent' : 'present', id); } catch (e) { }
-                }));
-            actions.appendChild(mkBtn('اخطار', 'ارسال پیام هشدار', function () {
+            actions.appendChild(mkIconBtn('screen', canPresent ? 'قطع ارائه' : 'اجازه ارائه', function () {
+                try { sc.userAction(canPresent ? 'unpresent' : 'present', id); } catch (e) { }
+            }));
+            actions.appendChild(mkIconBtn('warn', 'ارسال اخطار', function () {
                 var text = window.prompt('متن اخطار برای ' + u.username + ':');
                 if (text) {
                     try { sc.userMessage('warning', id, text); } catch (e) { }
                 }
             }));
-            actions.appendChild(mkBtn('بی‌صدا', 'قطع صدای میکروفون', function () {
+            actions.appendChild(mkIconBtn('micoff', 'بی‌صدا کردن', function () {
                 try { sc.userMessage('mute', id); } catch (e) { }
             }));
-            actions.appendChild(mkBtn('اخراج', 'خارج کردن از کلاس', function () {
+            actions.appendChild(mkIconBtn('kick', 'اخراج از کلاس', function () {
                 if (window.confirm('«' + u.username + '» از کلاس اخراج شود؟')) {
                     try { sc.userAction('kick', id); } catch (e) { }
                 }
-            }, 'danger'));
+            }, true));
         }
         if (actions.children.length) row.appendChild(actions);
         box.appendChild(row);
     });
 }
+
 
 /* ------------------------------------------------------------------ */
 /* downstream streams                                                  */
@@ -729,28 +884,36 @@ function refreshControlStates() {
     var camVideo = !!(myCamera &&
         myCamera.stream.getVideoTracks().some(function (t) { return t.enabled; }));
     if (elCamera) {
-        elCamera.classList.toggle('btn-active', camVideo);
-        elCamera.textContent = camVideo ? '🎥 دوربین روشن است' : '🎥 دوربین';
+        elCamera.classList.toggle('is-off', !dis && !camVideo);
+        elCamera.classList.toggle('active', camVideo);
+        elCamera.innerHTML = icon(camVideo ? 'video' : 'videooff', 22);
+        elCamera.title = camVideo ? 'خاموش کردن دوربین' : 'روشن کردن دوربین';
     }
     var micOn = !!(myCamera &&
         myCamera.stream.getAudioTracks().some(function (t) { return t.enabled; }));
     if (elMic) {
-        elMic.classList.toggle('btn-active', micOn);
-        elMic.textContent = micOn ? '🎤 میکروفون روشن است' : '🎤 میکروفون';
+        elMic.classList.toggle('is-off', !dis && !micOn);
+        elMic.classList.toggle('active', micOn);
+        elMic.innerHTML = icon(micOn ? 'mic' : 'micoff', 22);
+        elMic.title = micOn ? 'بی‌صدا کردن میکروفون' : 'روشن کردن میکروفون';
     }
     if (elScreen) {
-        elScreen.classList.toggle('btn-active', !!myScreen);
-        elScreen.textContent = myScreen ? '🖥️ اشتراک صفحه فعال است' : '🖥️ اشتراک صفحه';
+        elScreen.classList.toggle('active', !!myScreen);
+        elScreen.innerHTML = icon('screen', 22);
+        elScreen.title = myScreen ? 'توقف اشتراک صفحه' : 'اشتراک صفحه';
     }
     if (elRecord) {
-        elRecord.classList.toggle('btn-active', recording);
-        elRecord.textContent = recording ? '⏹ توقف ضبط' : '⏺ شروع ضبط';
+        elRecord.classList.toggle('rec-on', recording);
+        elRecord.innerHTML = icon(recording ? 'stop' : 'record', 20);
+        elRecord.title = recording ? 'توقف ضبط' : 'شروع ضبط';
     }
     if (elRaise) {
-        elRaise.classList.toggle('btn-active', raised);
-        elRaise.textContent = raised ? '✋ دستم بالا است' : '✋ دست بلند';
+        elRaise.classList.toggle('active', raised);
+        elRaise.innerHTML = icon('hand', 22);
+        elRaise.title = raised ? 'پایین آوردن دست' : 'دست بلند';
     }
 }
+
 
 /* ------------------------------------------------------------------ */
 /* file transfer                                                       */
@@ -1011,15 +1174,19 @@ function wbInit() {
     var canDraw = wbHost.getAttribute('data-can-draw') === '1';
 
     if (canDraw) {
+        var tdIcon = $('toggleDraw'), cbIcon = $('clearBoard'), sbIcon = $('setBackground');
+        if (tdIcon) tdIcon.insertAdjacentHTML('afterbegin', icon('mouse', 16));
+        if (cbIcon) cbIcon.insertAdjacentHTML('afterbegin', icon('trash', 16));
+        if (sbIcon) sbIcon.insertAdjacentHTML('afterbegin', icon('image', 16));
         var toggleBtn = $('toggleDraw');
         if (toggleBtn) {
             toggleBtn.addEventListener('click', function () {
                 var off = wbCanvas.style.pointerEvents !== 'none';
                 wbCanvas.style.pointerEvents = off ? 'none' : 'auto';
                 wbCanvas.style.cursor = off ? 'default' : 'crosshair';
-                toggleBtn.textContent = off
-                    ? '✏️ حالت قلم (نوشتن روی فایل)'
-                    : '🖱️ تعامل با فایل (اسکرول PDF / کنترل فیلم)';
+                toggleBtn.innerHTML = off
+                    ? icon('pen', 16) + '<span>حالت قلم (نوشتن روی فایل)</span>'
+                    : icon('mouse', 16) + '<span>تعامل با فایل (اسکرول PDF / کنترل فیلم)</span>';
                 if (off) { wbDrawing = null; wbRender(); }
             });
         }
@@ -1139,6 +1306,18 @@ elScreen.addEventListener('click', function () { toggleScreen(); });
 elRaise.addEventListener('click', toggleRaise);
 if (elRecord) elRecord.addEventListener('click', toggleRecord);
 
+$('chatSend').innerHTML = icon('send', 20);
+var leaveBtnEl = $('btnLeave');
+if (leaveBtnEl) leaveBtnEl.innerHTML = icon('leave', 20) + '<span>ترک کلاس</span>';
+var tabBpEl = $('tabBtnParticipants'), tabBcEl = $('tabBtnChat');
+if (tabBpEl) {
+    tabBpEl.insertAdjacentHTML('afterbegin', icon('users', 17));
+    tabBpEl.addEventListener('click', function () { switchTab('participants'); });
+}
+if (tabBcEl) {
+    tabBcEl.insertAdjacentHTML('afterbegin', icon('chat', 17));
+    tabBcEl.addEventListener('click', function () { switchTab('chat'); });
+}
 $('chatSend').addEventListener('click', sendChat);
 elChatInput.addEventListener('keydown', function (e) {
     if (e.key === 'Enter') {
