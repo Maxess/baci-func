@@ -69,6 +69,21 @@ SRC_DIR="$(dirname "$SCRIPT_DIR")"
 log()  { printf '\n==> %s\n' "$*"; }
 warn() { printf '!! %s\n' "$*" >&2; }
 
+# Fresh Ubuntu servers often run unattended-upgrades in the first
+# minutes, holding the dpkg lock. Wait (up to ~3 min) instead of dying.
+wait_for_apt() {
+    _i=0
+    while [ "$_i" -lt 36 ]; do
+        if ! pgrep -f "unattended-upgrade|apt-get|dpkg" >/dev/null 2>&1; then
+            return 0
+        fi
+        [ "$_i" -eq 0 ] && log "Waiting for unattended-upgrades/apt to finish (dpkg lock)..."
+        sleep 5
+        _i=$((_i + 1))
+    done
+    warn "apt still busy after 3 minutes - continuing, apt may fail and installer can be re-run"
+}
+
 if [ "$(id -u)" != "0" ]; then
     echo "Please run as root:  sudo sh deploy/install.sh --portal-domain class.YOURDOMAIN --meet-domain media.YOURDOMAIN" >&2
     exit 1
@@ -87,6 +102,7 @@ PKGS="python3 ffmpeg ca-certificates curl git"
 [ "$SKIP_FIREWALL" = "1" ] || PKGS="$PKGS ufw"
 [ "$SKIP_CADDY" = "1" ] || PKGS="$PKGS gnupg debian-archive-keyring debian-keyring apt-transport-https"
 # shellcheck disable=SC2086
+wait_for_apt
 apt-get install -y $PKGS
 
 # ------------------------------------------------------------------- Go
@@ -258,6 +274,7 @@ if [ "$SKIP_CADDY" != "1" ]; then
         curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' \
             | tee /etc/apt/sources.list.d/caddy-stable.list >/dev/null
         apt-get update -y
+        wait_for_apt
         apt-get install -y caddy
     fi
     mkdir -p /etc/caddy
