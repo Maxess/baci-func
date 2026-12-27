@@ -1,8 +1,11 @@
 // Interactive whiteboard: draws over the presented book/PDF/image/video.
 //
 // Strokes are stored server-side (normalized 0..1000 coordinates), so all
-// participants stay in sync by polling. Only the teacher (or admin) draws
-// by default; students can draw when allow_student_draw=1.
+// participants stay in sync by polling. Sync is incremental (delta):
+// clients send last_seq/bg_version/stroke_gen and only receive new
+// strokes — or a tiny {"changed": false} — instead of the whole board.
+// Only the teacher (or admin) draws by default; students can draw when
+// allow_student_draw=1.
 (function () {
   var canvas = document.getElementById('boardCanvas');
   var host = document.getElementById('boardWrap');
@@ -12,7 +15,8 @@
   var ctx = canvas.getContext('2d');
   var strokes = [];
   var drawing = null;
-  var version = '';
+  // Delta-sync state: -1 means "no snapshot yet" (forces a full fetch).
+  var lastSeq = -1, bgVersion = -1, strokeGen = -1;
 
   function resize() {
     var r = host.getBoundingClientRect();
@@ -41,17 +45,29 @@
   }
 
   function poll() {
-    fetch('/api/classes/' + classId + '/whiteboard')
+    var url = '/api/classes/' + classId + '/whiteboard?since_seq=' + lastSeq +
+              '&bg_version=' + bgVersion + '&stroke_gen=' + strokeGen;
+    return fetch(url)
       .then(function (r) { return r.json(); })
       .then(function (d) {
-        if (d.version !== version) {
-          version = d.version;
+        if (!d.changed) return;
+        if (d.full) {
           strokes = d.strokes || [];
           var bg = document.getElementById('boardBg');
           if (bg && d.background_html !== undefined) bg.innerHTML = d.background_html;
-          redraw();
+        } else {
+          strokes = strokes.concat(d.strokes || []);
         }
+        lastSeq = d.last_seq; bgVersion = d.bg_version; strokeGen = d.stroke_gen;
+        redraw();
       }).catch(function () {});
+  }
+
+  function schedulePoll() {
+    // Visible tab: fresh board. Hidden tab (student is in the Galene
+    // tab): poll rarely to save server + battery, catch up on return.
+    var delay = document.hidden ? 10000 : 2500;
+    setTimeout(function () { poll().then(schedulePoll); }, delay);
   }
 
   function pos(e) {
@@ -89,14 +105,18 @@
       var done = drawing; drawing = null; redraw();
       fetch('/api/classes/' + classId + '/whiteboard/stroke', {method: 'POST',
         headers: {'Content-Type': 'application/json'}, body: JSON.stringify(done)})
-        .then(function () { version = ''; poll(); });
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (d && d.seq) { strokes.push(Object.assign({}, done, {seq: d.seq})); lastSeq = d.seq; }
+          redraw(); poll();
+        });
     });
 
     var clearBtn = document.getElementById('clearBoard');
     if (clearBtn) clearBtn.addEventListener('click', function () {
       if (!confirm('همه نوشته‌های تخته پاک شود؟')) return;
       fetch('/api/classes/' + classId + '/whiteboard/clear', {method: 'POST'}).then(function () {
-        strokes = []; version = ''; redraw(); poll();
+        strokes = []; strokeGen = -1; lastSeq = -1; redraw(); poll();
       });
     });
 
@@ -106,10 +126,13 @@
       fetch('/api/classes/' + classId + '/whiteboard/background', {method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({book_id: bgSel.value || null})})
-        .then(function () { version = ''; poll(); });
+        .then(function () { bgVersion = -1; poll(); });
     });
   }
 
   window.addEventListener('resize', resize);
-  resize(); poll(); setInterval(poll, 2500);
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) poll();
+  });
+  resize(); poll().then(schedulePoll);
 })();

@@ -37,6 +37,12 @@
 
   heartbeat();
   setInterval(heartbeat, hbSec * 1000);
-  setInterval(renderPresence, 5000);
+  // Presence list is small and the heartbeat already refreshes it when
+  // visible; poll every 10s (not 5s), and immediately when the user
+  // comes back to this tab (e.g. from the Galene tab).
+  setInterval(renderPresence, 10000);
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) { heartbeat(); setTimeout(renderPresence, 300); }
+  });
   renderPresence();
 })();

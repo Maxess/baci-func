@@ -20,6 +20,7 @@ import sys
 import threading
 import traceback
 import urllib.parse
+from contextlib import nullcontext
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -123,6 +124,38 @@ def book_visible_to(book, user, db) -> bool:
 
 def ensure_whiteboard(db, class_id):
     db.execute("INSERT OR IGNORE INTO whiteboards(class_id) VALUES(?)", (class_id,))
+
+
+def stroke_rows(db, class_id, since_seq=None):
+    """Whiteboard strokes as dicts, optionally only those after since_seq."""
+    if since_seq is None:
+        rows = db.conn.execute(
+            "SELECT seq,color,width,points_json FROM whiteboard_strokes "
+            "WHERE class_id=? ORDER BY seq", (class_id,)).fetchall()
+    else:
+        rows = db.conn.execute(
+            "SELECT seq,color,width,points_json FROM whiteboard_strokes "
+            "WHERE class_id=? AND seq>? ORDER BY seq", (class_id, int(since_seq))).fetchall()
+    out = []
+    for r in rows:
+        try:
+            points = json.loads(r["points_json"] or "[]")
+        except Exception:
+            points = []
+        out.append({"seq": r["seq"], "color": r["color"], "width": r["width"],
+                    "points": points})
+    return out
+
+
+def whiteboard_state(db, class_id):
+    """(background_version, stroke_gen, max_seq) for delta synchronisation."""
+    wb = db.conn.execute(
+        "SELECT background_version, stroke_gen FROM whiteboards WHERE class_id=?",
+        (class_id,)).fetchone()
+    row = db.conn.execute(
+        "SELECT COALESCE(MAX(seq),0) m FROM whiteboard_strokes WHERE class_id=?",
+        (class_id,)).fetchone()
+    return (wb["background_version"] or 0, wb["stroke_gen"] or 0, row["m"] or 0) if wb else (0, 0, 0)
 
 
 def book_background_html(db, book) -> str:
@@ -643,9 +676,9 @@ def classroom_page(db, user, cls):
         <div id="presence-list">در حال دریافت…</div>
       </div>
     </div>"""
-    scripts = ('<script src="/static/app.js" defer></script>'
-               '<script src="/static/whiteboard.js" defer></script>') if s.get("whiteboard_enabled") == "1" \
-        else '<script src="/static/app.js" defer></script>'
+    scripts = ('<script src="/static/app.js?v=2" defer></script>'
+               '<script src="/static/whiteboard.js?v=2" defer></script>') if s.get("whiteboard_enabled") == "1" \
+        else '<script src="/static/app.js?v=2" defer></script>'
     return layout(db, user, "کلاس زنده", content + scripts, s, extra_head=extra)
 
 
@@ -783,6 +816,62 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Location", location)
         self.end_headers()
 
+    def stream_file(self, full_path, content_type=None, filename=None,
+                    cache_seconds=None):
+        """Stream a file in chunks (never whole-file in RAM), with Range
+        support so PDF/video seeking works and large downloads do not
+        block the portal process."""
+        size = os.path.getsize(full_path)
+        start, end, status = 0, size - 1, 200
+        range_header = self.headers.get("Range", "")
+        m = re.match(r"bytes=(\d*)-(\d*)$", range_header.strip())
+        if m and (m.group(1) or m.group(2)):
+            try:
+                if m.group(1) and m.group(2):
+                    start, end = int(m.group(1)), int(m.group(2))
+                elif m.group(1):
+                    start, end = int(m.group(1)), size - 1
+                else:  # suffix range: last N bytes
+                    start, end = max(0, size - int(m.group(2))), size - 1
+                if start > end or start >= size:
+                    raise ValueError("range out of bounds")
+                end = min(end, size - 1)
+                status = 206
+            except (ValueError, OverflowError):
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+        length = max(0, end - start + 1) if size else 0
+        self.send_response(status)
+        self.send_header("Content-Type",
+                         content_type or mimetypes.guess_type(full_path)[0]
+                         or "application/octet-stream")
+        self.send_header("Content-Length", str(length))
+        self.send_header("Accept-Ranges", "bytes")
+        if status == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        if cache_seconds is not None:
+            self.send_header("Cache-Control", "public, max-age=%d" % int(cache_seconds))
+        if filename:
+            safe_name = urllib.parse.quote(str(filename))
+            self.send_header("Content-Disposition",
+                             f'inline; filename*=UTF-8\'\'{safe_name}')
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        if length == 0:
+            return
+        with open(full_path, "rb") as fh:
+            fh.seek(start)
+            remaining = length
+            while remaining > 0:
+                chunk = fh.read(min(64 * 1024, remaining))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                remaining -= len(chunk)
+
     def current_user(self):
         cookie = self.headers.get("Cookie", "")
         token = ""
@@ -813,8 +902,19 @@ class Handler(BaseHTTPRequestHandler):
                               '<div class="card"><h1>دسترسی ندارید</h1><p>این بخش برای نقش شما مجاز نیست.</p></div>'), 403)
 
     # -- GET --------------------------------------------------------------
+    def _dispatch_lock(self):
+        # File-backed DBs use per-thread connections (WAL), so requests
+        # run in parallel. Only the shared :memory: connection (tests /
+        # embedded use) needs the global lock.
+        try:
+            if self.db.path == ":memory:":
+                return LOCK
+        except Exception:
+            pass
+        return nullcontext()
+
     def do_GET(self):
-        with LOCK:
+        with self._dispatch_lock():
             try:
                 self.route_get()
             except BrokenPipeError:
@@ -827,7 +927,7 @@ class Handler(BaseHTTPRequestHandler):
                     pass
 
     def do_POST(self):
-        with LOCK:
+        with self._dispatch_lock():
             try:
                 self.route_post()
             except BrokenPipeError:
@@ -851,15 +951,7 @@ class Handler(BaseHTTPRequestHandler):
             name = os.path.basename(path)
             full = os.path.join(STATIC_DIR, name)
             if os.path.isfile(full):
-                ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
-                data = open(full, "rb").read()
-                self.send_response(200)
-                self.send_header("Content-Type", ctype)
-                self.send_header("Content-Length", str(len(data)))
-                self.send_header("Cache-Control", "public, max-age=3600")
-                self.end_headers()
-                self.wfile.write(data)
-                return
+                return self.stream_file(full, cache_seconds=3600)
             return self.send_html("یافت نشد", 404)
 
         if path == "/samples/students.csv":
@@ -883,18 +975,10 @@ class Handler(BaseHTTPRequestHandler):
             book = db.conn.execute("SELECT * FROM books WHERE id=?", (int(m.group(1)),)).fetchone()
             if not book or not book_visible_to(book, user, db):
                 return self.send_html("یافت نشد", 404)
-            full = os.path.join(UPLOADS_DIR, book["stored_name"])
+            full = os.path.join(UPLOADS_DIR, os.path.basename(book["stored_name"]))
             if not os.path.isfile(full):
                 return self.send_html("فایل روی سرور نیست", 404)
-            ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
-            data = open(full, "rb").read()
-            self.send_response(200)
-            self.send_header("Content-Type", ctype)
-            self.send_header("Content-Length", str(len(data)))
-            self.send_header("Content-Disposition", f'inline; filename="{book["original_name"]}"')
-            self.end_headers()
-            self.wfile.write(data)
-            return
+            return self.stream_file(full, filename=book["original_name"])
 
         m = re.match(r"^/recording-output/(\d+)$", path)
         if m:
@@ -906,13 +990,8 @@ class Handler(BaseHTTPRequestHandler):
             rec = db.conn.execute("SELECT * FROM recordings WHERE id=?", (int(m.group(1)),)).fetchone()
             if not rec or not rec["output_path"] or not os.path.isfile(rec["output_path"]):
                 return self.send_html("فایل خروجی یافت نشد", 404)
-            data = open(rec["output_path"], "rb").read()
-            self.send_response(200)
-            self.send_header("Content-Type", mimetypes.guess_type(rec["output_path"])[0] or "video/webm")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-            return
+            return self.stream_file(rec["output_path"],
+                                    filename=os.path.basename(rec["output_path"]))
 
         if path == "/":
             if self.current_user():
@@ -1094,16 +1173,41 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"error": "forbidden"}, 403)
             ensure_whiteboard(db, cls["id"])
             wb = db.conn.execute("SELECT * FROM whiteboards WHERE class_id=?", (cls["id"],)).fetchone()
+            bg_version, stroke_gen, max_seq = whiteboard_state(db, cls["id"])
+
+            # Delta protocol (whiteboard.js): no params = full snapshot;
+            # with since_seq/bg_version/stroke_gen the server returns only
+            # new strokes, or {"changed": false} when nothing changed.
+            since_raw = query.get("since_seq", [None])[0]
+            if since_raw is not None:
+                try:
+                    since_seq = int(since_raw)
+                    client_bg = int(query.get("bg_version", [-1])[0])
+                    client_gen = int(query.get("stroke_gen", [-1])[0])
+                except (TypeError, ValueError):
+                    since_seq, client_bg, client_gen = None, -1, -1
+                if since_seq is not None and client_bg == bg_version and client_gen == stroke_gen:
+                    if since_seq >= max_seq:
+                        return self.send_json({
+                            "changed": False, "last_seq": max_seq,
+                            "bg_version": bg_version, "stroke_gen": stroke_gen,
+                        })
+                    new_strokes = stroke_rows(db, cls["id"], since_seq=since_seq)
+                    return self.send_json({
+                        "changed": True, "full": False, "strokes": new_strokes,
+                        "last_seq": max_seq, "bg_version": bg_version,
+                        "stroke_gen": stroke_gen,
+                    })
+
             book = db.conn.execute("SELECT * FROM books WHERE id=?", (wb["background_book_id"],)).fetchone() if wb["background_book_id"] else None
-            try:
-                strokes = json.loads(wb["strokes_json"] or "[]")
-            except Exception:
-                strokes = []
+            strokes = stroke_rows(db, cls["id"])
             return self.send_json({
+                "changed": True, "full": True, "strokes": strokes,
+                "last_seq": max_seq, "bg_version": bg_version,
+                "stroke_gen": stroke_gen,
                 "background_book_id": wb["background_book_id"],
                 "background_html": book_background_html(db, book),
-                "strokes": strokes,
-                "version": (wb["updated_at"] or "") + ":" + str(len(strokes)),
+                "version": f"{bg_version}:{stroke_gen}:{max_seq}",
             })
 
         return self.send_html(layout(db, self.current_user(), "یافت نشد",
@@ -1357,17 +1461,25 @@ class Handler(BaseHTTPRequestHandler):
                      "width": max(1, min(12, int(stroke.get("width", 3)))),
                      "points": clean_points}
             ensure_whiteboard(db, cls["id"])
-            wb = db.conn.execute("SELECT strokes_json FROM whiteboards WHERE class_id=?", (cls["id"],)).fetchone()
-            try:
-                strokes = json.loads(wb["strokes_json"] or "[]")
-            except Exception:
-                strokes = []
-            strokes.append(clean)
-            if len(strokes) > 2000:
-                strokes = strokes[-2000:]
-            db.execute("UPDATE whiteboards SET strokes_json=?, updated_at=?, updated_by=? WHERE class_id=?",
-                       (json.dumps(strokes), now_iso(), user["id"], cls["id"]))
-            return self.send_json({"ok": True, "count": len(strokes)})
+            cur = db.execute(
+                "INSERT INTO whiteboard_strokes(class_id,color,width,points_json) VALUES(?,?,?,?)",
+                (cls["id"], clean["color"], clean["width"], json.dumps(clean["points"])))
+            seq = cur.lastrowid
+            count = db.conn.execute(
+                "SELECT COUNT(*) c FROM whiteboard_strokes WHERE class_id=?",
+                (cls["id"],)).fetchone()["c"]
+            if count > 2500:
+                # Keep storage bounded; bumping stroke_gen forces clients
+                # to take a full snapshot on their next poll.
+                db.execute(
+                    "DELETE FROM whiteboard_strokes WHERE class_id=? AND seq IN "
+                    "(SELECT seq FROM whiteboard_strokes WHERE class_id=? ORDER BY seq LIMIT ?)",
+                    (cls["id"], cls["id"], count - 2000))
+                db.execute("UPDATE whiteboards SET stroke_gen=stroke_gen+1 WHERE class_id=?",
+                           (cls["id"],))
+            db.execute("UPDATE whiteboards SET updated_at=?, updated_by=? WHERE class_id=?",
+                       (now_iso(), user["id"], cls["id"]))
+            return self.send_json({"ok": True, "seq": seq, "count": count})
 
         m = re.match(r"^/api/classes/(\d+)/whiteboard/clear$", path)
         if m:
@@ -1376,7 +1488,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"error": "forbidden"}, 403)
             self.read_body()
             ensure_whiteboard(db, cls["id"])
-            db.execute("UPDATE whiteboards SET strokes_json='[]', updated_at=?, updated_by=? WHERE class_id=?",
+            db.execute("DELETE FROM whiteboard_strokes WHERE class_id=?", (cls["id"],))
+            db.execute("UPDATE whiteboards SET strokes_json='[]', stroke_gen=stroke_gen+1, "
+                       "updated_at=?, updated_by=? WHERE class_id=?",
                        (now_iso(), user["id"], cls["id"]))
             return self.send_json({"ok": True})
 
@@ -1395,10 +1509,12 @@ class Handler(BaseHTTPRequestHandler):
                 book = db.conn.execute("SELECT * FROM books WHERE id=?", (int(book_id),)).fetchone()
                 if not book or not book_visible_to(book, user, db):
                     return self.send_json({"error": "book not found"}, 404)
-                db.execute("UPDATE whiteboards SET background_book_id=?, updated_at=?, updated_by=? WHERE class_id=?",
+                db.execute("UPDATE whiteboards SET background_book_id=?, background_version=background_version+1, "
+                           "updated_at=?, updated_by=? WHERE class_id=?",
                            (book["id"], now_iso(), user["id"], cls["id"]))
             else:
-                db.execute("UPDATE whiteboards SET background_book_id=NULL, updated_at=?, updated_by=? WHERE class_id=?",
+                db.execute("UPDATE whiteboards SET background_book_id=NULL, background_version=background_version+1, "
+                           "updated_at=?, updated_by=? WHERE class_id=?",
                            (now_iso(), user["id"], cls["id"]))
             return self.send_json({"ok": True})
 

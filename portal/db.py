@@ -7,9 +7,11 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import os
 import secrets
 import sqlite3
+import threading
 import time
 from datetime import datetime, timezone
 
@@ -108,9 +110,19 @@ CREATE TABLE IF NOT EXISTS whiteboards (
     class_id INTEGER PRIMARY KEY REFERENCES classes(id) ON DELETE CASCADE,
     background_book_id INTEGER REFERENCES books(id),
     strokes_json TEXT NOT NULL DEFAULT '[]',
+    background_version INTEGER NOT NULL DEFAULT 0,
+    stroke_gen INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL DEFAULT '',
     updated_by INTEGER REFERENCES users(id)
 );
+CREATE TABLE IF NOT EXISTS whiteboard_strokes (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+    color TEXT NOT NULL DEFAULT '#dc2626',
+    width INTEGER NOT NULL DEFAULT 3,
+    points_json TEXT NOT NULL DEFAULT '[]'
+);
+CREATE INDEX IF NOT EXISTS idx_wb_strokes_class ON whiteboard_strokes(class_id, seq);
 CREATE TABLE IF NOT EXISTS recordings (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     class_id INTEGER REFERENCES classes(id),
@@ -164,21 +176,94 @@ def verify_password(password: str, stored: str) -> bool:
 
 
 class DB:
+    """SQLite wrapper with a connection per thread.
+
+    The HTTP server is threaded: giving each thread its own connection
+    (WAL + busy_timeout) lets portal requests run in parallel instead of
+    serialising on one shared connection. ``:memory:`` databases keep a
+    single shared connection (per-thread connections would each see a
+    different empty database), and the server serialises those itself.
+    """
+
     def __init__(self, path: str):
         self.path = path
+        self._local = threading.local()
         if path != ":memory:":
             directory = os.path.dirname(os.path.abspath(path))
             os.makedirs(directory, exist_ok=True)
-        self.conn = sqlite3.connect(path, check_same_thread=False)
-        self.conn.row_factory = sqlite3.Row
-        self.conn.execute("PRAGMA foreign_keys = ON")
-        self.conn.execute("PRAGMA journal_mode = WAL")
-        self.conn.executescript(SCHEMA)
+        self._main_conn = self._connect()
+        self._local.conn = self._main_conn
+        self._main_conn.executescript(SCHEMA)
+        self._migrate_whiteboards()
         self._apply_env_settings()
         self._seed_defaults()
 
+    def _connect(self):
+        conn = sqlite3.connect(self.path, check_same_thread=False, timeout=30)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("PRAGMA busy_timeout = 5000")
+        conn.execute("PRAGMA synchronous = NORMAL")
+        return conn
+
+    @property
+    def conn(self):
+        if self.path == ":memory:":
+            return self._main_conn
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = self._connect()
+            self._local.conn = conn
+        return conn
+
+    @conn.setter
+    def conn(self, value):
+        self._local.conn = value
+
+    def _migrate_whiteboards(self):
+        """Add delta-sync columns to older DBs; move blob strokes to rows."""
+        conn = self._main_conn
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(whiteboards)")}
+        if cols and "background_version" not in cols:
+            conn.execute("ALTER TABLE whiteboards ADD COLUMN background_version INTEGER NOT NULL DEFAULT 0")
+        if cols and "stroke_gen" not in cols:
+            conn.execute("ALTER TABLE whiteboards ADD COLUMN stroke_gen INTEGER NOT NULL DEFAULT 0")
+        for wb in conn.execute("SELECT class_id, strokes_json FROM whiteboards").fetchall():
+            try:
+                blob = json.loads(wb["strokes_json"] or "[]")
+            except Exception:
+                blob = []
+            if not blob:
+                continue
+            count = conn.execute(
+                "SELECT COUNT(*) c FROM whiteboard_strokes WHERE class_id=?", (wb["class_id"],)
+            ).fetchone()["c"]
+            if count == 0:
+                for s in blob:
+                    conn.execute(
+                        "INSERT INTO whiteboard_strokes(class_id,color,width,points_json) VALUES(?,?,?,?)",
+                        (wb["class_id"], str(s.get("color", "#dc2626"))[:16],
+                         int(s.get("width", 3) or 3),
+                         json.dumps(s.get("points") or [])),
+                    )
+            # Blob is now replaced by rows; clear it so a later restart
+            # (with an emptied strokes table after a board clear) does not
+            # resurrect old strokes.
+            conn.execute("UPDATE whiteboards SET strokes_json='[]' WHERE class_id=?",
+                         (wb["class_id"],))
+        conn.commit()
+
     def close(self):
-        self.conn.close()
+        try:
+            self.conn.close()
+        except Exception:
+            pass
+        if self.path == ":memory:":
+            return
+        local = getattr(self._local, "conn", None)
+        if local is not None and local is not self._main_conn:
+            self._local.conn = None
 
     # -- settings ---------------------------------------------------------
     def get_settings(self) -> dict:

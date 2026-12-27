@@ -260,6 +260,74 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(len(data["strokes"]), 1)
         self.assertIn(f"/files/books/{book['id']}", data["background_html"])
 
+        # --- delta sync: unchanged -> changed:false; new stroke -> only it
+        delta_url = (f"/api/classes/{cls['id']}/whiteboard?since_seq={data['last_seq']}"
+                     f"&bg_version={data['bg_version']}&stroke_gen={data['stroke_gen']}")
+        status, _h, body = student_c.request("GET", delta_url)
+        delta = json.loads(body)
+        self.assertFalse(delta["changed"])
+        self.assertNotIn("strokes", delta)
+
+        status, _h, body = teacher.request(
+            "POST", f"/api/classes/{cls['id']}/whiteboard/stroke",
+            json.dumps({"color": "#2563eb", "width": 2,
+                        "points": [[400, 400], [500, 500]]}).encode(),
+            {"Content-Type": "application/json"})
+        second_seq = json.loads(body)["seq"]
+        status, _h, body = student_c.request("GET", delta_url)
+        delta = json.loads(body)
+        self.assertTrue(delta["changed"])
+        self.assertFalse(delta["full"])
+        self.assertEqual(len(delta["strokes"]), 1)
+        self.assertEqual(delta["strokes"][0]["seq"], second_seq)
+        self.assertEqual(delta["strokes"][0]["points"], [[400, 400], [500, 500]])
+
+    def test_file_streaming_range_and_concurrency(self):
+        # --- Range streaming: only the requested slice is sent
+        payload = bytes(range(256)) * 40  # ~10 KB patterned file
+        os.makedirs(self.uploads, exist_ok=True)
+        with open(os.path.join(self.uploads, "range.bin"), "wb") as fh:
+            fh.write(payload)
+        cur = self.db.execute(
+            "INSERT INTO books(title,kind,original_name,stored_name,size) "
+            "VALUES('range book','video','range.bin','range.bin',?)", (len(payload),))
+        book_id = cur.lastrowid
+        student = Client(self.port)
+        student.login("student", "student123")
+        status, headers, body = student.request(
+            "GET", f"/files/books/{book_id}", None, {"Range": "bytes=100-199"})
+        self.assertEqual(status, 206)
+        self.assertEqual(body, payload[100:200])
+        self.assertEqual(headers.get("Content-Range") or headers.get("content-range"),
+                         f"bytes 100-199/{len(payload)}")
+        status, _h, body = student.request("GET", f"/files/books/{book_id}")
+        self.assertEqual(status, 200)
+        self.assertEqual(body, payload)
+        status, _h, _b = student.request(
+            "GET", f"/files/books/{book_id}", None, {"Range": "bytes=999999-"})
+        self.assertEqual(status, 416)
+
+        # --- parallel portal requests (per-thread DB connections, no
+        # global serialisation): heartbeats + presence polls at once
+        from concurrent.futures import ThreadPoolExecutor
+        cls = self.create_class()
+        stu = self.db.get_user_by_username("student")
+        self.db.execute("INSERT OR IGNORE INTO class_members(class_id,user_id) VALUES(?,?)",
+                        (cls["id"], stu["id"]))
+        cookie = student.cookie
+
+        def hit(_i):
+            c = Client(self.port)
+            c.cookie = cookie
+            s1, _h, _b = c.request("POST", f"/api/classes/{cls['id']}/heartbeat", b"{}",
+                                   {"Content-Type": "application/json"})
+            s2, _h, b2 = c.request("GET", f"/api/classes/{cls['id']}/presence")
+            return s1, s2, b"members" in b2
+
+        with ThreadPoolExecutor(max_workers=10) as ex:
+            results = list(ex.map(hit, range(20)))
+        self.assertTrue(all(r == (200, 200, True) for r in results))
+
     def test_galene_sso_token(self):
         cls = self.create_class()
         student = self.db.get_user_by_username("student")
