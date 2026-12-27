@@ -150,6 +150,7 @@ id "$SERVICE_USER" >/dev/null 2>&1 || \
 
 mkdir -p "$APP_DIR"
 tar -C "$SRC_DIR" -cf - --exclude=.git --exclude='./data' \
+    --exclude='./school-portal.tar.gz' \
     --exclude='__pycache__' --exclude='*.pyc' . | tar -C "$APP_DIR" -xf -
 
 cd "$APP_DIR/galene"

@@ -47,20 +47,56 @@ docker compose up -d --build
 - پورتال: `https://portal.example.org`
 - گالنه: `https://meet.example.org:8443/group/<class-slug>/`
 
-## نصب روی سرور خام (بدون Docker) — ساده‌ترین روش
+## نصب روی سرور خام (بدون Docker) — روش بسته (Package)
 
 روی یک سرور تازه‌ی Ubuntu 24.04 (یا Debian) که فقط دو دامنه‌اش به IP سرور
 اشاره می‌کنند — مثلاً `class.example.ir` برای پورتال و `media.example.ir`
-برای گالنه — این چهار دستور کافی است (به جای `example.ir` دامنه‌ی واقعی
-خودتان را بگذارید):
+برای گالنه — سرور بسته‌ی آماده‌ی `school-portal.tar.gz` (در ریشه‌ی همین ریپو)
+را دانلود و با `install.sh` نصب می‌کند؛ نه git لازم است نه ورود به گیت‌هاب
+روی سرور. دو راه برای رساندن بسته به سرور:
+
+**الف) دانلود مستقیم روی سرور** — اگر ریپو را Public کرده‌اید (Settings ←
+Danger Zone ← Change visibility ← Public):
 
 ```bash
-sudo apt-get update && sudo apt-get install -y git
-git clone -b arena/17da2057-baci-func https://github.com/Maxess/baci-func.git
-cd baci-func
-sudo sh deploy/install.sh \
+curl -L -o /tmp/school-portal.tar.gz \
+  https://raw.githubusercontent.com/Maxess/baci-func/arena/17da2057-baci-func/school-portal.tar.gz
+curl -L -o /tmp/install.sh \
+  https://raw.githubusercontent.com/Maxess/baci-func/arena/17da2057-baci-func/install.sh
+sudo sh /tmp/install.sh \
   --portal-domain class.example.ir \
   --meet-domain media.example.ir
+```
+
+(معادل فشرده‌ی کل برنچ با codeload هم ممکن است:
+`https://codeload.github.com/Maxess/baci-func/tar.gz/refs/heads/arena/17da2057-baci-func`)
+
+**ب) ریپو Private می‌ماند** — در مرورگر (با ورود به گیت‌هاب خودتان) هر دو فایل
+`school-portal.tar.gz` و `install.sh` را از ریشه‌ی ریپو دانلود کنید و از
+کامپیوتر خودتان بفرستید روی سرور:
+
+```bash
+scp install.sh school-portal.tar.gz root@YOUR-SERVER-IP:/root/
+# روی سرور:
+cd /root
+sudo sh install.sh \
+  --portal-domain class.example.ir \
+  --meet-domain media.example.ir
+```
+
+`install.sh` بسته را extract می‌کند و نصب‌کننده‌ی `deploy/install.sh` را اجرا می‌کند.
+روش clone هم به قوت خود باقی است
+(`git clone -b arena/17da2057-baci-func https://github.com/Maxess/baci-func.git`
+سپس همان دستور نصب بالا)؛ بسته‌ی tar.gz اسنپ‌شات همین درخت کد است — بعد از
+هر تغییر کد، قبل از کامیت باید دوباره ساخته شود:
+
+```bash
+rm -rf /tmp/pkgbuild && mkdir -p /tmp/pkgbuild/school-portal
+tar -C . -cf - --exclude=.git --exclude='./data' --exclude='./school-portal.tar.gz' \
+  --exclude='__pycache__' --exclude='*.pyc' --exclude='./galene/groups/*.json' . \
+  | tar -C /tmp/pkgbuild/school-portal -xf -
+tar --sort=name --mtime='2026-12-26 00:00:00 UTC' --owner=0 --group=0 --numeric-owner \
+  -cf - -C /tmp/pkgbuild school-portal | gzip -n -9 > school-portal.tar.gz
 ```
 
 اسکریپت همه‌ی پیش‌نیازها را خودش نصب می‌کند: `python3` و `ffmpeg`، گـو ۱٫۲۴
