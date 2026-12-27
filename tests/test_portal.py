@@ -395,6 +395,25 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(header["alg"], "HS384")
         self.assertEqual(verify_jwt(legacy, token)["sub"], "student")
 
+    def test_classroom_page_integrated_board(self):
+        # The live classroom is one integrated page: media UI, chat,
+        # participants and the whiteboard all live in it, and the board
+        # transport is the Galene protocol client (no separate script).
+        cls = self.create_class()
+        teacher = Client(self.port)
+        teacher.login("teacher", "teacher123")
+        status, _h, body = teacher.request("GET", f"/classroom/{cls['id']}")
+        self.assertEqual(status, 200)
+        html = body.decode("utf-8")
+        self.assertIn("boardCanvas", html)
+        self.assertIn("classroom.js", html)
+        self.assertNotIn("whiteboard.js", html)
+        js_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "..", "portal", "static", "classroom.js")
+        js = open(js_path, encoding="utf-8").read()
+        self.assertIn("userMessage('wb'", js)
+        self.assertIn("wbHandle", js)
+
     def test_recording_delay_and_offpeak(self):
         finished = datetime.now().astimezone().replace(second=0, microsecond=0)
         settings = {"recording_offpeak_start": "", "recording_offpeak_end": ""}

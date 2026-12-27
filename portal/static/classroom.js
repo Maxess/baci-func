@@ -59,6 +59,7 @@ var pendingFileDest = '';
 var captionTimer = null;
 
 var tiles = {};                  // key -> {tile, video, avatar}
+var joinTimes = {};              // Galene user id -> first-seen time (attendance)
 
 /* ------------------------------------------------------------------ */
 /* small helpers                                                       */
@@ -273,7 +274,15 @@ async function connectOnce() {
         }
     };
     conn.onjoined = onJoined;
-    conn.onuser = function () { if (sc === conn) renderParticipants(); };
+    conn.onuser = function (id, kind) {
+        if (sc !== conn) return;
+        if (kind === 'delete') {
+            delete joinTimes[id];
+        } else if (!joinTimes[id]) {
+            joinTimes[id] = Date.now();
+        }
+        renderParticipants();
+    };
     conn.onchat = function () {
         if (sc !== conn) return;
         onChat.apply(conn, arguments);
@@ -315,6 +324,7 @@ function onJoined(kind, group, perms, status, data, error, message) {
         }
         renderParticipants();
         refreshControlStates();
+        wbOnJoined();
         break;
     case 'fail': {
         joined = false;
@@ -428,6 +438,9 @@ function onUserMessage(sourceId, dest, username, time, privileged, kind, error, 
     case 'info':
         if (message) addSystem(String(message));
         break;
+    case 'wb':
+        wbHandle(message, privileged, sourceId);
+        break;
     default:
         break;
     }
@@ -460,9 +473,14 @@ function renderParticipants() {
 
         var info = document.createElement('div');
         info.className = 'uinfo';
+        if (!joinTimes[id]) joinTimes[id] = Date.now();
         var name = document.createElement('b');
         name.textContent = u.username || '—';
         info.appendChild(name);
+        var jt = document.createElement('span');
+        jt.className = 'muted';
+        jt.textContent = ' · از ساعت ' + fmtTime(new Date(joinTimes[id]));
+        info.appendChild(jt);
         if (isMe) {
             var me = document.createElement('span');
             me.className = 'badge on';
@@ -783,6 +801,318 @@ function onFileTransfer(f) {
 }
 
 /* ------------------------------------------------------------------ */
+/* interactive whiteboard — realtime over the Galene protocol          */
+/*                                                                     */
+/* Strokes travel to the whole class instantly as Galene userMessages  */
+/* (kind 'wb'); the portal only persists them so late joiners and      */
+/* reloads get a snapshot, and serves as a fallback transport while    */
+/* the media connection is down. Attendance join-times below come      */
+/* from Galene presence events, not polling.                           */
+/* ------------------------------------------------------------------ */
+
+var wbCanvas = null, wbHost = null, wbCtx = null;
+var wbStrokes = [];          // finalized strokes (snapshot + Galene + own)
+var wbLive = {};             // id -> in-progress stroke received from peers
+var wbDead = {};             // ids invalidated by a clear
+var wbFp = {};               // fingerprint set for snapshot dedupe
+var wbDrawing = null;        // own in-progress stroke
+var wbLastSeq = -1, wbBgVersion = -1, wbStrokeGen = -1;
+var wbReconcileTimer = null;
+
+function wbFingerprint(s) {
+    if (!s || !s.points || !s.points.length) return '';
+    var f = s.points[0], l = s.points[s.points.length - 1];
+    return (s.color || '') + '|' + (s.width || 3) + '|' + s.points.length +
+           '|' + f[0] + ',' + f[1] + '|' + l[0] + ',' + l[1];
+}
+
+function wbUid() {
+    return USERNAME + '-' + Date.now().toString(36) + '-' +
+           Math.random().toString(36).slice(2, 8);
+}
+
+function wbSend(obj) {
+    if (sc && joined) {
+        try { sc.userMessage('wb', '', obj); } catch (e) { }
+    }
+}
+
+function wbHandle(msg, privileged, sourceId) {
+    if (!msg || typeof msg !== 'object') return;
+    var own = !!(sc && sourceId === sc.id);
+    switch (msg.t) {
+    case 'part': {
+        if (own || !msg.id || wbDead[msg.id] ||
+            !Array.isArray(msg.pts) || !msg.pts.length) return;
+        var cur = wbLive[msg.id];
+        if (!cur) {
+            cur = wbLive[msg.id] = {id: msg.id, color: msg.color || '#dc2626',
+                                    width: msg.width || 3, points: []};
+        }
+        msg.pts.forEach(function (p) { cur.points.push(p); });
+        wbRender();
+        break;
+    }
+    case 'stroke': {
+        if (!msg.id || wbDead[msg.id] ||
+            !Array.isArray(msg.points) || msg.points.length < 2) return;
+        delete wbLive[msg.id];
+        if (own) return;                     // already applied locally
+        var st = {id: msg.id, color: msg.color, width: msg.width, points: msg.points};
+        var fp = wbFingerprint(st);
+        if (fp && wbFp[fp]) return;          // already in the snapshot
+        wbStrokes.push(st);
+        if (fp) wbFp[fp] = true;
+        wbRender();
+        break;
+    }
+    case 'clear':
+        if (privileged || own) wbClearLocal();
+        break;
+    case 'bg':
+        if (privileged || own) wbLoadSnapshot();
+        break;
+    default:
+        break;
+    }
+}
+
+function wbClearLocal() {
+    Object.keys(wbLive).forEach(function (id) { wbDead[id] = true; });
+    wbStrokes.forEach(function (s) { if (s.id) wbDead[s.id] = true; });
+    wbStrokes = [];
+    wbLive = {};
+    wbFp = {};
+    wbStrokeGen = -1;
+    wbLastSeq = -1;
+    wbRender();
+}
+
+function wbApplySnapshot(d) {
+    if (!d || !d.changed) return;
+    if (d.full) {
+        wbStrokes = (d.strokes || []).map(function (s) {
+            return {seq: s.seq, color: s.color, width: s.width, points: s.points};
+        });
+        wbFp = {};
+        wbStrokes.forEach(function (s) {
+            var fp = wbFingerprint(s);
+            if (fp) wbFp[fp] = true;
+        });
+        wbLive = {};
+        var bg = $('boardBg');
+        if (bg && d.background_html !== undefined) bg.innerHTML = d.background_html;
+    } else {
+        (d.strokes || []).forEach(function (s) {
+            var fp = wbFingerprint(s);
+            if (fp && wbFp[fp]) return;
+            wbStrokes.push({seq: s.seq, color: s.color, width: s.width, points: s.points});
+            if (fp) wbFp[fp] = true;
+        });
+    }
+    wbLastSeq = d.last_seq;
+    wbBgVersion = d.bg_version;
+    wbStrokeGen = d.stroke_gen;
+    wbRender();
+}
+
+function wbFetch(params) {
+    var url = '/api/classes/' + CLASS_ID + '/whiteboard' + (params || '');
+    return fetch(url, {credentials: 'same-origin'})
+        .then(function (r) { return r.json(); });
+}
+
+function wbLoadSnapshot() {
+    return wbFetch('').then(wbApplySnapshot).catch(function () { });
+}
+
+function wbReconcile() {
+    var q = '?since_seq=' + wbLastSeq + '&bg_version=' + wbBgVersion +
+            '&stroke_gen=' + wbStrokeGen;
+    return wbFetch(q).then(wbApplySnapshot).catch(function () { });
+}
+
+function wbOnJoined() {
+    wbLoadSnapshot();
+    if (!wbReconcileTimer) {
+        wbReconcileTimer = setInterval(function () {
+            if (joined) wbReconcile();
+        }, 30000);
+    }
+}
+
+function wbDrawStroke(s) {
+    if (!s.points || !s.points.length) return;
+    wbCtx.strokeStyle = s.color || '#dc2626';
+    wbCtx.lineWidth = s.width || 3;
+    wbCtx.lineCap = 'round';
+    wbCtx.lineJoin = 'round';
+    wbCtx.beginPath();
+    s.points.forEach(function (p, i) {
+        var x = p[0] / 1000 * wbCanvas.width;
+        var y = p[1] / 1000 * wbCanvas.height;
+        if (i === 0) wbCtx.moveTo(x, y); else wbCtx.lineTo(x, y);
+    });
+    wbCtx.stroke();
+}
+
+function wbRender() {
+    if (!wbCanvas || !wbCtx) return;
+    var r = wbHost.getBoundingClientRect();
+    var w = Math.max(300, Math.round(r.width));
+    var h = Math.max(300, Math.round(r.height));
+    if (wbCanvas.width !== w || wbCanvas.height !== h) {
+        wbCanvas.width = w;
+        wbCanvas.height = h;
+    }
+    wbCtx.clearRect(0, 0, w, h);
+    wbStrokes.forEach(wbDrawStroke);
+    Object.keys(wbLive).forEach(function (id) { wbDrawStroke(wbLive[id]); });
+    if (wbDrawing) wbDrawStroke(wbDrawing);
+}
+
+function wbPos(e) {
+    var r = wbCanvas.getBoundingClientRect();
+    return [Math.round((e.clientX - r.left) / r.width * 1000),
+            Math.round((e.clientY - r.top) / r.height * 1000)];
+}
+
+function wbPersist(stroke) {
+    return fetch('/api/classes/' + CLASS_ID + '/whiteboard/stroke', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({color: stroke.color, width: stroke.width, points: stroke.points}),
+    }).then(function (r) { return r.json(); }).catch(function () { return null; });
+}
+
+function wbInit() {
+    wbCanvas = $('boardCanvas');
+    wbHost = $('boardWrap');
+    if (!wbCanvas || !wbHost) return;
+    wbCtx = wbCanvas.getContext('2d');
+    var canDraw = wbHost.getAttribute('data-can-draw') === '1';
+
+    if (canDraw) {
+        var toggleBtn = $('toggleDraw');
+        if (toggleBtn) {
+            toggleBtn.addEventListener('click', function () {
+                var off = wbCanvas.style.pointerEvents !== 'none';
+                wbCanvas.style.pointerEvents = off ? 'none' : 'auto';
+                wbCanvas.style.cursor = off ? 'default' : 'crosshair';
+                toggleBtn.textContent = off
+                    ? '✏️ حالت قلم (نوشتن روی فایل)'
+                    : '🖱️ تعامل با فایل (اسکرول PDF / کنترل فیلم)';
+                if (off) { wbDrawing = null; wbRender(); }
+            });
+        }
+
+        wbCanvas.addEventListener('pointerdown', function (e) {
+            wbCanvas.setPointerCapture(e.pointerId);
+            var color = ($('brushColor') || {}).value || '#dc2626';
+            var width = parseInt(($('brushSize') || {}).value || '3', 10);
+            wbDrawing = {id: wbUid(), color: color, width: width,
+                         points: [wbPos(e)], _sent: 0, _lastPart: 0};
+            wbRender();
+        });
+        wbCanvas.addEventListener('pointermove', function (e) {
+            if (!wbDrawing) return;
+            wbDrawing.points.push(wbPos(e));
+            if (wbDrawing.points.length > 500) wbDrawing.points.shift();
+            wbRender();
+            var now = Date.now();
+            if (joined && now - wbDrawing._lastPart >= 60) {
+                var pts = wbDrawing.points.slice(wbDrawing._sent);
+                if (pts.length) {
+                    wbSend({t: 'part', id: wbDrawing.id, color: wbDrawing.color,
+                            width: wbDrawing.width, pts: pts});
+                    wbDrawing._sent = wbDrawing.points.length;
+                    wbDrawing._lastPart = now;
+                }
+            }
+        });
+        wbCanvas.addEventListener('pointerup', function () {
+            if (!wbDrawing || wbDrawing.points.length < 2) {
+                wbDrawing = null;
+                wbRender();
+                return;
+            }
+            var done = wbDrawing;
+            wbDrawing = null;
+            var fin = {id: done.id, color: done.color, width: done.width,
+                       points: done.points.slice()};
+            if (joined) {
+                // Instant for the whole class over Galene; also persist
+                // so late joiners get it in their snapshot.
+                wbStrokes.push(fin);
+                var fp = wbFingerprint(fin);
+                if (fp) wbFp[fp] = true;
+                wbSend({t: 'stroke', id: fin.id, color: fin.color,
+                        width: fin.width, points: fin.points});
+                wbPersist(fin).then(function (d) {
+                    if (d && d.seq) { fin.seq = d.seq; if (d.seq > wbLastSeq) wbLastSeq = d.seq; }
+                });
+            } else {
+                // Media channel down: portal fallback transport.
+                wbPersist(fin).then(function (d) {
+                    if (d && d.seq) {
+                        fin.seq = d.seq;
+                        wbStrokes.push(fin);
+                        var fp2 = wbFingerprint(fin);
+                        if (fp2) wbFp[fp2] = true;
+                        if (d.seq > wbLastSeq) wbLastSeq = d.seq;
+                    }
+                    wbRender();
+                });
+            }
+            wbRender();
+        });
+
+        var clearBtn = $('clearBoard');
+        if (clearBtn) {
+            clearBtn.addEventListener('click', function () {
+                if (!window.confirm('همه نوشته‌های تخته پاک شود؟')) return;
+                fetch('/api/classes/' + CLASS_ID + '/whiteboard/clear',
+                      {method: 'POST', credentials: 'same-origin'})
+                    .then(function () {
+                        wbClearLocal();
+                        wbSend({t: 'clear'});
+                    });
+            });
+        }
+
+        var bgBtn = $('setBackground');
+        var bgSel = $('backgroundBook');
+        if (bgBtn && bgSel) {
+            bgBtn.addEventListener('click', function () {
+                fetch('/api/classes/' + CLASS_ID + '/whiteboard/background', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({book_id: bgSel.value || null}),
+                }).then(function () {
+                    wbBgVersion = -1;
+                    return wbLoadSnapshot();
+                }).then(function () { wbSend({t: 'bg'}); });
+            });
+        }
+    }
+
+    window.addEventListener('resize', wbRender);
+    document.addEventListener('visibilitychange', function () {
+        if (!document.hidden && !joined) wbReconcile();
+    });
+
+    wbLoadSnapshot();
+    // Fallback polling runs only while the Galene channel is down;
+    // once joined, the 30s reconcile in wbOnJoined keeps us honest.
+    setInterval(function () {
+        if (!joined) wbReconcile();
+    }, 10000);
+}
+
+
+/* ------------------------------------------------------------------ */
 /* wiring + start                                                      */
 /* ------------------------------------------------------------------ */
 
@@ -843,6 +1173,7 @@ window.addEventListener('beforeunload', function () {
     if (sc) { try { sc.close(); } catch (e) { } }
 });
 
+wbInit();
 refreshControlStates();
 connectOnce().catch(function (e) {
     console.error(e);

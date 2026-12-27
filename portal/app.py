@@ -645,7 +645,7 @@ def classroom_page(db, user, cls):
             <label style="margin:0">ضخامت</label><input type="number" id="brushSize" value="3" min="1" max="12" style="width:64px">
             <button class="btn small danger" id="clearBoard" type="button">پاک کردن تخته</button>"""
         board_tools = f"""
-        <div class="card"><h2>تخته تعاملی</h2>
+        <div class="board-section"><h2>تخته تعاملی</h2>
           <p class="muted">کتاب درسی/PDF/عکس/فیلم را انتخاب کنید تا برای همه روی تخته بیاید؛
           با قلم روی آن بنویسید — نوشته‌ها لحظه‌ای برای دانش‌آموزان به‌روز می‌شود.</p>
           <div class="board-tools">{tools_inner}</div>
@@ -687,8 +687,8 @@ def classroom_page(db, user, cls):
           <div id="captionBar" class="caption-bar" hidden></div>
           <p class="muted" style="margin-top:10px">برای روشن کردن دوربین/میکروفون مرورگر از شما اجازه می‌خواهد.
           اگر تصویر کسی نیامد یا اتصال قطع شد، «تلاش دوباره» را بزنید.</p>
-        </div>
         {board_tools}
+        </div>
       </div>
       <div>
         <div class="card"><h2 style="margin-top:0">شرکت‌کنندگان</h2>
@@ -712,10 +712,8 @@ def classroom_page(db, user, cls):
       </div>
     </div>"""
     scripts = ('<script src="/static/galene-protocol.js?v=1"></script>'
-               '<script src="/static/classroom.js?v=1" defer></script>'
+               '<script src="/static/classroom.js?v=2" defer></script>'
                '<script src="/static/app.js?v=2" defer></script>')
-    if s.get("whiteboard_enabled") == "1":
-        scripts += '<script src="/static/whiteboard.js?v=2" defer></script>'
     return layout(db, user, "کلاس زنده", content + scripts, s, extra_head=extra)
 def books_page(db, user, query):
     all_books = db.conn.execute(
@@ -1203,7 +1201,7 @@ class Handler(BaseHTTPRequestHandler):
             wb = db.conn.execute("SELECT * FROM whiteboards WHERE class_id=?", (cls["id"],)).fetchone()
             bg_version, stroke_gen, max_seq = whiteboard_state(db, cls["id"])
 
-            # Delta protocol (whiteboard.js): no params = full snapshot;
+            # Delta protocol (classroom.js): no params = full snapshot;
             # with since_seq/bg_version/stroke_gen the server returns only
             # new strokes, or {"changed": false} when nothing changed.
             since_raw = query.get("since_seq", [None])[0]
