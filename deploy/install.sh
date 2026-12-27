@@ -107,13 +107,43 @@ else
         *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;;
     esac
     tarball="go${GO_VERSION}.linux-${GOARCH}.tar.gz"
-    curl -fsSLO "https://go.dev/dl/$tarball" || curl -fsSLO "https://dl.google.com/go/$tarball"
-    rm -rf /usr/local/go
-    tar -C /usr/local -xzf "$tarball"
-    rm -f "$tarball"
-    ln -sf /usr/local/go/bin/go /usr/local/bin/go
-    ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
-    hash -r 2>/dev/null || true
+    # Try official hosts first, then well-known mirrors (some networks
+    # geo-block go.dev/dl.google.com — mirrors.aliyun.com/golang/ and
+    # mirrors.ustc.edu.cn/golang/ carry the same official tarballs).
+    # NOTE: -L is required, go.dev/dl redirects to the real file.
+    go_downloaded=0
+    for url in \
+        "https://go.dev/dl/$tarball" \
+        "https://dl.google.com/go/$tarball" \
+        "https://golang.google.cn/dl/$tarball" \
+        "https://mirrors.aliyun.com/golang/$tarball" \
+        "https://mirrors.ustc.edu.cn/golang/$tarball" \
+        "https://mirrors.nju.edu.cn/golang/$tarball"; do
+        log "Downloading Go from $url"
+        if curl -fL --connect-timeout 20 --max-time 900 -o "/tmp/$tarball" "$url" 2>/dev/null \
+           && tar tzf "/tmp/$tarball" >/dev/null 2>&1; then
+            go_downloaded=1
+            break
+        fi
+        rm -f "/tmp/$tarball"
+    done
+    if [ "$go_downloaded" = "1" ]; then
+        rm -rf /usr/local/go
+        tar -C /usr/local -xzf "/tmp/$tarball"
+        rm -f "/tmp/$tarball"
+        ln -sf /usr/local/go/bin/go /usr/local/bin/go
+        ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
+        hash -r 2>/dev/null || true
+    else
+        warn "all Go download mirrors failed — trying apt golang package as fallback"
+        apt-get install -y golang-go || true
+        hash -r 2>/dev/null || true
+    fi
+    if ! go_ok; then
+        echo "ERROR: could not install Go >= 1.24 automatically." >&2
+        echo "Download $tarball manually (any mirror above, or https://go.dev/dl/), extract to /usr/local, then re-run this installer." >&2
+        exit 1
+    fi
     log "Installed: $(go version)"
 fi
 export PATH="/usr/local/bin:$PATH"
