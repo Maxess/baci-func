@@ -51,17 +51,11 @@ docker compose up -d --build
 
 روی یک سرور تازه‌ی Ubuntu 24.04 (یا Debian) که فقط دو دامنه‌اش به IP سرور
 اشاره می‌کنند — مثلاً `class.example.ir` برای پورتال و `media.example.ir`
-برای گالنه — کافی است **یک دستور** اجرا شود (به جای `example.ir` دامنه‌ی
-واقعی خودتان را بگذارید):
+برای گالنه — این چهار دستور کافی است (به جای `example.ir` دامنه‌ی واقعی
+خودتان را بگذارید):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Maxess/baci-func/refs/heads/arena/17da2057-baci-func/deploy/bootstrap.sh \
-  | sudo bash -s -- --portal-domain class.example.ir --meet-domain media.example.ir
-```
-
-یا معادل دستی آن:
-
-```bash
+sudo apt-get update && sudo apt-get install -y git
 git clone -b arena/17da2057-baci-func https://github.com/Maxess/baci-func.git
 cd baci-func
 sudo sh deploy/install.sh \

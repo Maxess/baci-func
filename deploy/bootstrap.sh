@@ -1,10 +1,15 @@
 #!/bin/sh
-# Zero-to-running bootstrap for a clean Debian/Ubuntu server.
-# Downloads this repo and hands off to deploy/install.sh, which installs
-# every prerequisite (Go, Python, ffmpeg, Caddy, firewall, ...) itself.
+# Update/reinstall helper for a clean Debian/Ubuntu server.
+# Clones (or fast-forwards) this repo into /opt/baci-func-src and hands
+# off to deploy/install.sh, which installs every prerequisite (Go,
+# Python, ffmpeg, Caddy, firewall, ...) itself.
 #
-#   curl -fsSL https://raw.githubusercontent.com/Maxess/baci-func/refs/heads/arena/17da2057-baci-func/deploy/bootstrap.sh \
-#       | sudo bash -s -- --portal-domain class.example.ir --meet-domain media.example.ir
+# First install is the plain clone in README.md:
+#   git clone -b arena/17da2057-baci-func https://github.com/Maxess/baci-func.git
+#   cd baci-func && sudo sh deploy/install.sh --portal-domain class.example.ir --meet-domain media.example.ir
+#
+# This script is for re-running/updating installs afterwards:
+#   sudo sh deploy/bootstrap.sh --portal-domain class.example.ir --meet-domain media.example.ir
 #
 # All arguments are passed through to deploy/install.sh.
 set -eu
@@ -14,7 +19,7 @@ REPO_URL="${REPO_URL:-https://github.com/Maxess/baci-func.git}"
 SRC_DIR="${SRC_DIR:-/opt/baci-func-src}"
 
 if [ "$(id -u)" != "0" ]; then
-    echo "Please run as root:  curl ... | sudo bash -s -- --portal-domain class.YOURDOMAIN --meet-domain media.YOURDOMAIN" >&2
+    echo "Please run as root:  sudo sh deploy/bootstrap.sh --portal-domain class.YOURDOMAIN --meet-domain media.YOURDOMAIN" >&2
     exit 1
 fi
 
