@@ -258,6 +258,44 @@ python3 -m portal.sync_school_db --source /var/school/school.db --target data/po
   student_code, first_name, last_name, full_name, phone, class_name,
   class_id, role, status}], class_id}`
 
+### ۹) همگام‌سازی دوطرفه با سایت مدرسه، صفحه «گزارشات» و مدت حضور
+
+**همگام‌سازی از سایت مدرسه (داخل «تنظیمات و برندینگ»).** مرجع اطلاعات افراد
+سایت مدرسه است؛ پورتال با دکمه «دانلود و همگام‌سازی از سایت مدرسه» این‌ها را
+از API پلاگین سایت می‌خواند و در پورتال **upsert** می‌کند (هیچ‌چیز حذف نمی‌شود):
+کلاس‌ها، دانش‌آموزان (با عضویت کلاس)، دبیران و مدیران. توکن بات‌ها و تنظیمات
+پیام‌رسان هم — اگر گزینه «دریافت توکن بات‌ها از سایت مدرسه» روشن باشد — از
+سایت خوانده می‌شود؛ مقدار خالی سایت هرگز توکن تنظیم‌شده پورتال را پاک نمی‌کند.
+آدرس سایت و توکن مشترک (`sync_site_url` / `sync_api_token`) و کلید اصلی
+(`sync_enabled`) در همان بخش تنظیمات نگهداری می‌شوند. اندپوینت‌هایی که
+پلاگین سایت باید روی سایت مدرسه بدهد (هدر `X-Sync-Token`):
+
+- `GET /api/classroom-sync/teachers` ← `{teachers:[{id,national_id,personnel_code,full_name,mobile,status}]}`
+- `GET /api/classroom-sync/management` ← `{management:[{id,username,name,mobile,status}]}`
+- `GET /api/classroom-sync/classes` ← `{classes:[{id,name,grade,academic_year,teacher_name}]}`
+- `GET /api/classroom-sync/students` ← `{students:[{id,national_id,student_code,first_name,last_name,phone,class_name,grade_level,status}]}`
+- `GET /api/classroom-sync/bot-settings` ← `{settings:{bale_bot_token,telegram_bot_token,rubika_bot_token,telegram_api_base,bot_attendance_template}}`
+
+در جهت عکس، پورتال همان داده‌ها را با توکن و پس از روشن بودن همگام‌سازی از
+`/api/sync/classes|students|teachers|management|bot-settings` می‌دهد (فیلدها
+هم‌نام با اسکیماي Baci؛ کاربران با `site_id` و `national_id` تطبیق داده می‌شوند).
+
+**صفحه «گزارشات» (/reports).** دبیر فقط کلاس‌های برگزار‌شده خودش و مدیر همه
+کلاس‌ها را می‌بیند. با کلیک روی هر جلسه، بخش گسترش‌یابنده حاضرین را با **مدت
+حضور هر دانش‌آموز به دقیقه و نوار پیشرفت درصد حضور از کل جلسه** و فهرست
+غایبین نشان می‌دهد و دکمه ارسال گزارش همان جلسه به گروه‌های کلاس همان‌جاست
+(ارسال حضور از صفحه ضبط و رندر به گزارشات منتقل شد). مدت حضور از heartbeat
+پورتال تجمعی محاسبه می‌شود (`attendance.presence_seconds`، سقف ۱۲۰ ثانیه برای
+هر فاصله) و در خود کلاس هم کنار نام هر شرکت‌کننده به‌صورت «N دقیقه حضور»
+نمایش داده می‌شود.
+
+**تم و ریسپانسیو کلاس.** پنجره‌های «شرکت‌کنندگان» و «گفت‌وگو» و بخش تخته
+تعاملی دقیقاً هم‌تم صحنه تیره کلاس شدند (شیشه تیره، تب فعال آبی، حباب تیره).
+کلاس در همه اندازه‌ها واکنش‌گراست: دسکتاپ بزرگ (پنل ۳۸۰px)، لپ‌تاپ/تبلت
+افقی (پنل ۳۰۰px)، موبایل و تبلت عمودی (چیدمان ستونی، پنل پایین با ارتفاع
+۴۲–۴۶dvh، اهداف لمسی ۴۸px، ورودی چت ۱۶px ضد زوم iOS) و موبایل افقی
+(چیدمان ردیفی فشرده).
+
 ## بهینه‌سازی اجرای کلاس (فراتر از Galene خام)
 
 هسته‌ی مدیا همان Galene upstream است (ظرفیت SFU دست‌نخورده)؛ بهینه‌سازی‌های

@@ -43,6 +43,7 @@ from portal.recording_worker import queue_recording  # noqa: E402
 from portal.bot_sender import (  # noqa: E402
     CHUNK_BYTES, PLATFORM_LABELS, BotSendError, send_recording, send_text,
 )
+from portal.site_sync import run_site_sync  # noqa: E402
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
@@ -294,6 +295,7 @@ PORTAL_ICONS = {
     "/books": '<path d="M5 3h13a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H6a2 2 0 0 1-2-2V6a3 3 0 0 1 3-3z"/><path d="M8 7h7M8 11h5"/>',
     "/recordings": '<circle cx="12" cy="12" r="9"/><path d="M10 8.5l6 3.5-6 3.5z"/>',
     "/admin/settings": '<path d="M4 6h7M15 6h5M4 12h3M11 12h9M4 18h9M17 18h3"/><circle cx="13" cy="6" r="2.2"/><circle cx="9" cy="12" r="2.2"/><circle cx="15" cy="18" r="2.2"/>',
+    "/reports": '<path d="M5 20v-7M11 20V5M17 20v-10"/><path d="M3 20h18"/>',
     "/profile": '<circle cx="12" cy="8" r="3.6"/><path d="M5 20c1.4-3.4 4-5 7-5s5.6 1.6 7 5"/>',
 }
 
@@ -318,13 +320,13 @@ def fmt_size(n) -> str:
     return f"{n:.1f} GB"
 
 
-def build_attendance_text(db, cls, settings) -> str:
+def build_attendance_text(db, cls, settings, date_str=None) -> str:
     """Attendance report from today's live presence, rendered through the
     admin template (same placeholders the school bot uses)."""
     tmpl = settings.get("bot_attendance_template") or ""
     att = {r["user_id"]: r for r in db.conn.execute(
         "SELECT * FROM attendance WHERE class_id=? AND date=?",
-        (cls["id"], today_str())).fetchall()}
+        (cls["id"], date_str or today_str())).fetchall()}
     present_names, absent_names = [], []
     for m in class_members(db, cls["id"]):
         a = att.get(m["id"])
@@ -333,14 +335,14 @@ def build_attendance_text(db, cls, settings) -> str:
             present_names.append(name)
         else:
             absent_names.append(name)
-    values = {"title": cls["title"], "slug": cls["slug"], "date": today_str(),
+    values = {"title": cls["title"], "slug": cls["slug"], "date": date_str or today_str(),
               "present": len(present_names), "absent": len(absent_names),
               "present_names": "، ".join(present_names) or "—",
               "absent_names": "، ".join(absent_names) or "—"}
     try:
         return tmpl.format(**values)
     except Exception:
-        return (f"گزارش حضور کلاس {cls['title']} ({cls['slug']})\nتاریخ: {today_str()}\n"
+        return (f"گزارش حضور کلاس {cls['title']} ({cls['slug']})\nتاریخ: {date_str or today_str()}\n"
                 f"حاضر: {len(present_names)}\nغایب: {len(absent_names)}")
 
 
@@ -353,6 +355,25 @@ def _log_bot_send(db, kind, recording_id, class_id, group, status, parts, messag
              str(group.get("chat_id", "")), status, parts, message, now_iso()))
     except Exception:
         pass
+
+
+def send_attendance_report(db, cls, date_str, settings) -> int:
+    """Send the attendance report for one class+date to all its bot groups.
+    Returns how many groups received it successfully."""
+    text = build_attendance_text(db, cls, settings, date_str)
+    gs = db.conn.execute(
+        "SELECT * FROM class_bot_groups WHERE class_id=? ORDER BY id",
+        (cls["id"],)).fetchall()
+    sent = 0
+    for g in gs:
+        try:
+            send_text(g["platform"], settings.get("bot_" + g["platform"] + "_token", ""),
+                      g["chat_id"], text, settings)
+            _log_bot_send(db, "attendance", None, cls["id"], dict(g), "ok", 0, "")
+            sent += 1
+        except Exception as exc:  # noqa: BLE001
+            _log_bot_send(db, "attendance", None, cls["id"], dict(g), "error", 0, str(exc)[:300])
+    return sent
 
 
 def _send_recording_job(settings, rec, class_title, group, db_path):
@@ -391,11 +412,11 @@ def layout(db, user, title, content, settings=None, extra_head=""):
             links = [("/dashboard", "داشبورد"), ("/classes", "کلاس‌ها"),
                      ("/admin/users", "کاربران"), ("/admin/import", "ورود از اکسل"),
                      ("/books", "بانک کتاب"), ("/recordings", "ضبط و رندر"),
-                     ("/admin/settings", "تنظیمات و برندینگ"), ("/profile", "حساب من")]
+                     ("/reports", "گزارشات"), ("/admin/settings", "تنظیمات و برندینگ"), ("/profile", "حساب من")]
         elif user["role"] == "teacher":
             links = [("/dashboard", "داشبورد"), ("/classes", "کلاس‌های من"),
                      ("/books", "بانک کتاب"), ("/recordings", "ضبط کلاس‌ها"),
-                     ("/profile", "حساب من")]
+                     ("/reports", "گزارشات"), ("/profile", "حساب من")]
         else:
             links = [("/dashboard", "داشبورد من"), ("/classes", "کلاس‌های من"),
                      ("/books", "کتاب‌های درسی"), ("/profile", "حساب من")]
@@ -413,7 +434,7 @@ def layout(db, user, title, content, settings=None, extra_head=""):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)} | {school}</title>
-<link rel="stylesheet" href="/static/style.css?v=4">
+<link rel="stylesheet" href="/static/style.css?v=5">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
 <style>:root{{--primary:{esc(primary)};--accent:{esc(accent)}}}</style>
 {extra_head}
@@ -567,6 +588,19 @@ def settings_page(db, user, query):
         {select_field("recording_only_when_no_class","رندر فقط وقتی کلاسی زنده نیست",[("1","بله"),("0","خیر")])}
         {field("max_upload_mb","حداکثر حجم آپلود (MB)")}
       </div>
+      <h2>همگام‌سازی با سایت مدرسه (پلاگین کلاس سایت)</h2>
+      <p class="muted">کلاس‌ها، دانش‌آموزان، دبیران و مدیران از سایت مدرسه دریافت و در پورتال به‌روز می‌شوند؛
+      توکن بات‌ها و تنظیمات پیام‌رسان‌ها نیز (با روشن بودن گزینه زیر) از سایت مدرسه خوانده می‌شوند،
+      چون مرجع اصلی اطلاعات سایت مدرسه است. همین توکن برای API خروجی پورتال
+      (<span dir="ltr">/api/sync/*</span>) هم استفاده می‌شود.</p>
+      <div class="field-row">
+        {field("sync_site_url","آدرس سایت مدرسه", dir="ltr")}
+        {field("sync_api_token","توکن همگام‌سازی (مشترک با سایت)", type="password", dir="ltr")}
+        {select_field("sync_enabled","همگام‌سازی فعال باشد؟",[("0","خاموش"),("1","روشن")])}
+        {select_field("sync_bot_from_site","دریافت توکن بات‌ها از سایت مدرسه",[("1","بله — از سایت دریافت شود"),("0","خیر — دستی در فرم بات‌ها")])}
+      </div>
+      <p class="muted">آخرین همگام‌سازی: {esc(s.get("sync_last_run") or "—")} {esc(s.get("sync_last_result") or "")}</p>
+
       <h2>بات‌های پیام‌رسان مدرسه (بله، تلگرام، روبیکا)</h2>
       <p class="muted">توکن بات‌ها فقط روی سرور نگه‌داری می‌شود و در هیچ خروجی عمومی نمایش داده نمی‌شود.
       گروه هر کلاس از صفحه «ضبط و رندر» به آن کلاس اختصاص داده می‌شود؛ فیلم‌های آماده به‌صورت قطعه‌های
@@ -578,11 +612,16 @@ def settings_page(db, user, query):
         {field("telegram_api_base","آدرس پایه API تلگرام (اختیاری)", dir="ltr")}
         {field("bot_send_chunk_mb","حداکثر حجم هر قطعه فیلم (MB)")}
         {select_field("bot_attendance_enabled","ارسال خودکار گزارش حضور به گروه‌ها",[("0","خاموش"),("1","روشن")])}
-        {field("sync_api_token","توکن همگام‌سازی با سایت مدرسه", type="password", dir="ltr")}
       </div>
       <label>قالب پیام حضور و غیاب (کلیدهای مجاز: title, slug, date, present, absent, present_names, absent_names)</label>
       <textarea name="bot_attendance_template" rows="3">{esc(s.get("bot_attendance_template",""))}</textarea>
       <p><button class="btn">ذخیره تنظیمات</button></p>
+    </form>
+    <form method="post" action="/admin/sync/run" class="card">
+      <h2 style="margin-top:0">اجرای همگام‌سازی اکنون</h2>
+      <p class="muted">کلاس‌ها، دانش‌آموزان، دبیران و مدیران از سایت مدرسه خوانده و در همین پورتال ذخیره می‌شوند؛
+      توکن بات‌ها نیز در صورت فعال بودن گزینه «دریافت توکن بات‌ها از سایت مدرسه» از سایت دریافت می‌شود.</p>
+      <p><button class="btn">دانلود و همگام‌سازی از سایت مدرسه</button></p>
     </form>"""
     return layout(db, user, "تنظیمات", content, s)
 
@@ -849,7 +888,7 @@ def classroom_page(db, user, cls):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(cls["title"])} | کلاس زنده — {esc(s.get("school_name") or "مدرسه")}</title>
-<link rel="stylesheet" href="/static/style.css?v=4">
+<link rel="stylesheet" href="/static/style.css?v=5">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 {extra}
@@ -890,6 +929,114 @@ def books_page(db, user, query):
     {rows or '<tr><td colspan="6" class="muted">هنوز کتابی ثبت نشده است.</td></tr>'}</table></div>
     <p class="muted">از صفحه کلاس زنده می‌توانید هر کتابی را روی تخته تعاملی قرار دهید تا دانش‌آموزان همان صفحه را ببینند و دبیر روی آن تدریس کند.</p>"""
     return layout(db, user, "بانک کتاب", content)
+
+
+def reports_page(db, user, query):
+    """Attendance reports: held class sessions with per-student presence
+    duration (minutes + % of the whole session as a progress bar) and a
+    one-click bot send for each session. Teachers see their own held
+    classes; admins see every held class."""
+    def _secs(row):
+        s = row["presence_seconds"] or 0
+        if s:
+            return int(s)
+        if row["first_seen"] and row["last_seen"]:
+            try:
+                return max(0, int((datetime.fromisoformat(row["last_seen"])
+                                   - datetime.fromisoformat(row["first_seen"])).total_seconds()))
+            except Exception:
+                return 0
+        return 0
+
+    def _span(a, b):
+        try:
+            return max(0, int((datetime.fromisoformat(b)
+                               - datetime.fromisoformat(a)).total_seconds()))
+        except Exception:
+            return 0
+
+    if user["role"] == "admin":
+        sessions = db.conn.execute(
+            "SELECT a.class_id, a.date, MIN(a.first_seen) first_seen, MAX(a.last_seen) last_seen "
+            "FROM attendance a GROUP BY a.class_id, a.date "
+            "ORDER BY a.date DESC, a.class_id LIMIT 200").fetchall()
+    else:
+        sessions = db.conn.execute(
+            "SELECT a.class_id, a.date, MIN(a.first_seen) first_seen, MAX(a.last_seen) last_seen "
+            "FROM attendance a JOIN classes c ON c.id=a.class_id "
+            "WHERE c.teacher_id=? OR EXISTS(SELECT 1 FROM attendance a2 "
+            "WHERE a2.class_id=a.class_id AND a2.date=a.date AND a2.user_id=?) "
+            "GROUP BY a.class_id, a.date ORDER BY a.date DESC, a.class_id LIMIT 200",
+            (user["id"], user["id"])).fetchall()
+    class_by_id = {c["id"]: c for c in db.conn.execute("SELECT * FROM classes").fetchall()}
+
+    blocks = ""
+    for sess in sessions:
+        cls = class_by_id.get(sess["class_id"])
+        if not cls:
+            continue
+        att = {r["user_id"]: r for r in db.conn.execute(
+            "SELECT * FROM attendance WHERE class_id=? AND date=?",
+            (cls["id"], sess["date"])).fetchall()}
+        session_seconds = _span(sess["first_seen"] or "", sess["last_seen"] or "")
+        if not session_seconds:
+            session_seconds = max([_secs(r) for r in att.values()] + [0])
+        members = class_members(db, cls["id"])
+        present_rows, absent_names = [], []
+        for m in members:
+            a = att.get(m["id"])
+            is_present = bool(a and a["manual_status"] == "حاضر") or bool(
+                a and (a["last_seen"] or a["first_seen"]) and a["manual_status"] != "غایب")
+            name = m["full_name"] or m["username"]
+            if is_present and a:
+                secs = _secs(a)
+                mins = round(secs / 60)
+                pct = round(100 * secs / session_seconds) if session_seconds else 0
+                pct = max(0, min(100, pct))
+                present_rows.append(
+                    f'<tr><td>{esc(name)} <span class="badge">{esc(ROLE_LABELS.get(m["role"], m["role"]))}</span></td>'
+                    f'<td>{mins} دقیقه</td>'
+                    f'<td><div class="prog"><span style="width:{pct}%"></span></div></td>'
+                    f'<td>{pct}٪</td></tr>')
+            else:
+                absent_names.append(esc(name))
+        present_rows.sort()
+        time_range = "—"
+        if sess["first_seen"] and sess["last_seen"]:
+            time_range = f'{esc(sess["first_seen"][11:16])} تا {esc(sess["last_seen"][11:16])}'
+        sess_mins = round(session_seconds / 60)
+        groups_count = db.conn.execute(
+            "SELECT COUNT(*) c FROM class_bot_groups WHERE class_id=?",
+            (cls["id"],)).fetchone()["c"]
+        if groups_count:
+            send_cell = (f'<form method="post" action="/reports/attendance-send">'
+                         f'<input type="hidden" name="class_id" value="{cls["id"]}">'
+                         f'<input type="hidden" name="date" value="{esc(sess["date"])}">'
+                         f'<button class="btn small secondary">ارسال گزارش حضور به گروه‌های کلاس ({groups_count})</button></form>')
+        else:
+            send_cell = ('<span class="muted">برای این کلاس گروهی ثبت نشده است؛ '
+                         'ثبت گروه از صفحه «ضبط و رندر» انجام می‌شود.</span>')
+        blocks += f"""
+    <details class="card report-session">
+      <summary><b>{esc(cls["title"])}</b>
+        <span class="muted">{esc(cls["grade"])} · {esc(sess["date"])} · ساعت {time_range} ·
+        مدت جلسه: {sess_mins} دقیقه · حاضر: {len(present_rows)} از {len(members)}</span></summary>
+      <div class="report-body">
+        <h3>حاضرین و مدت حضور</h3>
+        <table><tr><th>نام</th><th>مدت حضور</th><th>درصد حضور از کل جلسه</th><th></th></tr>
+        {''.join(present_rows) or '<tr><td colspan="4" class="muted">کسی حاضر نبوده است.</td></tr>'}</table>
+        <h3>غایبین</h3>
+        <p>{'، '.join(absent_names) or '<span class="muted">همه حاضر بوده‌اند.</span>'}</p>
+        <p>{send_cell}</p>
+      </div>
+    </details>"""
+    content = f"""
+    <h1>گزارشات حضور و غیاب</h1>{flash(query)}
+    <div class="alert warn">کلاس‌های برگزار‌شده را می‌بینید؛ با کلیک روی هر رکورد، فهرست حاضرین و غایبین
+    و مدت حضور هر دانش‌آموز (به دقیقه و درصد از کل زمان جلسه) باز می‌شود. گزارش هر جلسه را
+    می‌توانید با بات مدرسه به گروه‌های همان کلاس ارسال کنید.</div>
+    {blocks or '<div class="card muted">هنوز کلاس برگزار‌شده‌ای ثبت نشده است.</div>'}"""
+    return layout(db, user, "گزارشات", content)
 
 
 def recordings_page(db, user, query):
@@ -1017,15 +1164,7 @@ def recordings_page(db, user, query):
     </form>
     <div class="card"><table><tr><th>کلاس</th><th>پیام‌رسان</th><th>شناسه گروه</th><th>عنوان</th><th></th></tr>
     {grows or '<tr><td colspan="5" class="muted">هنوز گروهی ثبت نشده است.</td></tr>'}</table></div>
-    <form method="post" action="/recordings/attendance-send" class="card">
-      <h2 style="margin-top:0">ارسال گزارش حضور به گروه کلاس</h2>
-      <p class="muted">گزارش حضور امروز از روی حضور لحظه‌ای کلاس ساخته و با بات مدرسه برای همه گروه‌های ثبت‌شده آن کلاس ارسال می‌شود.
-      قالب پیام را مدیر از «تنظیمات و برندینگ» تغییر می‌دهد.</p>
-      <div class="field-row">
-        <div><label>کلاس</label><select name="class_id">{class_opts}</select></div>
-      </div>
-      <p><button class="btn">ارسال گزارش حضور</button></p>
-    </form>
+    <div class="card muted">ارسال گزارش حضور و مشاهده مدت حضور دانش‌آموزان در صفحه «گزارشات» انجام می‌شود.</div>
     <div class="card"><h2 style="margin-top:0">آخرین ارسال‌های بات</h2>
     <table><tr><th>زمان</th><th>نوع</th><th>پیام‌رسان</th><th>وضعیت</th><th>جزئیات</th></tr>
     {lrows or '<tr><td colspan="5" class="muted">هنوز ارسالی انجام نشده است.</td></tr>'}</table></div>"""
@@ -1381,6 +1520,14 @@ class Handler(BaseHTTPRequestHandler):
                 return
             return self.send_html(books_page(db, user, query))
 
+        if path == "/reports":
+            user = self.require(path)
+            if not user:
+                return
+            if user["role"] == "student":
+                return self.redirect("/dashboard")
+            return self.send_html(reports_page(db, user, query))
+
         if path == "/recordings":
             user = self.require(path)
             if not user:
@@ -1389,7 +1536,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.forbidden()
             return self.send_html(recordings_page(db, user, query))
 
-        if path in ("/api/sync/classes", "/api/sync/students"):
+        if path in ("/api/sync/classes", "/api/sync/students", "/api/sync/teachers",
+                    "/api/sync/management", "/api/sync/bot-settings"):
             # Token-guarded pull API aligned with the school-site (Baci)
             # schema: field names mirror its `classes`/`students` tables
             # so the site plugin can consume them directly. The token is
@@ -1397,8 +1545,31 @@ class Handler(BaseHTTPRequestHandler):
             settings = db.get_settings()
             want = (settings.get("sync_api_token") or "").strip()
             got = self.headers.get("X-Sync-Token", "")
-            if not want or not secrets.compare_digest(got, want):
+            if settings.get("sync_enabled") != "1" or not want or not secrets.compare_digest(got, want):
                 return self.send_json({"error": "unauthorized"}, 401)
+            if path == "/api/sync/teachers":
+                out = [{"id": u["id"], "username": u["username"], "full_name": u["full_name"],
+                        "personnel_code": u["student_code"], "national_id": u["national_id"],
+                        "mobile": u["phone"],
+                        "status": "active" if u["is_active"] else "inactive"}
+                       for u in db.conn.execute(
+                           "SELECT * FROM users WHERE role='teacher' ORDER BY id").fetchall()]
+                return self.send_json({"teachers": out})
+            if path == "/api/sync/management":
+                out = [{"id": u["id"], "username": u["username"], "name": u["full_name"],
+                        "full_name": u["full_name"], "mobile": u["phone"],
+                        "status": "active" if u["is_active"] else "inactive"}
+                       for u in db.conn.execute(
+                           "SELECT * FROM users WHERE role='admin' ORDER BY id").fetchall()]
+                return self.send_json({"management": out})
+            if path == "/api/sync/bot-settings":
+                return self.send_json({"settings": {
+                    "bale_bot_token": settings.get("bot_bale_token", ""),
+                    "telegram_bot_token": settings.get("bot_telegram_token", ""),
+                    "rubika_bot_token": settings.get("bot_rubika_token", ""),
+                    "telegram_api_base": settings.get("telegram_api_base", ""),
+                    "bot_attendance_template": settings.get("bot_attendance_template", ""),
+                }})
             if path == "/api/sync/classes":
                 out = []
                 for c in db.conn.execute("SELECT * FROM classes ORDER BY id").fetchall():
@@ -1410,6 +1581,7 @@ class Handler(BaseHTTPRequestHandler):
                         "teacher_name": (t["full_name"] if t else ""),
                         "subject": c["subject"],
                         "galene_group": c["galene_group"] or c["slug"],
+                        "site_id": c["site_id"],
                     })
                 return self.send_json({"classes": out})
             cid = query.get("class_id", [""])[0]
@@ -1423,6 +1595,7 @@ class Handler(BaseHTTPRequestHandler):
                 out.append({
                     "id": u["id"], "username": u["username"],
                     "student_code": u["student_code"],
+                    "national_id": u["national_id"], "site_id": u["site_id"],
                     "first_name": parts[0] if parts else "",
                     "last_name": " ".join(parts[1:]),
                     "full_name": full, "phone": u["phone"],
@@ -1462,11 +1635,23 @@ class Handler(BaseHTTPRequestHandler):
                     "username": member["username"], "full_name": member["full_name"] or member["username"],
                     "role": member["role"], "role_label": ROLE_LABELS.get(member["role"], member["role"]),
                     "online": online,
+                    "presence_seconds": (a["presence_seconds"] if a else 0),
+                    "first_seen": ((a["first_seen"] or "") if a else ""),
                     "status": (a["manual_status"] if a and a["manual_status"] else ("آنلاین" if online else "")),
                 })
+            firsts = [r["first_seen"] for r in att.values() if r["first_seen"]]
+            lasts = [r["last_seen"] for r in att.values() if r["last_seen"]]
+            session_seconds = 0
+            if firsts and lasts:
+                try:
+                    session_seconds = max(0, int((datetime.fromisoformat(max(lasts))
+                                                  - datetime.fromisoformat(min(firsts))).total_seconds()))
+                except Exception:
+                    session_seconds = 0
             return self.send_json({"members": out_members,
                                    "total": len(out_members),
-                                   "online": sum(1 for m in out_members if m["online"])})
+                                   "online": sum(1 for m in out_members if m["online"]),
+                                   "session_seconds": session_seconds})
 
         m = re.match(r"^/api/classes/(\d+)/galene-status$", path)
         if m:
@@ -1596,6 +1781,22 @@ class Handler(BaseHTTPRequestHandler):
             db.execute("UPDATE users SET password_hash=? WHERE id=?",
                        (hash_password(form.get("new_password", "")), user["id"]))
             return self.redirect("/profile?msg=" + urllib.parse.quote("رمز عبور تغییر کرد"))
+
+        if path == "/admin/sync/run":
+            if user["role"] != "admin":
+                return self.forbidden()
+            self.read_body()
+            try:
+                summary = run_site_sync(db)
+                msg = (f"همگام‌سازی انجام شد: {summary['classes']} کلاس، "
+                       f"{summary['students']} دانش‌آموز، {summary['teachers']} دبیر، "
+                       f"{summary['management']} مدیر، {summary['bot_settings']} تنظیم بات")
+                if summary.get("errors"):
+                    msg += "؛ خطاها: " + " | ".join(summary["errors"])
+                return self.redirect("/admin/settings?msg=" + urllib.parse.quote(msg))
+            except Exception as exc:  # noqa: BLE001
+                return self.redirect("/admin/settings?err=" + urllib.parse.quote(
+                    f"همگام‌سازی ناموفق: {exc}"))
 
         if path == "/admin/settings":
             if user["role"] != "admin":
@@ -1848,7 +2049,7 @@ class Handler(BaseHTTPRequestHandler):
                 db.execute("DELETE FROM class_bot_groups WHERE id=?", (g["id"],))
             return self.redirect("/recordings?msg=" + urllib.parse.quote("گروه حذف شد"))
 
-        if path == "/recordings/attendance-send":
+        if path in ("/recordings/attendance-send", "/reports/attendance-send"):
             if user["role"] == "student":
                 return self.forbidden()
             form = self.form_fields()
@@ -1856,21 +2057,13 @@ class Handler(BaseHTTPRequestHandler):
             if not cls or not can_manage_class(user, cls):
                 return self.forbidden()
             settings = db.get_settings()
-            text = build_attendance_text(db, cls, settings)
-            gs = db.conn.execute("SELECT * FROM class_bot_groups WHERE class_id=? ORDER BY id",
-                                 (cls["id"],)).fetchall()
-            if not gs:
-                return self.redirect("/recordings?err=" + urllib.parse.quote("برای این کلاس گروهی ثبت نشده است"))
-            sent = 0
-            for g in gs:
-                try:
-                    send_text(g["platform"], settings.get("bot_" + g["platform"] + "_token", ""),
-                              g["chat_id"], text, settings)
-                    _log_bot_send(db, "attendance", None, cls["id"], dict(g), "ok", 0, "")
-                    sent += 1
-                except Exception as exc:  # noqa: BLE001
-                    _log_bot_send(db, "attendance", None, cls["id"], dict(g), "error", 0, str(exc)[:300])
-            return self.redirect("/recordings?msg=" + urllib.parse.quote(
+            date_str = form.get("date") or None
+            back = "/reports" if date_str else "/recordings"
+            sent = send_attendance_report(db, cls, date_str, settings)
+            if not sent:
+                return self.redirect(back + "?err=" + urllib.parse.quote(
+                    "گروهی برای این کلاس ثبت نشده یا ارسال ناموفق بود"))
+            return self.redirect(back + "?msg=" + urllib.parse.quote(
                 f"گزارش حضور برای {sent} گروه ارسال شد"))
 
         # ---- APIs -------------------------------------------------------
@@ -1902,9 +2095,14 @@ class Handler(BaseHTTPRequestHandler):
             self.read_body()
             stamp = now_iso()
             db.execute(
-                "INSERT INTO attendance(class_id,user_id,date,first_seen,last_seen) VALUES(?,?,?,?,?) "
-                "ON CONFLICT(class_id,user_id,date) DO UPDATE SET last_seen=excluded.last_seen, "
-                "first_seen=CASE WHEN attendance.first_seen='' THEN excluded.first_seen ELSE attendance.first_seen END",
+                "INSERT INTO attendance(class_id,user_id,date,first_seen,last_seen,presence_seconds) "
+                "VALUES(?,?,?,?,?,0) "
+                "ON CONFLICT(class_id,user_id,date) DO UPDATE SET "
+                "last_seen=excluded.last_seen, "
+                "first_seen=CASE WHEN attendance.first_seen='' THEN excluded.first_seen ELSE attendance.first_seen END, "
+                "presence_seconds=attendance.presence_seconds + CASE "
+                "WHEN attendance.last_seen='' THEN 0 "
+                "ELSE MIN(MAX((julianday(excluded.last_seen)-julianday(attendance.last_seen))*86400.0,0),120) END",
                 (cls["id"], user["id"], today_str(), stamp, stamp))
             return self.send_json({"ok": True, "now": stamp})
 

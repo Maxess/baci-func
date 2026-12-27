@@ -55,6 +55,11 @@ DEFAULT_SETTINGS = {
     "bot_send_chunk_mb": "45",  # messenger APIs cap files at 50 MB; send in 45 MB parts
     # --- School-site (Baci PHP) sync compatibility ---
     "sync_api_token": "",
+    "sync_site_url": "",       # school site (Baci) base URL, for plugin sync pull
+    "sync_enabled": "0",       # master switch for site <-> portal sync APIs
+    "sync_bot_from_site": "1", # pull bot tokens/settings from the school site
+    "sync_last_run": "",
+    "sync_last_result": "",
 }
 
 SCHEMA = """
@@ -70,6 +75,8 @@ CREATE TABLE IF NOT EXISTS users (
     student_code TEXT NOT NULL DEFAULT '',
     phone TEXT NOT NULL DEFAULT '',
     class_label TEXT NOT NULL DEFAULT '',
+    national_id TEXT NOT NULL DEFAULT '',
+    site_id TEXT NOT NULL DEFAULT '',
     is_active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT ''
 );
@@ -84,6 +91,7 @@ CREATE TABLE IF NOT EXISTS classes (
     description TEXT NOT NULL DEFAULT '',
     galene_group TEXT NOT NULL DEFAULT '',
     galene_join_code TEXT NOT NULL DEFAULT '',
+    site_id INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS class_members (
@@ -99,6 +107,7 @@ CREATE TABLE IF NOT EXISTS attendance (
     first_seen TEXT NOT NULL DEFAULT '',
     last_seen TEXT NOT NULL DEFAULT '',
     manual_status TEXT NOT NULL DEFAULT '',
+    presence_seconds INTEGER NOT NULL DEFAULT 0,
     UNIQUE(class_id, user_id, date)
 );
 CREATE TABLE IF NOT EXISTS books (
@@ -226,6 +235,7 @@ class DB:
         self._local.conn = self._main_conn
         self._main_conn.executescript(SCHEMA)
         self._migrate_whiteboards()
+        self._migrate_sync_columns()
         self._apply_env_settings()
         self._migrate_galene_base_url()
         self._seed_defaults()
@@ -252,6 +262,26 @@ class DB:
     @conn.setter
     def conn(self, value):
         self._local.conn = value
+
+    def _migrate_sync_columns(self):
+        """Columns for school-site sync + accumulated presence seconds."""
+        def cols(table):
+            return {r[1] for r in self._main_conn.execute(
+                f"PRAGMA table_info({table})").fetchall()}
+        u = cols("users")
+        if "national_id" not in u:
+            self._main_conn.execute(
+                "ALTER TABLE users ADD COLUMN national_id TEXT NOT NULL DEFAULT ''")
+        if "site_id" not in u:
+            self._main_conn.execute(
+                "ALTER TABLE users ADD COLUMN site_id TEXT NOT NULL DEFAULT ''")
+        if "site_id" not in cols("classes"):
+            self._main_conn.execute(
+                "ALTER TABLE classes ADD COLUMN site_id INTEGER NOT NULL DEFAULT 0")
+        if "presence_seconds" not in cols("attendance"):
+            self._main_conn.execute(
+                "ALTER TABLE attendance ADD COLUMN presence_seconds INTEGER NOT NULL DEFAULT 0")
+        self._main_conn.commit()
 
     def _migrate_whiteboards(self):
         """Add delta-sync columns to older DBs; move blob strokes to rows."""

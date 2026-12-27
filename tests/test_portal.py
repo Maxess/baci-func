@@ -534,6 +534,11 @@ class PortalTest(unittest.TestCase):
         status, _h, _b = anon.request("GET", "/api/sync/classes")
         self.assertEqual(status, 401)
         self.db.set_setting("sync_api_token", "s3cr3t-sync")
+        # token alone is not enough: the master switch must be on
+        status, _h, _b = anon.request(
+            "GET", "/api/sync/classes", None, {"X-Sync-Token": "s3cr3t-sync"})
+        self.assertEqual(status, 401)
+        self.db.set_setting("sync_enabled", "1")
         status, _h, body = anon.request(
             "GET", "/api/sync/classes", None, {"X-Sync-Token": "s3cr3t-sync"})
         self.assertEqual(status, 200)
@@ -550,6 +555,137 @@ class PortalTest(unittest.TestCase):
         sdata = json.loads(body.decode("utf-8"))
         self.assertEqual(sdata["class_id"], cls["id"])
         self.assertIn("students", sdata)
+
+    def test_presence_duration_accumulates(self):
+        cls = self.create_class()
+        student = self.db.get_user_by_username("student")
+        self.db.execute(
+            "INSERT OR IGNORE INTO class_members(class_id,user_id) VALUES(?,?)",
+            (cls["id"], student["id"]))
+        sc = Client(self.port)
+        sc.login("student", "student123")
+        status, _h, _b = sc.request(
+            "POST", f"/api/classes/{cls['id']}/heartbeat", b"{}",
+            {"Content-Type": "application/json"})
+        self.assertEqual(status, 200)
+        row = self.db.conn.execute(
+            "SELECT * FROM attendance WHERE class_id=? AND user_id=?",
+            (cls["id"], student["id"])).fetchone()
+        self.assertIsNotNone(row)
+        past = (datetime.fromisoformat(row["last_seen"])
+                - timedelta(seconds=90)).isoformat(timespec="seconds")
+        self.db.execute("UPDATE attendance SET last_seen=? WHERE id=?", (past, row["id"]))
+        status, _h, _b = sc.request(
+            "POST", f"/api/classes/{cls['id']}/heartbeat", b"{}",
+            {"Content-Type": "application/json"})
+        self.assertEqual(status, 200)
+        row = self.db.conn.execute(
+            "SELECT * FROM attendance WHERE id=?", (row["id"],)).fetchone()
+        self.assertGreaterEqual(row["presence_seconds"], 80)
+        self.assertLessEqual(row["presence_seconds"], 120)
+        # presence API exposes the accumulated seconds for the classroom UI
+        status, _h, body = sc.request("GET", f"/api/classes/{cls['id']}/presence")
+        self.assertEqual(status, 200)
+        data = json.loads(body.decode("utf-8"))
+        mine = [m for m in data["members"] if m["username"] == "student"][0]
+        self.assertGreaterEqual(mine["presence_seconds"], 80)
+
+    def test_reports_scope_and_progress(self):
+        cls = self.create_class()
+        other = self.create_class("تاریخ دهم", teacher_role_user="admin")
+        student = self.db.get_user_by_username("student")
+        self.db.execute(
+            "INSERT OR IGNORE INTO class_members(class_id,user_id) VALUES(?,?)",
+            (cls["id"], student["id"]))
+        self.db.execute(
+            "INSERT INTO attendance(class_id,user_id,date,first_seen,last_seen,presence_seconds) "
+            "VALUES(?,?,?,?,?,?)",
+            (cls["id"], student["id"], "2026-12-20",
+             "2026-12-20T08:00:00+00:00", "2026-12-20T09:00:00+00:00", 1800))
+        self.db.execute(
+            "INSERT INTO attendance(class_id,user_id,date,first_seen,last_seen,presence_seconds) "
+            "VALUES(?,?,?,?,?,?)",
+            (other["id"], student["id"], "2026-12-21",
+             "2026-12-21T08:00:00+00:00", "2026-12-21T09:00:00+00:00", 3600))
+        teacher = Client(self.port)
+        teacher.login("teacher", "teacher123")
+        status, _h, body = teacher.request("GET", "/reports")
+        self.assertEqual(status, 200)
+        html = body.decode("utf-8")
+        self.assertIn("ریاضی هفتم", html)
+        self.assertNotIn("تاریخ دهم", html)  # another teacher's class
+        self.assertIn("30 دقیقه", html)       # 1800s of a 3600s session
+        self.assertIn("50٪", html)
+        self.assertIn('class="prog"', html)
+        # admin sees every held class
+        status, _h, body = self.admin.request("GET", "/reports")
+        self.assertEqual(status, 200)
+        html = body.decode("utf-8")
+        self.assertIn("ریاضی هفتم", html)
+        self.assertIn("تاریخ دهم", html)
+        # students have no reports page
+        sc = Client(self.port)
+        sc.login("student", "student123")
+        status, _h, _b = sc.request("GET", "/reports")
+        self.assertIn(status, (302, 403))
+
+    def test_site_sync_pull_upserts_everything(self):
+        from portal import site_sync
+        self.db.set_setting("bot_telegram_token", "KEEP-ME")
+        self.db.set_setting("sync_site_url", "https://site.example.org")
+        self.db.set_setting("sync_api_token", "tok123")
+        payloads = {
+            "teachers": {"teachers": [{"id": 11, "national_id": "0011111111",
+                                        "personnel_code": "T101", "full_name": "دبیر ریاضی",
+                                        "mobile": "09120000001", "status": 1}]},
+            "management": {"management": [{"id": 2, "username": "mgr", "name": "مدیر مدرسه",
+                                            "mobile": "09120000002", "status": 1}]},
+            "classes": {"classes": [{"id": 5, "name": "ریاضی هفتم", "grade": "هفتم",
+                                      "academic_year": "1405-1406", "teacher_name": "دبیر ریاضی"}]},
+            "students": {"students": [{"id": 21, "national_id": "0022222222",
+                                        "student_code": "S201", "first_name": "علی",
+                                        "last_name": "رضایی", "phone": "09120000003",
+                                        "class_name": "ریاضی هفتم", "grade_level": "هفتم",
+                                        "status": "active"}]},
+            "bot-settings": {"settings": {"bale_bot_token": "TOK-BALE",
+                                           "telegram_bot_token": "",
+                                           "rubika_bot_token": "TOK-RUBIKA"}},
+        }
+
+        def fake_fetch(url, token, timeout=30):
+            self.assertEqual(token, "tok123")
+            return payloads[url.rsplit("/", 1)[-1]]
+
+        with mock.patch.object(site_sync, "fetch_json", side_effect=fake_fetch):
+            summary = site_sync.run_site_sync(self.db)
+        self.assertEqual(summary["teachers"], 1)
+        self.assertEqual(summary["management"], 1)
+        self.assertEqual(summary["classes"], 1)
+        self.assertEqual(summary["students"], 1)
+        self.assertEqual(summary["memberships"], 1)
+        teacher = self.db.get_user_by_username("T101")
+        self.assertIsNotNone(teacher)
+        self.assertEqual(teacher["role"], "teacher")
+        mgr = self.db.get_user_by_username("mgr")
+        self.assertIsNotNone(mgr)
+        self.assertEqual(mgr["role"], "admin")
+        stu = self.db.get_user_by_username("S201")
+        self.assertIsNotNone(stu)
+        self.assertEqual(stu["full_name"], "علی رضایی")
+        self.assertEqual(stu["national_id"], "0022222222")
+        cls = self.db.conn.execute("SELECT * FROM classes WHERE site_id=5").fetchone()
+        self.assertIsNotNone(cls)
+        self.assertEqual(cls["teacher_id"], teacher["id"])
+        member = self.db.conn.execute(
+            "SELECT 1 FROM class_members WHERE class_id=? AND user_id=?",
+            (cls["id"], stu["id"])).fetchone()
+        self.assertIsNotNone(member)
+        s = self.db.get_settings()
+        self.assertEqual(s["bot_bale_token"], "TOK-BALE")
+        self.assertEqual(s["bot_rubika_token"], "TOK-RUBIKA")
+        # an empty site value must never wipe a configured portal token
+        self.assertEqual(s["bot_telegram_token"], "KEEP-ME")
+        self.assertTrue(s["sync_last_run"])
 
     def test_bot_sender_chunking(self):
         from portal.bot_sender import chunk_indices, send_recording, split_media

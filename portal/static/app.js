@@ -23,6 +23,9 @@
     fetch('/api/classes/' + classId + '/presence')
       .then(function (r) { return r.json(); })
       .then(function (d) {
+        window.__presenceMap = {};
+        (d.members || []).forEach(function (m) { window.__presenceMap[m.username] = m; });
+        document.dispatchEvent(new CustomEvent('portal-presence', {detail: d}));
         if (pillText) {
           var wrap = document.getElementById('presencePill');
           if (wrap) wrap.hidden = false;

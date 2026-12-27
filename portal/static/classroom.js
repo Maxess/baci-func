@@ -60,6 +60,22 @@ var captionTimer = null;
 
 var tiles = {};                  // key -> {tile, video, avatar}
 var joinTimes = {};              // Galene user id -> first-seen time (attendance)
+var presenceMap = (typeof window !== 'undefined' && window.__presenceMap) || {};
+function presenceMinutes(username) {
+    var m = presenceMap[username];
+    if (!m || !m.presence_seconds) return '';
+    var mins = Math.round(m.presence_seconds / 60);
+    return mins > 0 ? (mins + ' دقیقه حضور') : '';
+}
+document.addEventListener('portal-presence', function (e) {
+    var d = (e && e.detail) || {};
+    (d.members || []).forEach(function (m) { presenceMap[m.username] = m; });
+    document.querySelectorAll('[data-dur-for]').forEach(function (el) {
+        var t = presenceMinutes(el.getAttribute('data-dur-for'));
+        el.textContent = t;
+        el.hidden = !t;
+    });
+});
 var diagStage = 'status';        // last connection stage, for error hints
 
 /* ------------------------------------------------------------------ */
@@ -668,6 +684,12 @@ function renderParticipants() {
         if (isMe) badge('شما', 'me');
         if ((u.permissions || []).indexOf('op') >= 0) badge('مدیر جلسه', 'op');
         if (u.data && u.data.raisehand) badge('دست بلند', 'hand');
+        var dur = document.createElement('span');
+        dur.className = 'u-dur';
+        dur.setAttribute('data-dur-for', u.username || '');
+        dur.textContent = presenceMinutes(u.username);
+        dur.hidden = !dur.textContent;
+        nameLine.appendChild(dur);
         info.appendChild(nameLine);
         var sub = document.createElement('div');
         sub.className = 'muted usub';

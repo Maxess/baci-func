@@ -222,3 +222,54 @@ body.classroom-page .video-grid{flex:1 0 auto}
   .classroom-main{flex-direction:column}
   body.classroom-page .side-card{width:auto;height:38%}
 }
+
+/* ===== unified dark classroom theme: participants/chat/board match the stage ===== */
+body.classroom-page .side-card{background:linear-gradient(180deg,#101a2e,#0c1424);border:1px solid rgba(148,163,184,.16);color:#e2e8f0}
+body.classroom-page .side-card .muted{color:#94a3b8}
+body.classroom-page .tabs{background:rgba(148,163,184,.14)}
+body.classroom-page .tab-btn{color:#94a3b8}
+body.classroom-page .tab-btn:hover{color:#e2e8f0}
+body.classroom-page .tab-btn.active{background:#2f6fb2;color:#fff;box-shadow:0 2px 8px rgba(2,6,23,.4)}
+body.classroom-page .user-row:hover{background:rgba(148,163,184,.1)}
+body.classroom-page .uname-line b{color:#f1f5f9}
+body.classroom-page .icon-btn{background:rgba(255,255,255,.06);border-color:rgba(148,163,184,.3);color:#cbd5e1}
+body.classroom-page .icon-btn:hover{background:rgba(47,111,178,.25);color:#fff;border-color:#2f6fb2}
+body.classroom-page .icon-btn.danger:hover{background:rgba(220,38,38,.25);color:#fecaca;border-color:#dc2626}
+body.classroom-page .chat-box{background:#0a1220;border-color:rgba(148,163,184,.18)}
+body.classroom-page .chat-box::-webkit-scrollbar-thumb{background:#334155}
+body.classroom-page .bubble:not(.mine):not(.sys){background:#1e293b;border-color:rgba(148,163,184,.2);color:#e2e8f0}
+body.classroom-page .bubble .muted{color:#94a3b8}
+body.classroom-page .chat-send input{background:#0a1220;border-color:rgba(148,163,184,.3);color:#e2e8f0}
+body.classroom-page .chat-send input::placeholder{color:#64748b}
+body.classroom-page .board-section{border-top-color:rgba(148,163,184,.18)}
+body.classroom-page .board-section .muted{color:#94a3b8}
+.u-dur{font-size:11px;font-weight:700;color:#7dd3fc;background:rgba(56,189,248,.14);border:1px solid rgba(56,189,248,.35);padding:1px 8px;border-radius:999px;white-space:nowrap}
+/* ===== reports ===== */
+.report-session summary{cursor:pointer;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.report-body{margin-top:10px}
+.prog{height:10px;background:#e2e8f0;border-radius:999px;overflow:hidden;min-width:120px}
+.prog>span{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--primary));border-radius:999px}
+/* ===== responsive classroom: phone / tablet / desktop ===== */
+@media (min-width:1400px){body.classroom-page .side-card{width:380px}}
+@media (max-width:1100px) and (min-width:901px){body.classroom-page .side-card{width:300px}}
+@media (max-width:900px){
+  .classroom-main{flex-direction:column;padding:8px;gap:8px}
+  body.classroom-page .live-card{flex:1 1 auto}
+  body.classroom-page .side-card{width:auto;height:42dvh}
+}
+@media (max-width:640px){
+  body.classroom-page .side-card{height:46dvh}
+  .stage-head{gap:8px}
+  .stage-title{font-size:14px}
+  .session-timer{margin-inline-start:0}
+  .tbtn{width:48px;height:48px}
+  .tbtn.leave{width:auto}
+  .video-grid{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}
+  #chatInput{font-size:16px}
+  .board-wrap{max-height:55dvh}
+  .uname-line b{max-width:110px}
+}
+@media (max-height:540px) and (orientation:landscape){
+  .classroom-main{flex-direction:row}
+  body.classroom-page .side-card{width:290px;height:auto}
+}
