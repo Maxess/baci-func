@@ -73,15 +73,37 @@ warn() { printf '!! %s\n' "$*" >&2; }
 # minutes, holding the dpkg lock. Wait (up to ~3 min) instead of dying.
 wait_for_apt() {
     _i=0
-    while [ "$_i" -lt 36 ]; do
+    while [ "$_i" -lt 96 ]; do
         if ! pgrep -f "unattended-upgrade|apt-get|dpkg" >/dev/null 2>&1; then
             return 0
         fi
-        [ "$_i" -eq 0 ] && log "Waiting for unattended-upgrades/apt to finish (dpkg lock)..."
+        if [ "$_i" -eq 0 ]; then
+            log "Waiting for unattended-upgrades/apt to finish (dpkg lock, up to ~8 min)..."
+        elif [ $((_i % 12)) -eq 0 ]; then
+            log "... still waiting for dpkg lock ($((_i * 5))s)"
+        fi
         sleep 5
         _i=$((_i + 1))
     done
-    warn "apt still busy after 3 minutes - continuing, apt may fail and installer can be re-run"
+    warn "apt still busy after ~8 minutes - continuing; re-running installer also works"
+}
+
+# apt-get install "$@" but succeed if every package is already installed
+# (e.g. a re-run while unattended-upgrades holds the dpkg lock).
+apt_install() {
+    wait_for_apt
+    if apt-get install -y "$@"; then
+        return 0
+    fi
+    _missing=0
+    for _p in "$@"; do
+        dpkg -s "$_p" >/dev/null 2>&1 || _missing=1
+    done
+    if [ "$_missing" = "0" ]; then
+        warn "apt lock busy but all requested packages are already installed - continuing"
+        return 0
+    fi
+    return 1
 }
 
 if [ "$(id -u)" != "0" ]; then
@@ -102,8 +124,7 @@ PKGS="python3 ffmpeg ca-certificates curl git"
 [ "$SKIP_FIREWALL" = "1" ] || PKGS="$PKGS ufw"
 [ "$SKIP_CADDY" = "1" ] || PKGS="$PKGS gnupg debian-archive-keyring debian-keyring apt-transport-https"
 # shellcheck disable=SC2086
-wait_for_apt
-apt-get install -y $PKGS
+apt_install $PKGS
 
 # ------------------------------------------------------------------- Go
 go_ok() {
@@ -273,9 +294,51 @@ if [ "$SKIP_CADDY" != "1" ]; then
             | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
         curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' \
             | tee /etc/apt/sources.list.d/caddy-stable.list >/dev/null
-        apt-get update -y
-        wait_for_apt
-        apt-get install -y caddy
+        apt-get update -y || warn "apt-get update failed - continuing"
+        if ! apt_install caddy; then
+            warn "apt install caddy failed (dpkg lock?) - falling back to official GitHub binary"
+            case "$(uname -m)" in
+                x86_64|amd64)  CADDY_ARCH=amd64 ;;
+                aarch64|arm64) CADDY_ARCH=arm64 ;;
+                *) echo "unsupported arch for binary Caddy fallback: $(uname -m)" >&2; exit 1 ;;
+            esac
+            CADDY_VERSION="v2.11.9"
+            curl -fL -o /tmp/caddy.tar.gz "https://github.com/caddyserver/caddy/releases/download/${CADDY_VERSION}/caddy_${CADDY_VERSION#v}_linux_${CADDY_ARCH}.tar.gz" \
+                || curl -fL -o /tmp/caddy.tar.gz "https://caddyserver.com/api/download?os=linux&arch=${CADDY_ARCH}"
+            tar xzf /tmp/caddy.tar.gz -C /tmp caddy
+            install -m 0755 /tmp/caddy /usr/local/bin/caddy
+            id caddy >/dev/null 2>&1 || useradd --system --home /var/lib/caddy --shell /usr/sbin/nologin caddy
+            mkdir -p /var/lib/caddy/.local/share/caddy /var/lib/caddy/.config/caddy /var/log/caddy
+            chown -R caddy:caddy /var/lib/caddy /var/log/caddy
+            cat > /etc/systemd/system/caddy.service <<'UNIT'
+[Unit]
+Description=Caddy web server (school portal, binary install)
+After=network.target network-online.target
+Requires=network-online.target
+
+[Service]
+User=caddy
+Group=caddy
+WorkingDirectory=/var/lib/caddy
+ExecStart=/usr/local/bin/caddy run --environ --config /etc/caddy/Caddyfile
+ExecReload=/usr/local/bin/caddy reload --config /etc/caddy/Caddyfile --force
+TimeoutStopSec=5s
+LimitNOFILE=1048576
+PrivateTmp=true
+ProtectSystem=full
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ProtectHome=true
+ReadWritePaths=/var/lib/caddy /var/log/caddy
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+            systemctl daemon-reload
+        fi
     fi
     mkdir -p /etc/caddy
     if [ -f /etc/caddy/Caddyfile ]; then
