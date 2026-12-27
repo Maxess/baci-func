@@ -135,13 +135,24 @@ else
         ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
         hash -r 2>/dev/null || true
     else
-        warn "all Go download mirrors failed — trying apt golang package as fallback"
-        apt-get install -y golang-go || true
+        warn "all Go download mirrors failed — trying apt golang packages as fallback"
+        # Ubuntu 24.04 ships Go 1.24 as the versioned golang-1.24-go
+        # package (the golang-go default there is still 1.22).
+        apt-get install -y golang-1.24-go 2>/dev/null || apt-get install -y golang-go || true
+        for cand in /usr/lib/go-1.24/bin/go /usr/lib/go-1.25/bin/go /usr/lib/go-1.26/bin/go; do
+            if [ -x "$cand" ]; then
+                ln -sf "$cand" /usr/local/bin/go
+                hash -r 2>/dev/null || true
+                break
+            fi
+        done
         hash -r 2>/dev/null || true
     fi
     if ! go_ok; then
         echo "ERROR: could not install Go >= 1.24 automatically." >&2
-        echo "Download $tarball manually (any mirror above, or https://go.dev/dl/), extract to /usr/local, then re-run this installer." >&2
+        echo "Try manually:  sudo apt-get install -y golang-1.24-go" >&2
+        echo "then:          sudo ln -sf /usr/lib/go-1.24/bin/go /usr/local/bin/go && go version" >&2
+        echo "or download $tarball from any mirror above, extract to /usr/local, then re-run this installer." >&2
         exit 1
     fi
     log "Installed: $(go version)"
