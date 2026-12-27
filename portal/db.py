@@ -22,8 +22,8 @@ DEFAULT_SETTINGS = {
     "school_name": "مدرسه من",
     "school_subtitle": "پورتال آموزش آنلاین",
     "welcome_text": "به پورتال مدرسه خوش آمدید. از اینجا وارد کلاس‌های آنلاین شوید، کتاب‌های درسی را ببینید و در تخته تعاملی مشارکت کنید.",
-    "primary_color": "#2563eb",
-    "accent_color": "#0ea5e9",
+    "primary_color": "#173a65",
+    "accent_color": "#2f6fb2",
     "logo_text": "م",
     "term_name": "سال تحصیلی ۱۴۰۵-۱۴۰۶",
     # --- Galene integration ---
@@ -45,6 +45,16 @@ DEFAULT_SETTINGS = {
     "recording_only_when_no_class": "1",
     "recording_render_mode": "copy",  # copy (fast remux) | transcode (ffmpeg)
     "max_upload_mb": "200",
+    # --- Messenger bots (Bale/Telegram/Rubika); tokens live only on the server ---
+    "bot_bale_token": "",
+    "bot_telegram_token": "",
+    "bot_rubika_token": "",
+    "telegram_api_base": "",  # optional relay base (mirrors the school site)
+    "bot_attendance_enabled": "0",
+    "bot_attendance_template": "گزارش حضور کلاس {title} ({slug})\nتاریخ: {date}\nحاضر: {present}\nغایب: {absent}",
+    "bot_send_chunk_mb": "45",  # messenger APIs cap files at 50 MB; send in 45 MB parts
+    # --- School-site (Baci PHP) sync compatibility ---
+    "sync_api_token": "",
 }
 
 SCHEMA = """
@@ -138,6 +148,27 @@ CREATE TABLE IF NOT EXISTS recordings (
     log TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT '',
     created_by INTEGER REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS class_bot_groups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+    platform TEXT NOT NULL DEFAULT 'bale',  -- bale | telegram | rubika (Baci naming)
+    chat_id TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT '',
+    UNIQUE(class_id, platform, chat_id)
+);
+CREATE TABLE IF NOT EXISTS bot_send_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL DEFAULT '',  -- attendance | recording
+    recording_id INTEGER,
+    class_id INTEGER,
+    platform TEXT NOT NULL DEFAULT '',
+    chat_id TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'ok',  -- ok | error
+    parts INTEGER NOT NULL DEFAULT 0,
+    message TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS sessions (
     token TEXT PRIMARY KEY,

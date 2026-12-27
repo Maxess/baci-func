@@ -16,7 +16,9 @@ import mimetypes
 import os
 import re
 import secrets
+import shutil
 import sys
+import tempfile
 import threading
 import traceback
 import urllib.parse
@@ -26,6 +28,10 @@ from contextlib import nullcontext
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+mimetypes.add_type("font/woff2", ".woff2")
+mimetypes.add_type("font/woff", ".woff")
+mimetypes.add_type("font/ttf", ".ttf")
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from portal.db import DB, ROLE_LABELS, verify_password, now_iso, today_str  # noqa: E402
 from portal.excel_import import parse_spreadsheet, rows_to_dicts  # noqa: E402
@@ -34,6 +40,9 @@ from portal.galene_sync import (  # noqa: E402
     sync_class_to_galene, group_url, sync_school_branding,
 )
 from portal.recording_worker import queue_recording  # noqa: E402
+from portal.bot_sender import (  # noqa: E402
+    CHUNK_BYTES, PLATFORM_LABELS, BotSendError, send_recording, send_text,
+)
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
@@ -277,6 +286,100 @@ def parse_multipart(body: bytes, content_type: str):
 # HTML layout
 # --------------------------------------------------------------------------
 
+PORTAL_ICONS = {
+    "/dashboard": '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+    "/classes": '<rect x="2" y="5" width="13" height="14" rx="2"/><path d="M15 10l7-4v12l-7-4"/>',
+    "/admin/users": '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c1.2-3.2 3.4-4.5 6-4.5s4.8 1.3 6 4.5"/><path d="M16 5.5a3.5 3.5 0 0 1 0 6.5M17.5 15.7c1.9.6 3 2 3.5 4.3"/>',
+    "/admin/import": '<path d="M12 3v12M7 8l5-5 5 5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>',
+    "/books": '<path d="M5 3h13a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H6a2 2 0 0 1-2-2V6a3 3 0 0 1 3-3z"/><path d="M8 7h7M8 11h5"/>',
+    "/recordings": '<circle cx="12" cy="12" r="9"/><path d="M10 8.5l6 3.5-6 3.5z"/>',
+    "/admin/settings": '<path d="M4 6h7M15 6h5M4 12h3M11 12h9M4 18h9M17 18h3"/><circle cx="13" cy="6" r="2.2"/><circle cx="9" cy="12" r="2.2"/><circle cx="15" cy="18" r="2.2"/>',
+    "/profile": '<circle cx="12" cy="8" r="3.6"/><path d="M5 20c1.4-3.4 4-5 7-5s5.6 1.6 7 5"/>',
+}
+
+
+def portal_icon(url: str) -> str:
+    """Inline SVG icon for a portal nav link (Baci-aligned stroke style)."""
+    d = PORTAL_ICONS.get(url, PORTAL_ICONS["/dashboard"])
+    return ('<svg class="nav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+            'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" '
+            f'aria-hidden="true">{d}</svg>')
+
+
+def fmt_size(n) -> str:
+    try:
+        n = float(n or 0)
+    except (TypeError, ValueError):
+        n = 0.0
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} GB"
+
+
+def build_attendance_text(db, cls, settings) -> str:
+    """Attendance report from today's live presence, rendered through the
+    admin template (same placeholders the school bot uses)."""
+    tmpl = settings.get("bot_attendance_template") or ""
+    att = {r["user_id"]: r for r in db.conn.execute(
+        "SELECT * FROM attendance WHERE class_id=? AND date=?",
+        (cls["id"], today_str())).fetchall()}
+    present_names, absent_names = [], []
+    for m in class_members(db, cls["id"]):
+        a = att.get(m["id"])
+        name = m["full_name"] or m["username"]
+        if a and (a["last_seen"] or a["manual_status"]):
+            present_names.append(name)
+        else:
+            absent_names.append(name)
+    values = {"title": cls["title"], "slug": cls["slug"], "date": today_str(),
+              "present": len(present_names), "absent": len(absent_names),
+              "present_names": "، ".join(present_names) or "—",
+              "absent_names": "، ".join(absent_names) or "—"}
+    try:
+        return tmpl.format(**values)
+    except Exception:
+        return (f"گزارش حضور کلاس {cls['title']} ({cls['slug']})\nتاریخ: {today_str()}\n"
+                f"حاضر: {len(present_names)}\nغایب: {len(absent_names)}")
+
+
+def _log_bot_send(db, kind, recording_id, class_id, group, status, parts, message):
+    try:
+        db.execute(
+            "INSERT INTO bot_send_log(kind,recording_id,class_id,platform,chat_id,status,parts,message,created_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?)",
+            (kind, recording_id, class_id, group.get("platform", ""),
+             str(group.get("chat_id", "")), status, parts, message, now_iso()))
+    except Exception:
+        pass
+
+
+def _send_recording_job(settings, rec, class_title, group, db_path):
+    """Background sender: chunks are <=45 MB so messenger API caps hold.
+    Runs on its own DB connection (thread-local) and logs the result."""
+    tdb = DB(db_path) if db_path and db_path != ":memory:" else DB_INSTANCE
+    workdir = tempfile.mkdtemp(prefix="botsend-")
+    try:
+        chunk_mb = int(settings.get("bot_send_chunk_mb") or 45)
+    except (TypeError, ValueError):
+        chunk_mb = 45
+    chunk_bytes = max(1, min(chunk_mb, 49)) * 1024 * 1024
+    try:
+        res = send_recording(group["platform"],
+                             settings.get("bot_" + group["platform"] + "_token", ""),
+                             group["chat_id"], rec["output_path"],
+                             rec.get("title") or class_title, settings, workdir,
+                             chunk_bytes=chunk_bytes)
+        _log_bot_send(tdb, "recording", rec.get("id"), rec.get("class_id"), group,
+                      "ok", res.get("parts", 0), "")
+    except Exception as exc:  # noqa: BLE001
+        _log_bot_send(tdb, "recording", rec.get("id"), rec.get("class_id"), group,
+                      "error", 0, str(exc)[:300])
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
 def layout(db, user, title, content, settings=None, extra_head=""):
     settings = settings or db.get_settings()
     primary = settings.get("primary_color") or "#2563eb"
@@ -301,7 +404,7 @@ def layout(db, user, title, content, settings=None, extra_head=""):
                 f' · {esc(ROLE_LABELS.get(user["role"], user["role"]))}</span>'
                 f'<a href="/logout">خروج</a>')
         sidebar = '<div class="sidebar">' + "".join(
-            f'<a href="{u}">{esc(t)}</a>' for u, t in links) + "</div>"
+            f'<a href="{u}">{portal_icon(u)}<span>{esc(t)}</span></a>' for u, t in links) + "</div>"
     else:
         nav = '<a href="/login">ورود</a>'
         sidebar = ""
@@ -310,7 +413,8 @@ def layout(db, user, title, content, settings=None, extra_head=""):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)} | {school}</title>
-<link rel="stylesheet" href="/static/style.css?v=3">
+<link rel="stylesheet" href="/static/style.css?v=4">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
 <style>:root{{--primary:{esc(primary)};--accent:{esc(accent)}}}</style>
 {extra_head}
 </head>
@@ -463,6 +567,21 @@ def settings_page(db, user, query):
         {select_field("recording_only_when_no_class","رندر فقط وقتی کلاسی زنده نیست",[("1","بله"),("0","خیر")])}
         {field("max_upload_mb","حداکثر حجم آپلود (MB)")}
       </div>
+      <h2>بات‌های پیام‌رسان مدرسه (بله، تلگرام، روبیکا)</h2>
+      <p class="muted">توکن بات‌ها فقط روی سرور نگه‌داری می‌شود و در هیچ خروجی عمومی نمایش داده نمی‌شود.
+      گروه هر کلاس از صفحه «ضبط و رندر» به آن کلاس اختصاص داده می‌شود؛ فیلم‌های آماده به‌صورت قطعه‌های
+      حداکثر ۴۵ مگابایتی ارسال می‌شوند چون سقف API پیام‌رسان‌ها ۵۰ مگابایت است.</p>
+      <div class="field-row">
+        {field("bot_bale_token","توکن بات بله", type="password", dir="ltr")}
+        {field("bot_telegram_token","توکن بات تلگرام", type="password", dir="ltr")}
+        {field("bot_rubika_token","توکن بات روبیکا", type="password", dir="ltr")}
+        {field("telegram_api_base","آدرس پایه API تلگرام (اختیاری)", dir="ltr")}
+        {field("bot_send_chunk_mb","حداکثر حجم هر قطعه فیلم (MB)")}
+        {select_field("bot_attendance_enabled","ارسال خودکار گزارش حضور به گروه‌ها",[("0","خاموش"),("1","روشن")])}
+        {field("sync_api_token","توکن همگام‌سازی با سایت مدرسه", type="password", dir="ltr")}
+      </div>
+      <label>قالب پیام حضور و غیاب (کلیدهای مجاز: title, slug, date, present, absent, present_names, absent_names)</label>
+      <textarea name="bot_attendance_template" rows="3">{esc(s.get("bot_attendance_template",""))}</textarea>
       <p><button class="btn">ذخیره تنظیمات</button></p>
     </form>"""
     return layout(db, user, "تنظیمات", content, s)
@@ -623,7 +742,13 @@ def class_detail_page(db, user, cls, query):
 
 def classroom_page(db, user, cls):
     """Integrated live classroom: our own UI on top of the Galene media
-    protocol (audio/video/chat/recording stay inside the portal)."""
+    protocol (audio/video/chat/recording stay inside the portal).
+
+    Rendered as a standalone fullscreen page: ONLY classroom elements
+    are shown — no portal header, sidebar, menus or legacy presence
+    cards. Participants + chat live in one tabbed side panel, and the
+    live attendance count appears as a pill in the stage head.
+    """
     s = db.get_settings()
     ensure_whiteboard(db, cls["id"])
     wb = db.conn.execute("SELECT * FROM whiteboards WHERE class_id=?", (cls["id"],)).fetchone()
@@ -664,14 +789,18 @@ def classroom_page(db, user, cls):
              f'<meta name="galene-base" content="{esc((s.get("galene_base_url") or "").rstrip("/"))}">'
              f'<meta name="galene-username" content="{esc(urllib.parse.quote(user["username"]))}">'
              f'<meta name="heartbeat-seconds" content="{esc(s.get("heartbeat_seconds", "15"))}">')
-    content = f"""
-    <h1>{esc(cls["title"])} — کلاس زنده</h1>
-    <div class="classroom-grid">
-      <div>
+    users_svg = ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" '
+                 'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+                 '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c1.2-3.2 3.4-4.5 6-4.5s4.8 1.3 6 4.5"/>'
+                 '<path d="M16 5.5a3.5 3.5 0 0 1 0 6.5M17.5 15.7c1.9.6 3 2 3.5 4.3"/></svg>')
+    body = f"""
+    <div class="classroom-shell">
+      <div class="classroom-main">
         <div class="card live-card">
           <div class="stage-head">
             <span class="status-pill wait"><span class="status-dot"></span><span id="liveStatus">در حال اتصال به کلاس…</span></span>
-            <span class="stage-hint">صدا، تصویر، گفت‌وگو و ضبط — همه همین‌جا در پورتال مدرسه</span>
+            <span class="presence-pill" id="presencePill" hidden>{users_svg}<span id="presencePillText"></span></span>
+            <span class="stage-title">{esc(cls["title"])}</span>
             <span class="session-timer" id="sessionTimer" hidden>00:00</span>
           </div>
           <div class="alert err" id="liveError" hidden>
@@ -691,8 +820,6 @@ def classroom_page(db, user, cls):
           <p class="stage-hint" style="text-align:center;margin-top:8px">برای روشن کردن دوربین/میکروفون مرورگر از شما اجازه می‌خواهد.</p>
         {board_tools}
         </div>
-      </div>
-      <div>
         <div class="card side-card">
           <div class="tabs" role="tablist">
             <button class="tab-btn active" id="tabBtnParticipants" type="button">شرکت‌کنندگان <span class="tab-count" id="partCount" hidden>0</span></button>
@@ -712,16 +839,25 @@ def classroom_page(db, user, cls):
             <input type="file" id="fileInput" hidden>
           </div>
         </div>
-        <div class="card"><h2 style="margin-top:0">حضور لحظه‌ای</h2>
-          <p class="muted">با باز بودن این صفحه، حضور شما ثبت و هر چند ثانیه به‌روز می‌شود.</p>
-          <div id="presence-list">در حال دریافت…</div>
-        </div>
       </div>
     </div>"""
     scripts = ('<script src="/static/galene-protocol.js?v=1"></script>'
-               '<script src="/static/classroom.js?v=3" defer></script>'
-               '<script src="/static/app.js?v=2" defer></script>')
-    return layout(db, user, "کلاس زنده", content + scripts, s, extra_head=extra)
+               '<script src="/static/classroom.js?v=4" defer></script>'
+               '<script src="/static/app.js?v=3" defer></script>')
+    return f"""<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{esc(cls["title"])} | کلاس زنده — {esc(s.get("school_name") or "مدرسه")}</title>
+<link rel="stylesheet" href="/static/style.css?v=4">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
+<style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
+{extra}
+</head>
+<body class="classroom-page">
+{body}
+{scripts}
+</body></html>"""
 def books_page(db, user, query):
     all_books = db.conn.execute(
         "SELECT b.*, c.title class_title FROM books b LEFT JOIN classes c ON c.id=b.class_id ORDER BY b.created_at DESC"
@@ -762,6 +898,25 @@ def recordings_page(db, user, query):
         "ORDER BY r.scheduled_at DESC, r.id DESC").fetchall()
     status_label = {"scheduled": "در صف (زمان‌بندی‌شده)", "rendering": "در حال رندر",
                     "done": "آماده", "failed": "ناموفق", "cancelled": "لغوشده"}
+    s = db.get_settings()
+    groups = db.conn.execute(
+        "SELECT g.*, c.title class_title FROM class_bot_groups g "
+        "LEFT JOIN classes c ON c.id=g.class_id ORDER BY c.title, g.platform, g.id").fetchall()
+    group_by_class = {}
+    for g in groups:
+        group_by_class.setdefault(g["class_id"], []).append(g)
+
+    def group_options(class_id):
+        gs = group_by_class.get(class_id, [])
+        opts = ""
+        if len(gs) > 1:
+            opts += '<option value="all">همه گروه‌های کلاس</option>'
+        for g in gs:
+            label = PLATFORM_LABELS.get(g["platform"], g["platform"])
+            opts += (f'<option value="{g["id"]}">{esc(label)} — '
+                     f'{esc(g["title"] or g["chat_id"])}</option>')
+        return opts
+
     body = ""
     for r in rows:
         badge_cls = {"scheduled": "wait", "rendering": "wait", "done": "on", "failed": "off", "cancelled": "off"}.get(r["status"], "")
@@ -769,30 +924,75 @@ def recordings_page(db, user, query):
         if r["status"] == "scheduled":
             sched = r["scheduled_at"] or ""
             remaining = f'<br><span class="muted">رندر از: {esc(sched[11:16])} ({esc(sched[:10])})</span>'
-        out = f'<a href="/recording-output/{r["id"]}">{esc(os.path.basename(r["output_path"] or ""))}</a>' if r["status"] == "done" and r["output_path"] else ""
+        out = ""
+        if r["status"] == "done" and r["output_path"]:
+            out = f'<a href="/recording-output/{r["id"]}">{esc(os.path.basename(r["output_path"]))}</a>'
+            try:
+                out += f'<br><span class="muted">{esc(fmt_size(os.path.getsize(r["output_path"])))}</span>'
+            except OSError:
+                pass
         cancel = (f'<form method="post" action="/recordings/{r["id"]}/cancel"><button class="btn small danger">لغو</button></form>'
                   if r["status"] == "scheduled" else "")
+        delete_btn = ""
+        if r["status"] != "rendering":
+            delete_btn = (f'<form method="post" action="/recordings/{r["id"]}/delete" '
+                          f'onsubmit="return confirm(\'این فیلم رندرشده از سرور حذف شود؟\')">'
+                          f'<button class="btn small danger">حذف فیلم</button></form>')
+        send_cell = ""
+        if r["status"] == "done" and r["output_path"] and r["class_id"]:
+            if group_by_class.get(r["class_id"]):
+                send_cell = (f'<form method="post" action="/recordings/{r["id"]}/send">'
+                             f'<select name="group_id">{group_options(r["class_id"])}</select> '
+                             f'<button class="btn small secondary">ارسال فیلم به گروه</button></form>')
+            else:
+                send_cell = '<span class="muted">گروهی برای این کلاس ثبت نشده است</span>'
         log_html = ""
         if r["log"]:
             log_html = ('<details><summary>لاگ</summary><pre class="log">'
                         + esc(r["log"]) + "</pre></details>")
         body += (f'<tr><td>{esc(r["title"])}</td><td>{esc(r["class_title"] or "—")}</td>'
                  f'<td><span class="badge {badge_cls}">{esc(status_label.get(r["status"], r["status"]))}</span>{remaining}</td>'
-                 f'<td>{out}</td><td>{cancel}{log_html}</td></tr>')
-    s = db.get_settings()
+                 f'<td>{out}</td><td>{send_cell}</td><td>{cancel}{delete_btn}{log_html}</td></tr>')
+
+    grows = ""
+    for g in groups:
+        plat = PLATFORM_LABELS.get(g["platform"], g["platform"])
+        grows += (f'<tr><td>{esc(g["class_title"] or "—")}</td><td>{esc(plat)}</td>'
+                  f'<td dir="ltr" style="text-align:left">{esc(g["chat_id"])}</td><td>{esc(g["title"])}</td>'
+                  f'<td><form method="post" action="/recordings/groups/{g["id"]}/delete">'
+                  f'<button class="btn small danger">حذف</button></form></td></tr>')
+
+    logs = db.conn.execute("SELECT * FROM bot_send_log ORDER BY id DESC LIMIT 10").fetchall()
+    kind_label = {"attendance": "گزارش حضور", "recording": "فیلم ضبط"}
+    lrows = ""
+    for l in logs:
+        st = "موفق" if l["status"] == "ok" else "ناموفق"
+        detail = esc(l["message"] or (f"{l['parts']} قطعه" if l["parts"] else ""))
+        lrows += (f'<tr><td>{esc((l["created_at"] or "")[:16].replace("T", " "))}</td>'
+                  f'<td>{esc(kind_label.get(l["kind"], l["kind"]))}</td>'
+                  f'<td>{esc(PLATFORM_LABELS.get(l["platform"], l["platform"]))}</td>'
+                  f'<td>{esc(st)}</td><td>{detail}</td></tr>')
+
+    token_status = "، ".join(
+        f'{PLATFORM_LABELS[p]}: {"تنظیم شده" if (s.get("bot_" + p + "_token") or "").strip() else "تنظیم نشده"}'
+        for p in ("bale", "telegram", "rubika"))
+    class_opts = "".join(
+        f'<option value="{c["id"]}">{esc(c["title"])}</option>' for c in visible_classes(db, user))
     content = f"""
     <h1>ضبط کلاس‌ها و صف رندر با تأخیر</h1>{flash(query)}
     <div class="alert warn">تنظیم فعلی: رندر هر ضبط <b>{esc(s.get("recording_delay_minutes"))} دقیقه</b> بعد از پایان کلاس
     به صف می‌رود{(" و فقط در بازه کم‌ترافیک " + esc(s.get("recording_offpeak_start")) + " تا " + esc(s.get("recording_offpeak_end"))) if s.get("recording_offpeak_start") else ""}؛
     حداکثر یک رندر هم‌زمان و با اولویت پایین CPU اجرا می‌شود تا کلاس‌های زنده کند نشوند.
     این تنظیمات را مدیر از «تنظیمات و برندینگ» تغییر می‌دهد.</div>
+    <div class="alert">وضعیت توکن بات‌های پیام‌رسان — {esc(token_status)}.
+    فیلم‌های بزرگ‌تر از {esc(s.get("bot_send_chunk_mb") or "45")} مگابایت به‌صورت خودکار به قطعه‌های هم‌اندازه تقسیم و هر قطعه جداگانه ارسال می‌شود.</div>
     <form method="post" action="/recordings/queue" class="card">
       <h2 style="margin-top:0">ثبت دستی ضبط برای رندر</h2>
       <div class="field-row">
         <div><label>عنوان</label><input name="title" required placeholder="ضبط ریاضی - فصل ۲"></div>
         <div><label>مسیر فایل ضبط روی سرور (Galene recordings)</label><input name="source_path" required dir="ltr" placeholder="/var/galene/recordings/math7/file.webm"></div>
         <div><label>کلاس</label><select name="class_id"><option value="">—</option>
-        {''.join(f'<option value="{c["id"]}">{esc(c["title"])}</option>' for c in visible_classes(db, user))}</select></div>
+        {class_opts}</select></div>
       </div>
       <p><button class="btn">افزودن به صف رندر با تأخیر</button></p>
     </form>
@@ -800,11 +1000,36 @@ def recordings_page(db, user, query):
       <button class="btn secondary">اسکن پوشه ضبط‌های گالنه و افزودن فایل‌های جدید</button>
       <span class="muted">پوشه پیش‌فرض: galene/recordings (با GALENE_RECORDINGS_DIR قابل تغییر است)</span>
     </form>
-    <div class="card"><table><tr><th>عنوان</th><th>کلاس</th><th>وضعیت</th><th>خروجی</th><th></th></tr>
-    {body or '<tr><td colspan="5" class="muted">هنوز ضبطی در صف نیست.</td></tr>'}</table></div>"""
+    <div class="card"><table><tr><th>عنوان</th><th>کلاس</th><th>وضعیت</th><th>خروجی</th><th>ارسال به گروه</th><th></th></tr>
+    {body or '<tr><td colspan="6" class="muted">هنوز ضبطی در صف نیست.</td></tr>'}</table></div>
+    <form method="post" action="/recordings/groups/add" class="card">
+      <h2 style="margin-top:0">گروه‌های پیام‌رسان کلاس‌ها</h2>
+      <p class="muted">برای هر کلاس، گروه بله/تلگرام/روبیکا را ثبت کنید تا فیلم ضبط‌شده و گزارش حضور مستقیم به همان گروه ارسال شود.
+      شناسه گروه (chat_id) در بات مدرسه قابل مشاهده است.</p>
+      <div class="field-row">
+        <div><label>کلاس</label><select name="class_id">{class_opts}</select></div>
+        <div><label>پیام‌رسان</label><select name="platform">
+          <option value="bale">بله</option><option value="telegram">تلگرام</option><option value="rubika">روبیکا</option></select></div>
+        <div><label>شناسه گروه (chat_id)</label><input name="chat_id" required dir="ltr" placeholder="-1001234567890"></div>
+        <div><label>عنوان گروه (اختیاری)</label><input name="title" placeholder="گروه ریاضی هفتم"></div>
+      </div>
+      <p><button class="btn">ثبت گروه برای کلاس</button></p>
+    </form>
+    <div class="card"><table><tr><th>کلاس</th><th>پیام‌رسان</th><th>شناسه گروه</th><th>عنوان</th><th></th></tr>
+    {grows or '<tr><td colspan="5" class="muted">هنوز گروهی ثبت نشده است.</td></tr>'}</table></div>
+    <form method="post" action="/recordings/attendance-send" class="card">
+      <h2 style="margin-top:0">ارسال گزارش حضور به گروه کلاس</h2>
+      <p class="muted">گزارش حضور امروز از روی حضور لحظه‌ای کلاس ساخته و با بات مدرسه برای همه گروه‌های ثبت‌شده آن کلاس ارسال می‌شود.
+      قالب پیام را مدیر از «تنظیمات و برندینگ» تغییر می‌دهد.</p>
+      <div class="field-row">
+        <div><label>کلاس</label><select name="class_id">{class_opts}</select></div>
+      </div>
+      <p><button class="btn">ارسال گزارش حضور</button></p>
+    </form>
+    <div class="card"><h2 style="margin-top:0">آخرین ارسال‌های بات</h2>
+    <table><tr><th>زمان</th><th>نوع</th><th>پیام‌رسان</th><th>وضعیت</th><th>جزئیات</th></tr>
+    {lrows or '<tr><td colspan="5" class="muted">هنوز ارسالی انجام نشده است.</td></tr>'}</table></div>"""
     return layout(db, user, "ضبط و رندر", content)
-
-
 def profile_page(db, user, query):
     content = f"""
     <h1>حساب من</h1>{flash(query)}
@@ -990,6 +1215,8 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/static/"):
             name = os.path.basename(path)
             full = os.path.join(STATIC_DIR, name)
+            if path.startswith("/static/fonts/"):
+                full = os.path.join(STATIC_DIR, "fonts", name)
             if os.path.isfile(full):
                 return self.stream_file(full, cache_seconds=3600)
             return self.send_html("یافت نشد", 404)
@@ -1162,6 +1389,49 @@ class Handler(BaseHTTPRequestHandler):
                 return self.forbidden()
             return self.send_html(recordings_page(db, user, query))
 
+        if path in ("/api/sync/classes", "/api/sync/students"):
+            # Token-guarded pull API aligned with the school-site (Baci)
+            # schema: field names mirror its `classes`/`students` tables
+            # so the site plugin can consume them directly. The token is
+            # set in تنظیمات and sent as the X-Sync-Token header.
+            settings = db.get_settings()
+            want = (settings.get("sync_api_token") or "").strip()
+            got = self.headers.get("X-Sync-Token", "")
+            if not want or not secrets.compare_digest(got, want):
+                return self.send_json({"error": "unauthorized"}, 401)
+            if path == "/api/sync/classes":
+                out = []
+                for c in db.conn.execute("SELECT * FROM classes ORDER BY id").fetchall():
+                    t = db.get_user(c["teacher_id"]) if c["teacher_id"] else None
+                    out.append({
+                        "id": c["id"], "name": c["title"], "title": c["title"],
+                        "slug": c["slug"], "grade": c["grade"],
+                        "academic_year": settings.get("term_name", ""),
+                        "teacher_name": (t["full_name"] if t else ""),
+                        "subject": c["subject"],
+                        "galene_group": c["galene_group"] or c["slug"],
+                    })
+                return self.send_json({"classes": out})
+            cid = query.get("class_id", [""])[0]
+            cls = get_class(db, int(cid)) if str(cid).isdigit() else None
+            if not cls:
+                return self.send_json({"error": "class not found"}, 404)
+            out = []
+            for u in class_members(db, cls["id"]):
+                full = u["full_name"] or ""
+                parts = full.split()
+                out.append({
+                    "id": u["id"], "username": u["username"],
+                    "student_code": u["student_code"],
+                    "first_name": parts[0] if parts else "",
+                    "last_name": " ".join(parts[1:]),
+                    "full_name": full, "phone": u["phone"],
+                    "class_name": cls["title"], "class_id": cls["id"],
+                    "role": u["role"],
+                    "status": "active" if u["is_active"] else "inactive",
+                })
+            return self.send_json({"students": out, "class_id": cls["id"]})
+
         m = re.match(r"^/api/classes/(\d+)/presence$", path)
         if m:
             user = self.require(path)
@@ -1194,7 +1464,9 @@ class Handler(BaseHTTPRequestHandler):
                     "online": online,
                     "status": (a["manual_status"] if a and a["manual_status"] else ("آنلاین" if online else "")),
                 })
-            return self.send_json({"members": out_members})
+            return self.send_json({"members": out_members,
+                                   "total": len(out_members),
+                                   "online": sum(1 for m in out_members if m["online"])})
 
         m = re.match(r"^/api/classes/(\d+)/galene-status$", path)
         if m:
@@ -1503,6 +1775,103 @@ class Handler(BaseHTTPRequestHandler):
                 return self.forbidden()
             db.execute("UPDATE recordings SET status='cancelled' WHERE id=? AND status='scheduled'", (int(m.group(1)),))
             return self.redirect("/recordings")
+
+        m = re.match(r"^/recordings/(\d+)/delete$", path)
+        if m:
+            if user["role"] == "student":
+                return self.forbidden()
+            rec = db.conn.execute("SELECT * FROM recordings WHERE id=?", (int(m.group(1)),)).fetchone()
+            if rec and rec["status"] != "rendering":
+                cls = get_class(db, rec["class_id"]) if rec["class_id"] else None
+                if user["role"] == "admin" or rec["created_by"] == user["id"] or (cls and can_manage_class(user, cls)):
+                    out_path = rec["output_path"] or ""
+                    db.execute("DELETE FROM recordings WHERE id=?", (rec["id"],))
+                    if out_path and os.path.isfile(out_path):
+                        try:
+                            os.remove(out_path)
+                        except OSError:
+                            pass
+                    return self.redirect("/recordings?msg=" + urllib.parse.quote("فیلم رندرشده حذف شد"))
+            return self.redirect("/recordings?err=" + urllib.parse.quote("حذف ممکن نیست (در حال رندر یا بدون دسترسی)"))
+
+        m = re.match(r"^/recordings/(\d+)/send$", path)
+        if m:
+            if user["role"] == "student":
+                return self.forbidden()
+            form = self.form_fields()
+            rec = db.conn.execute("SELECT * FROM recordings WHERE id=?", (int(m.group(1)),)).fetchone()
+            if not rec or rec["status"] != "done" or not rec["output_path"] or not os.path.isfile(rec["output_path"]):
+                return self.redirect("/recordings?err=" + urllib.parse.quote("ابتدا رندر فیلم باید کامل شده باشد"))
+            cls = get_class(db, rec["class_id"]) if rec["class_id"] else None
+            if not (user["role"] == "admin" or rec["created_by"] == user["id"] or (cls and can_manage_class(user, cls))):
+                return self.forbidden()
+            gs = db.conn.execute("SELECT * FROM class_bot_groups WHERE class_id=? ORDER BY id",
+                                 (rec["class_id"],)).fetchall() if rec["class_id"] else []
+            gid = form.get("group_id", "all")
+            targets = [g for g in gs if gid == "all" or str(g["id"]) == gid]
+            if not targets:
+                return self.redirect("/recordings?err=" + urllib.parse.quote("برای این کلاس گروهی ثبت نشده است"))
+            settings = db.get_settings()
+            for g in targets:
+                threading.Thread(target=_send_recording_job,
+                                 args=(settings, dict(rec), cls["title"] if cls else "",
+                                       dict(g), db.path), daemon=True).start()
+            return self.redirect("/recordings?msg=" + urllib.parse.quote(
+                f"ارسال فیلم به {len(targets)} گروه(ها) در پس‌زمینه آغاز شد؛ نتیجه در جدول «آخرین ارسال‌های بات» ثبت می‌شود"))
+
+        if path == "/recordings/groups/add":
+            if user["role"] == "student":
+                return self.forbidden()
+            form = self.form_fields()
+            class_id = int(form.get("class_id") or 0) or None
+            platform = form.get("platform", "bale")
+            chat_id = (form.get("chat_id") or "").strip()
+            cls = get_class(db, class_id) if class_id else None
+            if not cls or platform not in PLATFORM_LABELS or not chat_id:
+                return self.redirect("/recordings?err=" + urllib.parse.quote("کلاس، پیام‌رسان و شناسه گروه الزامی است"))
+            if not can_manage_class(user, cls):
+                return self.forbidden()
+            db.execute("INSERT OR IGNORE INTO class_bot_groups(class_id,platform,chat_id,title,created_at) "
+                       "VALUES(?,?,?,?,?)",
+                       (cls["id"], platform, chat_id, form.get("title", ""), now_iso()))
+            return self.redirect("/recordings?msg=" + urllib.parse.quote("گروه کلاس ثبت شد"))
+
+        m = re.match(r"^/recordings/groups/(\d+)/delete$", path)
+        if m:
+            if user["role"] == "student":
+                return self.forbidden()
+            g = db.conn.execute(
+                "SELECT g.*, c.teacher_id FROM class_bot_groups g "
+                "LEFT JOIN classes c ON c.id=g.class_id WHERE g.id=?",
+                (int(m.group(1)),)).fetchone()
+            if g and (user["role"] == "admin" or g["teacher_id"] == user["id"]):
+                db.execute("DELETE FROM class_bot_groups WHERE id=?", (g["id"],))
+            return self.redirect("/recordings?msg=" + urllib.parse.quote("گروه حذف شد"))
+
+        if path == "/recordings/attendance-send":
+            if user["role"] == "student":
+                return self.forbidden()
+            form = self.form_fields()
+            cls = get_class(db, int(form.get("class_id") or 0))
+            if not cls or not can_manage_class(user, cls):
+                return self.forbidden()
+            settings = db.get_settings()
+            text = build_attendance_text(db, cls, settings)
+            gs = db.conn.execute("SELECT * FROM class_bot_groups WHERE class_id=? ORDER BY id",
+                                 (cls["id"],)).fetchall()
+            if not gs:
+                return self.redirect("/recordings?err=" + urllib.parse.quote("برای این کلاس گروهی ثبت نشده است"))
+            sent = 0
+            for g in gs:
+                try:
+                    send_text(g["platform"], settings.get("bot_" + g["platform"] + "_token", ""),
+                              g["chat_id"], text, settings)
+                    _log_bot_send(db, "attendance", None, cls["id"], dict(g), "ok", 0, "")
+                    sent += 1
+                except Exception as exc:  # noqa: BLE001
+                    _log_bot_send(db, "attendance", None, cls["id"], dict(g), "error", 0, str(exc)[:300])
+            return self.redirect("/recordings?msg=" + urllib.parse.quote(
+                f"گزارش حضور برای {sent} گروه ارسال شد"))
 
         # ---- APIs -------------------------------------------------------
         m = re.match(r"^/api/classes/(\d+)/galene-token$", path)

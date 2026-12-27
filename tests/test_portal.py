@@ -458,6 +458,123 @@ class PortalTest(unittest.TestCase):
         self.assertIn("userMessage('wb'", js)
         self.assertIn("wbHandle", js)
 
+    def test_classroom_fullscreen_no_portal_chrome(self):
+        # The classroom page is standalone fullscreen: only classroom
+        # elements (stage, toolbar, tabs, board). No portal header,
+        # sidebar, layout wrapper or legacy presence card.
+        cls = self.create_class()
+        teacher = Client(self.port)
+        teacher.login("teacher", "teacher123")
+        status, _h, body = teacher.request("GET", f"/classroom/{cls['id']}")
+        self.assertEqual(status, 200)
+        html = body.decode("utf-8")
+        self.assertIn('<body class="classroom-page">', html)
+        self.assertIn("presencePill", html)
+        self.assertIn("tabBtnParticipants", html)
+        self.assertIn("tabBtnChat", html)
+        self.assertNotIn("presence-list", html)
+        self.assertNotIn('class="topbar"', html)
+        self.assertNotIn('class="sidebar"', html)
+        self.assertNotIn('class="layout"', html)
+
+    def test_font_served_locally(self):
+        # Shabnam-FD ships with the portal (no CDN) with a proper MIME.
+        anon = Client(self.port)
+        status, headers, body = anon.request("GET", "/static/fonts/Shabnam-FD.woff2")
+        self.assertEqual(status, 200)
+        self.assertTrue(body.startswith(b"wOF2"))
+        self.assertIn("font/woff2", headers.get("Content-Type", ""))
+
+    def test_recording_delete_removes_file(self):
+        cls = self.create_class()
+        out = os.path.join(self.tmp.name, "rendered.mp4")
+        with open(out, "wb") as fh:
+            fh.write(b"x" * 2048)
+        cur = self.db.execute(
+            "INSERT INTO recordings(class_id,title,source_path,output_path,status,created_by) "
+            "VALUES(?,?,?,?,?,?)",
+            (cls["id"], "ضبط تست", out, out, "done", 1))
+        rec_id = cur.lastrowid
+        status, _h, _b = self.admin.form(f"/recordings/{rec_id}/delete", {})
+        self.assertIn(status, (200, 302))
+        self.assertFalse(os.path.exists(out))
+        row = self.db.conn.execute(
+            "SELECT * FROM recordings WHERE id=?", (rec_id,)).fetchone()
+        self.assertIsNone(row)
+
+    def test_bot_group_and_attendance_send(self):
+        cls = self.create_class()
+        status, _h, _b = self.admin.form("/recordings/groups/add", {
+            "class_id": str(cls["id"]), "platform": "bale",
+            "chat_id": "-100999", "title": "گروه ریاضی"})
+        self.assertIn(status, (200, 302))
+        row = self.db.conn.execute(
+            "SELECT * FROM class_bot_groups WHERE class_id=?", (cls["id"],)).fetchone()
+        self.assertIsNotNone(row)
+        self.assertEqual(row["platform"], "bale")
+        self.db.set_setting("bot_bale_token", "TESTTOKEN")
+        with mock.patch("portal.app.send_text") as fake_send:
+            fake_send.return_value = {"ok": True}
+            status, _h, _b = self.admin.form(
+                "/recordings/attendance-send", {"class_id": str(cls["id"])})
+        self.assertIn(status, (200, 302))
+        fake_send.assert_called_once()
+        args = fake_send.call_args[0]
+        self.assertEqual(args[0], "bale")
+        self.assertEqual(args[2], "-100999")
+        self.assertIn(cls["title"], args[3])
+        logs = self.db.conn.execute("SELECT * FROM bot_send_log").fetchall()
+        self.assertEqual(len(logs), 1)
+        self.assertEqual(logs[0]["status"], "ok")
+        self.assertEqual(logs[0]["kind"], "attendance")
+
+    def test_sync_api_token_and_baci_fields(self):
+        cls = self.create_class()
+        anon = Client(self.port)
+        status, _h, _b = anon.request("GET", "/api/sync/classes")
+        self.assertEqual(status, 401)
+        self.db.set_setting("sync_api_token", "s3cr3t-sync")
+        status, _h, body = anon.request(
+            "GET", "/api/sync/classes", None, {"X-Sync-Token": "s3cr3t-sync"})
+        self.assertEqual(status, 200)
+        data = json.loads(body.decode("utf-8"))
+        mine = [c for c in data["classes"] if c["id"] == cls["id"]]
+        self.assertEqual(len(mine), 1)
+        self.assertEqual(mine[0]["name"], cls["title"])
+        self.assertIn("galene_group", mine[0])
+        self.assertIn("teacher_name", mine[0])
+        status, _h, body = anon.request(
+            "GET", f"/api/sync/students?class_id={cls['id']}", None,
+            {"X-Sync-Token": "s3cr3t-sync"})
+        self.assertEqual(status, 200)
+        sdata = json.loads(body.decode("utf-8"))
+        self.assertEqual(sdata["class_id"], cls["id"])
+        self.assertIn("students", sdata)
+
+    def test_bot_sender_chunking(self):
+        from portal.bot_sender import chunk_indices, send_recording, split_media
+        self.assertEqual(list(chunk_indices(2500, 1000)),
+                         [(0, 1000), (1000, 1000), (2000, 500)])
+        src = os.path.join(self.tmp.name, "big.mp4")
+        with open(src, "wb") as fh:
+            fh.write(b"y" * 2500)
+        parts = split_media(src, os.path.join(self.tmp.name, "parts"), size=1000)
+        self.assertEqual(len(parts), 3)
+        for p in parts:
+            self.assertLessEqual(os.path.getsize(p), 1000)
+        sent = []
+
+        def fake_video(platform, token, chat_id, path, caption, settings):
+            sent.append((path, caption))
+            return {"ok": True}
+
+        with mock.patch("portal.bot_sender.send_video_file", side_effect=fake_video):
+            res = send_recording("bale", "tok", "-1", src, "عنوان", {},
+                                 self.tmp.name, chunk_bytes=1000)
+        self.assertEqual(res["parts"], 3)
+        self.assertEqual(len(sent), 3)
+        self.assertIn("قسمت 1 از 3", sent[0][1])
+
     def test_recording_delay_and_offpeak(self):
         finished = datetime.now().astimezone().replace(second=0, microsecond=0)
         settings = {"recording_offpeak_start": "", "recording_offpeak_end": ""}

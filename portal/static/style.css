@@ -1,3 +1,8 @@
+/* Shabnam-FD (Persian digits) — served locally from this server (OFL). */
+@font-face{font-family:"Shabnam-FD";src:url("fonts/Shabnam-FD.woff2") format("woff2"),url("fonts/Shabnam-FD.woff") format("woff"),url("fonts/Shabnam-FD.ttf") format("truetype");font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:"Shabnam-FD";src:url("fonts/Shabnam-Medium-FD.woff2") format("woff2"),url("fonts/Shabnam-Medium-FD.woff") format("woff"),url("fonts/Shabnam-FD.ttf") format("truetype");font-weight:500;font-style:normal;font-display:swap}
+@font-face{font-family:"Shabnam-FD";src:url("fonts/Shabnam-Bold-FD.woff2") format("woff2"),url("fonts/Shabnam-Bold-FD.woff") format("woff"),url("fonts/Shabnam-FD.ttf") format("truetype");font-weight:700;font-style:normal;font-display:swap}
+
 :root{
   --primary:#2563eb; --accent:#0ea5e9; --bg:#f1f5f9; --card:#fff;
   --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --ok:#16a34a; --warn:#d97706; --bad:#dc2626;
@@ -187,4 +192,33 @@ pre.log{background:#0f172a;color:#e2e8f0;border-radius:10px;padding:12px;overflo
   .tbtn{width:48px;height:48px}
   .chat-box{height:300px}
   .stage-hint{display:none}
+}
+
+/* ===== Shabnam-FD everywhere + Baci-aligned portal theme ===== */
+body,button,input,select,textarea{font-family:"Shabnam-FD",Tahoma,sans-serif}
+body{background:#eef2f7}
+.main h1,.main h2{color:#172f4c}
+.card{border:1px solid #dbe4ef;border-radius:14px}
+.btn{border-radius:10px}
+input,select,textarea{border-radius:10px}
+.sidebar a{display:flex;align-items:center;gap:9px;border-radius:10px;min-height:44px}
+.sidebar a:hover{background:#eaf0f7}
+.nav-ic{width:18px;height:18px;flex:none}
+.topbar{border-bottom:1px solid #dbe4ef}
+/* ===== classroom fullscreen: only classroom elements, no portal chrome ===== */
+body.classroom-page{margin:0;height:100vh;height:100dvh;overflow:hidden;background:#0b1220}
+.classroom-shell{height:100%;display:flex;flex-direction:column}
+.classroom-main{flex:1;min-height:0;display:flex;gap:12px;padding:12px;box-sizing:border-box}
+body.classroom-page .live-card{display:flex;flex-direction:column;flex:1 1 auto;min-width:0;min-height:0;overflow-y:auto}
+body.classroom-page .side-card{width:340px;flex:none;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+body.classroom-page .side-card #tabParticipants:not([hidden]){flex:1;min-height:0;overflow-y:auto}
+body.classroom-page .side-card #tabChat:not([hidden]){display:flex;flex-direction:column;min-height:0;flex:1}
+body.classroom-page .chat-box{flex:1;min-height:80px;max-height:none}
+body.classroom-page .video-grid{flex:1 0 auto}
+.stage-title{font-weight:700;color:#e5edf7}
+.presence-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:rgba(47,111,178,.22);color:#bcd6f5;font-size:12px}
+.presence-pill svg{width:15px;height:15px}
+@media (max-width:900px){
+  .classroom-main{flex-direction:column}
+  body.classroom-page .side-card{width:auto;height:38%}
 }
