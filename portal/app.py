@@ -15,8 +15,11 @@ import json
 import mimetypes
 import os
 import re
+import hashlib
+import hmac
 import secrets
 import shutil
+import time
 import sys
 import tempfile
 import threading
@@ -33,7 +36,9 @@ mimetypes.add_type("font/woff", ".woff")
 mimetypes.add_type("font/ttf", ".ttf")
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from portal.db import DB, ROLE_LABELS, verify_password, now_iso, today_str  # noqa: E402
+from portal.db import (  # noqa: E402
+    DB, ROLE_LABELS, verify_password, verify_serial_proof, now_iso, today_str,
+)
 from portal.excel_import import parse_spreadsheet, rows_to_dicts  # noqa: E402
 from portal.galene_sync import (  # noqa: E402
     get_or_create_secret, make_jwt, permissions_for_role,
@@ -43,7 +48,9 @@ from portal.recording_worker import queue_recording  # noqa: E402
 from portal.bot_sender import (  # noqa: E402
     CHUNK_BYTES, PLATFORM_LABELS, BotSendError, send_recording, send_text,
 )
-from portal.site_sync import run_site_sync  # noqa: E402
+from portal.site_sync import (  # noqa: E402
+    SiteSyncError, bridge_call, bridge_configured, bridge_mac, run_site_sync,
+)
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
@@ -357,9 +364,12 @@ def _log_bot_send(db, kind, recording_id, class_id, group, status, parts, messag
         pass
 
 
-def send_attendance_report(db, cls, date_str, settings) -> int:
-    """Send the attendance report for one class+date to all its bot groups.
-    Returns how many groups received it successfully."""
+def send_attendance_report(db, cls, date_str, settings) -> tuple:
+    """Send the attendance report for one class+date to all its portal bot
+    groups AND push the finished lesson to the school-site bridge (the
+    site plugin then notifies through its own bots). Returns
+    (portal_groups_sent, bridge_pushed)."""
+    eff_date = date_str or today_str()
     text = build_attendance_text(db, cls, settings, date_str)
     gs = db.conn.execute(
         "SELECT * FROM class_bot_groups WHERE class_id=? ORDER BY id",
@@ -373,7 +383,69 @@ def send_attendance_report(db, cls, date_str, settings) -> int:
             sent += 1
         except Exception as exc:  # noqa: BLE001
             _log_bot_send(db, "attendance", None, cls["id"], dict(g), "error", 0, str(exc)[:300])
-    return sent
+    bridge_ok = False
+    if bridge_configured(settings) and settings.get("sync_enabled") == "1":
+        try:
+            bridge_call(settings, "attendance", _bridge_lesson(db, cls, eff_date))
+            _log_bot_send(db, "attendance-bridge", None, cls["id"],
+                          {"platform": "site", "chat_id": ""}, "ok", 0, "")
+            bridge_ok = True
+        except Exception as exc:  # noqa: BLE001
+            _log_bot_send(db, "attendance-bridge", None, cls["id"],
+                          {"platform": "site", "chat_id": ""}, "error", 0, str(exc)[:300])
+    return sent, bridge_ok
+
+
+def _bridge_lesson(db, cls, date_str) -> dict:
+    """Lesson payload for the site bridge 'attendance' action: roster and
+    per-student seconds keyed by site student identity (student-<site id>)."""
+    att = {r["user_id"]: r for r in db.conn.execute(
+        "SELECT * FROM attendance WHERE class_id=? AND date=?",
+        (cls["id"], date_str)).fetchall()}
+    roster, seconds, firsts = {}, {}, []
+    for m in class_members(db, cls["id"]):
+        sid = m["site_id"] or ""
+        if not sid.startswith("students:"):
+            continue
+        num = sid.split(":", 1)[1]
+        if not num.isdigit() or int(num) < 1:
+            continue
+        ident = f"student-{int(num)}"
+        roster[ident] = m["full_name"] or m["username"]
+        a = att.get(m["id"])
+        secs = 0
+        if a:
+            secs = int(a["presence_seconds"] or 0)
+            if not secs and a["first_seen"] and a["last_seen"]:
+                try:
+                    secs = max(0, int((datetime.fromisoformat(a["last_seen"])
+                                       - datetime.fromisoformat(a["first_seen"])).total_seconds()))
+                except Exception:
+                    secs = 0
+            if a["first_seen"]:
+                firsts.append(a["first_seen"])
+        seconds[ident] = secs
+    now_ts = int(datetime.now().astimezone().timestamp())
+    started = now_ts
+    if firsts:
+        try:
+            started = int(datetime.fromisoformat(min(firsts)).timestamp())
+        except Exception:
+            started = now_ts
+    return {
+        "id": hashlib.md5(f"{cls['id']}:{date_str}".encode("utf-8")).hexdigest(),
+        "phase": "finished",
+        "class_id": cls["site_id"] or cls["id"],
+        "class_name": cls["title"],
+        "subject": cls["subject"],
+        "date": date_str,
+        "period": "",
+        "started": started,
+        "ended": now_ts,
+        "active_seconds": max(seconds.values()) if seconds else 0,
+        "seconds": seconds,
+        "roster": roster,
+    }
 
 
 def _send_recording_job(settings, rec, class_title, group, db_path):
@@ -589,12 +661,16 @@ def settings_page(db, user, query):
         {field("max_upload_mb","حداکثر حجم آپلود (MB)")}
       </div>
       <h2>همگام‌سازی با سایت مدرسه (پلاگین کلاس سایت)</h2>
-      <p class="muted">کلاس‌ها، دانش‌آموزان، دبیران و مدیران از سایت مدرسه دریافت و در پورتال به‌روز می‌شوند؛
-      توکن بات‌ها و تنظیمات پیام‌رسان‌ها نیز (با روشن بودن گزینه زیر) از سایت مدرسه خوانده می‌شوند،
-      چون مرجع اصلی اطلاعات سایت مدرسه است. همین توکن برای API خروجی پورتال
-      (<span dir="ltr">/api/sync/*</span>) هم استفاده می‌شود.</p>
+      <p class="muted">اتصال با پلاگین «کلاس مجازی • ارتباط با سرور» سایت مدرسه از طریق bridge رمزنگاری‌شده انجام می‌شود.
+      در مدیر افزونه‌های سایت برای همین پلاگین: «نشانی پرتال کلاس» را وارد کنید، گزینه‌های «اجازهٔ دریافت اطلاعات مدرسه»
+      و «اجازهٔ همگام‌سازی رمزگذاری‌شدهٔ توکن ربات‌ها و گروه‌های مدرسه با سرور کلاس» را فعال کنید و «کلید مشترک» را
+      دقیقاً در فیلد زیر وارد کنید. مسیر bridge روی سایت پیش‌فرض <span dir="ltr">/plugins/class-bridge.php</span> است.
+      دانش‌آموز همگام‌شده با کد ملی + شماره سریال شناسنامه وارد می‌شود (رمز سایت او هم در صورت نصب
+      <span dir="ltr">python3-bcrypt</span> روی سرور کار می‌کند). توکن <span dir="ltr">/api/sync/*</span> خروجی پورتال جداست.</p>
       <div class="field-row">
         {field("sync_site_url","آدرس سایت مدرسه", dir="ltr")}
+        {field("sync_bridge_path","مسیر bridge پلاگین روی سایت", dir="ltr")}
+        {field("sync_bridge_key","کلید مشترک bridge (۶۴ کاراکتر)", type="password", dir="ltr")}
         {field("sync_api_token","توکن همگام‌سازی (مشترک با سایت)", type="password", dir="ltr")}
         {select_field("sync_enabled","همگام‌سازی فعال باشد؟",[("0","خاموش"),("1","روشن")])}
         {select_field("sync_bot_from_site","دریافت توکن بات‌ها از سایت مدرسه",[("1","بله — از سایت دریافت شود"),("0","خیر — دستی در فرم بات‌ها")])}
@@ -1296,6 +1372,43 @@ class Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         return self.rfile.read(length) if length else b""
 
+    def _bridge_server(self, db):
+        """Site plugin -> portal bridge (transport.php protocol): POST
+        {action, nonce, at, data} with the X-Baci HMAC header; the reply
+        is {body, mac} signed over nonce+body. Replay-protected through
+        bridge_nonces. Unknown actions get a signed harmless refusal."""
+        settings = db.get_settings()
+        key = (settings.get("sync_bridge_key") or "").strip()
+        if len(key) != 64:
+            return self.send_json({"ok": False}, 403)
+        raw = self.read_body()
+        if not raw or len(raw) > 2097152:
+            return self.send_json({"ok": False}, 400)
+        if not hmac.compare_digest(bridge_mac(key, raw), self.headers.get("X-Baci", "")):
+            return self.send_json({"ok": False}, 403)
+        try:
+            req = json.loads(raw.decode("utf-8"))
+        except Exception:
+            return self.send_json({"ok": False}, 400)
+        nonce = str(req.get("nonce") or "")
+        at = req.get("at")
+        now = int(time.time())
+        if not isinstance(at, int) or abs(now - at) > 120 \
+                or not re.fullmatch(r"[a-f0-9]{48}", nonce):
+            return self.send_json({"ok": False}, 403)
+        db.execute("DELETE FROM bridge_nonces WHERE expires<?", (now,))
+        cur = db.execute("INSERT OR IGNORE INTO bridge_nonces(nonce,expires) VALUES(?,?)",
+                         (nonce, now + 300))
+        if not cur.rowcount:
+            return self.send_json({"ok": False}, 409)
+        if req.get("action") == "ping":
+            result = {"ok": True, "portal": "school-portal"}
+        else:
+            result = {"ok": False, "error": "unknown action"}
+        body = json.dumps(result, ensure_ascii=False)
+        return self.send_json({"body": body,
+                               "mac": bridge_mac(key, (nonce + body).encode("utf-8"))})
+
     def form_fields(self):
         body = self.read_body()
         parsed = urllib.parse.parse_qs(body.decode("utf-8", "replace"))
@@ -1758,7 +1871,17 @@ class Handler(BaseHTTPRequestHandler):
             nxt = form.get("next") or "/dashboard"
             if not nxt.startswith("/") or nxt.startswith("//"):
                 nxt = "/dashboard"
-            if user and user["is_active"] and verify_password(form.get("password", ""), user["password_hash"]):
+            password = form.get("password", "")
+            ok = bool(user and user["is_active"]
+                      and verify_password(password, user["password_hash"]))
+            if not ok and user and user["is_active"] and user["role"] == "student" \
+                    and user["serial_proofs"]:
+                sid = (user["site_id"] or "").split(":")[-1]
+                if sid.isdigit() and verify_serial_proof(
+                        db.get_settings().get("sync_bridge_key", ""), int(sid),
+                        password, user["serial_proofs"]):
+                    ok = True
+            if ok:
                 token = db.create_session(user["id"])
                 self.send_response(302)
                 self.send_header("Location", nxt)
@@ -1767,6 +1890,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             return self.redirect("/login?err=" + urllib.parse.quote("نام کاربری یا رمز عبور اشتباه است")
                                  + f"&next={urllib.parse.quote(nxt)}")
+
+        if path == "/api/classroom-bridge":
+            return self._bridge_server(db)
 
         user = self.require(path)
         if not user:
@@ -1790,7 +1916,7 @@ class Handler(BaseHTTPRequestHandler):
                 summary = run_site_sync(db)
                 msg = (f"همگام‌سازی انجام شد: {summary['classes']} کلاس، "
                        f"{summary['students']} دانش‌آموز، {summary['teachers']} دبیر، "
-                       f"{summary['management']} مدیر، {summary['bot_settings']} تنظیم بات")
+                       f"{summary['management']} مدیر، {summary['bot_tokens']} توکن بات، {summary['bot_groups']} گروه بات")
                 if summary.get("errors"):
                     msg += "؛ خطاها: " + " | ".join(summary["errors"])
                 return self.redirect("/admin/settings?msg=" + urllib.parse.quote(msg))
@@ -2059,12 +2185,14 @@ class Handler(BaseHTTPRequestHandler):
             settings = db.get_settings()
             date_str = form.get("date") or None
             back = "/reports" if date_str else "/recordings"
-            sent = send_attendance_report(db, cls, date_str, settings)
-            if not sent:
+            sent, bridge_ok = send_attendance_report(db, cls, date_str, settings)
+            if not sent and not bridge_ok:
                 return self.redirect(back + "?err=" + urllib.parse.quote(
                     "گروهی برای این کلاس ثبت نشده یا ارسال ناموفق بود"))
-            return self.redirect(back + "?msg=" + urllib.parse.quote(
-                f"گزارش حضور برای {sent} گروه ارسال شد"))
+            msg = f"گزارش حضور برای {sent} گروه ارسال شد"
+            if bridge_ok:
+                msg += " و به سایت مدرسه (بات‌های سایت) فرستاده شد"
+            return self.redirect(back + "?msg=" + urllib.parse.quote(msg))
 
         # ---- APIs -------------------------------------------------------
         m = re.match(r"^/api/classes/(\d+)/galene-token$", path)

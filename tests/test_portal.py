@@ -629,63 +629,206 @@ class PortalTest(unittest.TestCase):
         status, _h, _b = sc.request("GET", "/reports")
         self.assertIn(status, (302, 403))
 
-    def test_site_sync_pull_upserts_everything(self):
+    def test_site_sync_bridge_snapshot_and_groupbox(self):
+        # Fake site bridge implementing the real plugin protocol:
+        # POST signed with X-Baci HMAC, signed {body, mac} replies, an
+        # AES-256-GCM groupBox (HKDF key) exactly as cl_bridge_groups().
+        import base64 as _b64
+        import hashlib as _hl
+        import hmac as _hm
+        import json as _js
+        import threading as _th
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer as _Srv
+
         from portal import site_sync
-        self.db.set_setting("bot_telegram_token", "KEEP-ME")
-        self.db.set_setting("sync_site_url", "https://site.example.org")
-        self.db.set_setting("sync_api_token", "tok123")
-        payloads = {
-            "teachers": {"teachers": [{"id": 11, "national_id": "0011111111",
-                                        "personnel_code": "T101", "full_name": "دبیر ریاضی",
-                                        "mobile": "09120000001", "status": 1}]},
-            "management": {"management": [{"id": 2, "username": "mgr", "name": "مدیر مدرسه",
-                                            "mobile": "09120000002", "status": 1}]},
-            "classes": {"classes": [{"id": 5, "name": "ریاضی هفتم", "grade": "هفتم",
-                                      "academic_year": "1405-1406", "teacher_name": "دبیر ریاضی"}]},
-            "students": {"students": [{"id": 21, "national_id": "0022222222",
-                                        "student_code": "S201", "first_name": "علی",
-                                        "last_name": "رضایی", "phone": "09120000003",
-                                        "class_name": "ریاضی هفتم", "grade_level": "هفتم",
-                                        "status": "active"}]},
-            "bot-settings": {"settings": {"bale_bot_token": "TOK-BALE",
-                                           "telegram_bot_token": "",
-                                           "rubika_bot_token": "TOK-RUBIKA"}},
+        from portal.bridge_crypto import aes_gcm_encrypt, hkdf_sha256
+        from portal.db import hash_password
+
+        key = "ab" * 32
+        bots = {"bale": {"token": "TOK-BALE-123",
+                         "groups": [{"chat_id": "-1001", "title": "ریاضی هفتم"}]},
+                "telegram": {"token": "", "groups": []}}
+        gcm_key = hkdf_sha256(key.encode(), 32, b"school-bot-sync-v1")
+        iv = bytes(range(12))
+        cipher, tag = aes_gcm_encrypt(gcm_key, iv, _js.dumps(bots).encode("utf-8"))
+        group_box = _b64.b64encode(iv + tag + cipher).decode()
+        proof = _hm.new(key.encode(), b"portal-serial-v1:21:123456", _hl.sha256).hexdigest()
+        payload = {
+            "teachers": [{"id": 11, "full_name": "دبیر", "last_name": "ریاضی", "status": 1,
+                          "is_deputy": 0, "login_name": "0011111111",
+                          "login_hash": "$2y$10$abcdefghijklmnopqrstuuABCDEFGHIJKLMNOPQRSTUV"}],
+            "admins": [{"id": 2, "name": "مدیر مدرسه", "role": "super_admin",
+                        "permissions": "all", "status": 1, "login_name": "mgr",
+                        "login_hash": hash_password("site-admin-pw")}],
+            "classes": [{"id": 5, "name": "ریاضی هفتم", "academic_year": "1405-1406"}],
+            "class_schedules": [{"id": 1, "academic_year": "1405-1406",
+                                  "class_name": "ریاضی هفتم", "day_of_week": "شنبه",
+                                  "period_num": 1, "subject_name": "ریاضی", "teacher_id": 11}],
+            "students": [{"id": 21, "first_name": "علی", "last_name": "رضایی",
+                           "class_name": "ریاضی هفتم", "academic_year": "1405-1406",
+                           "status": "active", "login_name": "0022222222",
+                           "login_hash": "plain-deadbeef", "serial_proofs": [proof]}],
+            "subjects": [], "books": {}, "groupBox": group_box,
         }
+        captured = {}
 
-        def fake_fetch(url, token, timeout=30):
-            self.assertEqual(token, "tok123")
-            return payloads[url.rsplit("/", 1)[-1]]
+        class FakeBridge(BaseHTTPRequestHandler):
+            def do_POST(self):
+                raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                captured["mac_ok"] = _hm.compare_digest(
+                    _hm.new(key.encode(), raw, _hl.sha256).hexdigest(),
+                    self.headers.get("X-Baci", ""))
+                req = _js.loads(raw.decode("utf-8"))
+                captured["action"] = req.get("action")
+                captured["data"] = req.get("data") or {}
+                body = _js.dumps(payload, ensure_ascii=False)
+                resp = _js.dumps({
+                    "body": body,
+                    "mac": _hm.new(key.encode(), (req["nonce"] + body).encode("utf-8"),
+                                   _hl.sha256).hexdigest(),
+                }).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp)))
+                self.end_headers()
+                self.wfile.write(resp)
 
-        with mock.patch.object(site_sync, "fetch_json", side_effect=fake_fetch):
+            def log_message(self, *args):
+                pass
+
+        srv = _Srv(("127.0.0.1", 0), FakeBridge)
+        port = srv.server_address[1]
+        thread = _th.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            self.db.set_setting("sync_site_url", f"http://127.0.0.1:{port}")
+            self.db.set_setting("sync_bridge_key", key)
+            self.db.set_setting("sync_enabled", "1")
+            self.db.set_setting("bot_telegram_token", "KEEP-ME")
             summary = site_sync.run_site_sync(self.db)
+        finally:
+            srv.shutdown()
+        self.assertTrue(captured["mac_ok"])
+        self.assertEqual(captured["action"], "snapshot")
+        self.assertEqual(captured["data"].get("groupSync"), 1)
         self.assertEqual(summary["teachers"], 1)
         self.assertEqual(summary["management"], 1)
         self.assertEqual(summary["classes"], 1)
         self.assertEqual(summary["students"], 1)
         self.assertEqual(summary["memberships"], 1)
-        teacher = self.db.get_user_by_username("T101")
+        self.assertEqual(summary["bot_tokens"], 1)
+        self.assertEqual(summary["bot_groups"], 1)
+        self.assertEqual(summary["errors"], [])
+        teacher = self.db.get_user_by_username("0011111111")
         self.assertIsNotNone(teacher)
         self.assertEqual(teacher["role"], "teacher")
+        self.assertEqual(teacher["site_id"], "teachers:11")
+        self.assertTrue(teacher["password_hash"].startswith("$2y$"))  # kept native
         mgr = self.db.get_user_by_username("mgr")
-        self.assertIsNotNone(mgr)
         self.assertEqual(mgr["role"], "admin")
-        stu = self.db.get_user_by_username("S201")
+        stu = self.db.get_user_by_username("0022222222")
         self.assertIsNotNone(stu)
         self.assertEqual(stu["full_name"], "علی رضایی")
-        self.assertEqual(stu["national_id"], "0022222222")
+        self.assertIn(proof, _js.loads(stu["serial_proofs"]))
         cls = self.db.conn.execute("SELECT * FROM classes WHERE site_id=5").fetchone()
         self.assertIsNotNone(cls)
         self.assertEqual(cls["teacher_id"], teacher["id"])
+        self.assertEqual(cls["subject"], "ریاضی")
         member = self.db.conn.execute(
             "SELECT 1 FROM class_members WHERE class_id=? AND user_id=?",
             (cls["id"], stu["id"])).fetchone()
         self.assertIsNotNone(member)
         s = self.db.get_settings()
-        self.assertEqual(s["bot_bale_token"], "TOK-BALE")
-        self.assertEqual(s["bot_rubika_token"], "TOK-RUBIKA")
-        # an empty site value must never wipe a configured portal token
-        self.assertEqual(s["bot_telegram_token"], "KEEP-ME")
-        self.assertTrue(s["sync_last_run"])
+        self.assertEqual(s["bot_bale_token"], "TOK-BALE-123")
+        self.assertEqual(s["bot_telegram_token"], "KEEP-ME")  # empty site token never wipes
+        grp = self.db.conn.execute(
+            "SELECT * FROM class_bot_groups WHERE platform='bale'").fetchone()
+        self.assertIsNotNone(grp)
+        self.assertEqual(grp["chat_id"], "-1001")
+        self.assertEqual(grp["class_id"], cls["id"])
+        # synced student signs in with national_id + report-card serial
+        sc = Client(self.port)
+        status, _h, _b = sc.form("/login", {"username": "0022222222",
+                                            "password": "0123456", "next": "/dashboard"})
+        self.assertEqual(status, 302)
+        status, _h, _b = sc.request("GET", "/dashboard")
+        self.assertEqual(status, 200)
+        bad = Client(self.port)
+        status, _h, _b = bad.form("/login", {"username": "0022222222",
+                                             "password": "999999", "next": "/dashboard"})
+        status, _h, _b = bad.request("GET", "/dashboard")
+        self.assertNotEqual(status, 200)
+
+    def test_aes_gcm_and_hkdf_known_vectors(self):
+        try:
+            from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+            from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+            from cryptography.hazmat.primitives import hashes
+        except Exception:
+            self.skipTest("cryptography package not available")
+        from portal.bridge_crypto import aes_gcm_decrypt, aes_gcm_encrypt, hkdf_sha256
+        key = bytes(range(32))
+        iv = bytes(range(12))
+        for pt in (b"", b"x", b"hello bridge world 12345", bytes(range(256)) * 3):
+            ref = AESGCM(key).encrypt(iv, pt, None)
+            self.assertEqual(aes_gcm_decrypt(key, iv, ref[:-16], ref[-16:]), pt)
+            ct, tag = aes_gcm_encrypt(key, iv, pt)
+            self.assertEqual(AESGCM(key).decrypt(iv, ct + tag, None), pt)
+        ikm = b"ab" * 32
+        mine = hkdf_sha256(ikm, 32, b"school-bot-sync-v1")
+        ref = HKDF(algorithm=hashes.SHA256(), length=32, salt=None,
+                   info=b"school-bot-sync-v1").derive(ikm)
+        self.assertEqual(mine, ref)
+
+    def test_bridge_server_ping_mac_and_replay(self):
+        import hashlib as _hl
+        import hmac as _hm
+        import json as _js
+        import time as _t
+        key = "cd" * 32
+        self.db.set_setting("sync_bridge_key", key)
+        nonce = "a" * 48
+        body = _js.dumps({"action": "ping", "nonce": nonce,
+                          "at": int(_t.time()), "data": {}}).encode("utf-8")
+        mac = _hm.new(key.encode(), body, _hl.sha256).hexdigest()
+        anon = Client(self.port)
+        status, _h, resp = anon.request(
+            "POST", "/api/classroom-bridge", body,
+            {"Content-Type": "application/json", "X-Baci": mac})
+        self.assertEqual(status, 200)
+        data = _js.loads(resp.decode("utf-8"))
+        expect = _hm.new(key.encode(), (nonce + data["body"]).encode("utf-8"),
+                         _hl.sha256).hexdigest()
+        self.assertTrue(_hm.compare_digest(expect, data["mac"]))
+        self.assertIn("school-portal", data["body"])
+        # replay of the same nonce is rejected; a bad mac is rejected too
+        status, _h, _b = anon.request(
+            "POST", "/api/classroom-bridge", body,
+            {"Content-Type": "application/json", "X-Baci": mac})
+        self.assertEqual(status, 409)
+        body2 = _js.dumps({"action": "ping", "nonce": "b" * 48,
+                           "at": int(_t.time()), "data": {}}).encode("utf-8")
+        status, _h, _b = anon.request(
+            "POST", "/api/classroom-bridge", body2,
+            {"Content-Type": "application/json", "X-Baci": "00"})
+        self.assertEqual(status, 403)
+
+    def test_bcrypt_site_password_login(self):
+        try:
+            import bcrypt
+        except Exception:
+            self.skipTest("bcrypt module not available")
+        h = bcrypt.hashpw(b"sitepass1", bcrypt.gensalt(rounds=4)).decode("ascii")
+        h = "$2y$" + h[4:]  # PHP password_hash prefix
+        tid = self.db.conn.execute(
+            "SELECT id FROM users WHERE username='teacher'").fetchone()["id"]
+        self.db.execute("UPDATE users SET password_hash=? WHERE id=?", (h, tid))
+        c = Client(self.port)
+        status, _h, _b = c.form("/login", {"username": "teacher",
+                                           "password": "sitepass1", "next": "/dashboard"})
+        self.assertEqual(status, 302)
+        status, _h, _b = c.request("GET", "/dashboard")
+        self.assertEqual(status, 200)
 
     def test_bot_sender_chunking(self):
         from portal.bot_sender import chunk_indices, send_recording, split_media

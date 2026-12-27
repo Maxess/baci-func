@@ -55,6 +55,8 @@ DEFAULT_SETTINGS = {
     "bot_send_chunk_mb": "45",  # messenger APIs cap files at 50 MB; send in 45 MB parts
     # --- School-site (Baci PHP) sync compatibility ---
     "sync_api_token": "",
+    "sync_bridge_path": "/plugins/class-bridge.php",
+    "sync_bridge_key": "",  # 64-hex shared secret with the site plugin (both directions)
     "sync_site_url": "",       # school site (Baci) base URL, for plugin sync pull
     "sync_enabled": "0",       # master switch for site <-> portal sync APIs
     "sync_bot_from_site": "1", # pull bot tokens/settings from the school site
@@ -77,6 +79,7 @@ CREATE TABLE IF NOT EXISTS users (
     class_label TEXT NOT NULL DEFAULT '',
     national_id TEXT NOT NULL DEFAULT '',
     site_id TEXT NOT NULL DEFAULT '',
+    serial_proofs TEXT NOT NULL DEFAULT '',
     is_active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT ''
 );
@@ -179,6 +182,10 @@ CREATE TABLE IF NOT EXISTS bot_send_log (
     message TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS bridge_nonces (
+    nonce TEXT PRIMARY KEY,
+    expires INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS sessions (
     token TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -203,6 +210,19 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(password: str, stored: str) -> bool:
+    if stored.startswith(("$2a$", "$2b$", "$2y$")):
+        # Site-synced (Baci/PHP) bcrypt hashes. Optional dependency: when the
+        # `bcrypt` module is unavailable these accounts keep working with an
+        # admin-set portal password instead.
+        try:
+            import bcrypt
+        except Exception:
+            return False
+        try:
+            h = ("$2b$" + stored[4:]) if stored.startswith("$2y$") else stored
+            return bcrypt.checkpw(password.encode("utf-8"), h.encode("ascii"))
+        except Exception:
+            return False
     try:
         algo, iters, salt_hex, hash_hex = stored.split("$", 3)
         if algo != "pbkdf2_sha256":
@@ -213,6 +233,34 @@ def verify_password(password: str, stored: str) -> bool:
         return hmac.compare_digest(dk.hex(), hash_hex)
     except Exception:
         return False
+
+
+_FA_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+
+
+def normalize_serial(value) -> str:
+    """Persian/Arabic digits to Latin, digits only, leading zeros stripped
+    (mirrors baciSerialProof() in the site plugin)."""
+    digits = "".join(ch for ch in str(value or "").translate(_FA_DIGITS) if ch.isdigit())
+    return digits.lstrip("0")
+
+
+def verify_serial_proof(bridge_key: str, site_student_id: int, serial_input: str,
+                        proofs_json: str) -> bool:
+    """Students synced from the school site can sign in with national_id +
+    report-card serial number; the site sends HMAC proofs, never serials."""
+    digits = normalize_serial(serial_input)
+    if len(digits) < 4 or not bridge_key or len(bridge_key) != 64:
+        return False
+    try:
+        proofs = json.loads(proofs_json or "[]")
+        sid = int(site_student_id)
+    except Exception:
+        return False
+    mac = hmac.new(str(bridge_key).encode("utf-8"),
+                   f"portal-serial-v1:{sid}:{digits}".encode("utf-8"),
+                   hashlib.sha256).hexdigest()
+    return any(hmac.compare_digest(mac, str(p).lower()) for p in proofs)
 
 
 class DB:
@@ -275,6 +323,9 @@ class DB:
         if "site_id" not in u:
             self._main_conn.execute(
                 "ALTER TABLE users ADD COLUMN site_id TEXT NOT NULL DEFAULT ''")
+        if "serial_proofs" not in u:
+            self._main_conn.execute(
+                "ALTER TABLE users ADD COLUMN serial_proofs TEXT NOT NULL DEFAULT ''")
         if "site_id" not in cols("classes"):
             self._main_conn.execute(
                 "ALTER TABLE classes ADD COLUMN site_id INTEGER NOT NULL DEFAULT 0")
