@@ -93,7 +93,7 @@ document.addEventListener('portal-presence', function (e) {
         ov.innerHTML = '<div class="class-ended-card"><h3>کلاس به پایان رسید</h3>'
             + '<p class="muted">دبیر کلاس را خاتمه داد یا بیش از ۵ دقیقه در کلاس حضور نداشت.</p></div>';
         document.body.appendChild(ov);
-        setTimeout(function () { location.href = '/classes/' + CLASS_ID; }, 2200);
+        setTimeout(function () { location.href = '/dashboard'; }, 2200);
     }
 });
 var diagStage = 'status';        // last connection stage, for error hints
@@ -933,6 +933,7 @@ function refreshControlStates() {
         elCamera.classList.toggle('is-off', !dis && !camVideo);
         elCamera.classList.toggle('active', camVideo);
         elCamera.innerHTML = icon(camVideo ? 'video' : 'videooff', 22);
+        elCamera.setAttribute('data-label', 'دوربین');
         elCamera.title = camVideo ? 'خاموش کردن دوربین' : 'روشن کردن دوربین';
     }
     var micOn = !!(myCamera &&
@@ -941,21 +942,25 @@ function refreshControlStates() {
         elMic.classList.toggle('is-off', !dis && !micOn);
         elMic.classList.toggle('active', micOn);
         elMic.innerHTML = icon(micOn ? 'mic' : 'micoff', 22);
+        elMic.setAttribute('data-label', 'میکروفون');
         elMic.title = micOn ? 'بی‌صدا کردن میکروفون' : 'روشن کردن میکروفون';
     }
     if (elScreen) {
         elScreen.classList.toggle('active', !!myScreen);
         elScreen.innerHTML = icon('screen', 22);
+        elScreen.setAttribute('data-label', 'اشتراک صفحه');
         elScreen.title = myScreen ? 'توقف اشتراک صفحه' : 'اشتراک صفحه';
     }
     if (elRecord) {
         elRecord.classList.toggle('rec-on', recording);
         elRecord.innerHTML = icon(recording ? 'stop' : 'record', 20);
+        elRecord.setAttribute('data-label', recording ? 'در حال ضبط' : 'ضبط');
         elRecord.title = recording ? 'توقف ضبط' : 'شروع ضبط';
     }
     if (elRaise) {
         elRaise.classList.toggle('active', raised);
         elRaise.innerHTML = icon('hand', 22);
+        elRaise.setAttribute('data-label', 'دست بلند');
         elRaise.title = raised ? 'پایین آوردن دست' : 'دست بلند';
     }
 }
@@ -1599,6 +1604,11 @@ elRaise.addEventListener('click', toggleRaise);
 if (elRecord) elRecord.addEventListener('click', toggleRecord);
 
 $('chatSend').innerHTML = icon('send', 20);
+[['btnCamera', 'دوربین'], ['btnMic', 'میکروفون'], ['btnScreen', 'اشتراک صفحه'],
+ ['btnRecord', 'ضبط'], ['btnRaise', 'دست بلند']].forEach(function (pair) {
+    var b = $(pair[0]);
+    if (b) b.setAttribute('data-label', pair[1]);
+});
 var leaveBtnEl = $('btnLeave');
 if (leaveBtnEl) leaveBtnEl.innerHTML = icon('leave', 20) + '<span>ترک کلاس</span>';
 var tabBpEl = $('tabBtnParticipants'), tabBcEl = $('tabBtnChat');
@@ -1662,6 +1672,7 @@ if (btnLeave) {
             return;
         }
         leaveRoomNow();
+        location.href = '/dashboard';
     });
 }
 var leaveSelfBtn = $('leaveSelfBtn'), leaveAllBtn = $('leaveAllBtn'), leaveCancelBtn = $('leaveCancelBtn');

@@ -382,7 +382,7 @@ def parse_multipart(body: bytes, content_type: str):
 
 PORTAL_ICONS = {
     "/dashboard": '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
-    "/classes": '<rect x="2" y="5" width="13" height="14" rx="2"/><path d="M15 10l7-4v12l-7-4"/>',
+    "/classes": '<rect x="2" y="6" width="12" height="12" rx="3"/><path d="M14 10.5l8-4.5v12l-8-4.5"/>',
     "/admin/users": '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c1.2-3.2 3.4-4.5 6-4.5s4.8 1.3 6 4.5"/><path d="M16 5.5a3.5 3.5 0 0 1 0 6.5M17.5 15.7c1.9.6 3 2 3.5 4.3"/>',
     "/admin/import": '<path d="M12 3v12M7 8l5-5 5 5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>',
     "/books": '<path d="M5 3h13a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H6a2 2 0 0 1-2-2V6a3 3 0 0 1 3-3z"/><path d="M8 7h7M8 11h5"/>',
@@ -394,7 +394,7 @@ PORTAL_ICONS = {
     "/admin/logs": '<path d="M5 3h11l4 4v14H5z"/><path d="M8 9h9M8 13h9M8 17h6"/>',
     "/admin/tenants": '<rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="14" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 17.5h.01"/>',
     "/quizzes": '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.3a2.6 2.6 0 1 1 3.6 2.3c-.7.3-1.1.8-1.1 1.9"/><path d="M12 17h.01"/>',
-    "/homework": '<path d="M4 20h16"/><path d="M6 20V8l6-4 6 4v12"/><path d="M9 20v-6h6v6"/>',
+    "/homework": '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4.5a3 3 0 0 1 6 0"/><path d="m9.5 14 2 2 3.5-3.5"/>',
 }
 
 
@@ -795,7 +795,7 @@ def layout(db, user, title, content, settings=None, extra_head=""):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)} | {school}</title>
-<link rel="stylesheet" href="/static/style.css?v=9">
+<link rel="stylesheet" href="/static/style.css?v=10">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
 <style>:root{{--primary:{esc(primary)};--accent:{esc(accent)}}}</style>
 {extra_head}
@@ -926,10 +926,10 @@ def dashboard_page(db, user):
     <h1>{esc(role_titles.get(user["role"], "داشبورد"))}</h1>
     <p class="muted">سلام {esc(user["full_name"] or user["username"])} عزیز! {esc(s.get("term_name",""))}</p>
     <div class="grid" style="margin-bottom:18px">
-      <div class="stat"><b>{len(classes)}</b><span>کلاس در دسترس</span></div>
-      <div class="stat"><b>{books}</b><span>کتاب/فایل در بانک کتاب</span></div>
-      <div class="stat"><b>{today_att}</b><span>حضور ثبت‌شده امروز</span></div>
-      <div class="stat"><b>{recordings}</b><span>ضبط در صف رندر</span></div>
+      <div class="stat"><span class="stat-ic">{portal_icon("/classes")}</span><b>{len(classes)}</b><span>کلاس در دسترس</span></div>
+      <div class="stat"><span class="stat-ic">{portal_icon("/books")}</span><b>{books}</b><span>کتاب/فایل در بانک کتاب</span></div>
+      <div class="stat"><span class="stat-ic">{portal_icon("/reports")}</span><b>{today_att}</b><span>حضور ثبت‌شده امروز</span></div>
+      <div class="stat"><span class="stat-ic">{portal_icon("/recordings")}</span><b>{recordings}</b><span>ضبط در صف رندر</span></div>
     </div>
     <h2>کلاس‌های من</h2>
     <div class="grid">{cards or '<div class="card">هنوز کلاسی برای شما ثبت نشده است.</div>'}</div>
@@ -1330,6 +1330,7 @@ def classroom_page(db, user, cls):
           </div>
         </div>"""
     slug = galene_slug_for(cls)
+    leave_href = f"/classes/{cls['id']}" if can_manage_class(user, cls) else "/dashboard"
     record_btn = ('<button class="tbtn" id="btnRecord" type="button" hidden title="شروع ضبط" aria-label="ضبط کلاس">شروع ضبط</button>'
                   if user["role"] in ("admin", "teacher") else "")
     extra = (f'<meta name="class-id" content="{cls["id"]}">'
@@ -1349,7 +1350,7 @@ def classroom_page(db, user, cls):
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="10">
 <title>{esc(cls["title"])} | در انتظار شروع کلاس</title>
-<link rel="stylesheet" href="/static/style.css?v=9">
+<link rel="stylesheet" href="/static/style.css?v=10">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1395,7 +1396,7 @@ def classroom_page(db, user, cls):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>انتخاب زنگ | {esc(cls["title"])}</title>
-<link rel="stylesheet" href="/static/style.css?v=9">
+<link rel="stylesheet" href="/static/style.css?v=10">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1404,7 +1405,7 @@ def classroom_page(db, user, cls):
   <p class="muted">زنگ موردنظر را انتخاب کنید؛ با ورود، همان زنگ برای دانش‌آموزان شروع می‌شود.</p>
   <div class="period-list">{_cards}</div>
   <p><button class="btn" id="enterClassBtn" type="button">ورود و شروع زنگ</button></p>
-  <p><a class="btn secondary" href="/classes/{cls['id']}">بازگشت به صفحه کلاس</a></p>
+  <p><a class="btn secondary" href="/dashboard">بازگشت به داشبورد</a></p>
 </div>
 <script>
 (function(){{var b=document.getElementById('enterClassBtn');
@@ -1491,7 +1492,7 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
             <button class="tbtn" id="btnScreen" type="button" disabled title="اشتراک صفحه" aria-label="اشتراک صفحه">اشتراک صفحه</button>
             {record_btn}
             <button class="tbtn" id="btnRaise" type="button" disabled title="دست بلند" aria-label="دست بلند">دست بلند</button>
-            <a class="tbtn leave" id="btnLeave" href="/classes/{cls['id']}" data-manage="{1 if can_manage_class(user, cls) else 0}" title="ترک کلاس">ترک کلاس</a>
+            <a class="tbtn leave" id="btnLeave" href="{leave_href}" data-manage="{1 if can_manage_class(user, cls) else 0}" title="ترک کلاس">ترک کلاس</a>
           </div>
           <p class="stage-hint" style="text-align:center;margin-top:8px">برای روشن کردن دوربین/میکروفون مرورگر از شما اجازه می‌خواهد.</p>
         {board_tools}
@@ -1530,14 +1531,14 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
       </div>
     </div>"""
     scripts = ('<script src="/static/galene-protocol.js?v=1"></script>'
-               '<script src="/static/classroom.js?v=12" defer></script>'
+               '<script src="/static/classroom.js?v=13" defer></script>'
                '<script src="/static/app.js?v=5" defer></script>')
     return f"""<!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(cls["title"])} | کلاس زنده — {esc(s.get("school_name") or "مدرسه")}</title>
-<link rel="stylesheet" href="/static/style.css?v=9">
+<link rel="stylesheet" href="/static/style.css?v=10">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 {extra}

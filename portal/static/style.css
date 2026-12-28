@@ -427,3 +427,121 @@ footer{text-align:center}
 /* quiz radios / inline small inputs must not inherit width:100% */
 input[type=radio],input[type=checkbox]{width:auto}
 .quiz-opt{display:block;margin:6px 0}
+
+/* ===== v10 design system: one visual language for portal + classroom ===== */
+:root{
+  --grad:linear-gradient(135deg,var(--primary),var(--accent));
+  --shadow-sm:0 1px 3px rgba(15,23,42,.07),0 1px 2px rgba(15,23,42,.05);
+  --shadow-md:0 10px 28px rgba(15,23,42,.12);
+  --shadow-lg:0 24px 55px rgba(15,23,42,.20);
+  --radius-lg:18px;
+  --ring:0 0 0 3px color-mix(in srgb,var(--accent) 28%,transparent);
+}
+::selection{background:color-mix(in srgb,var(--accent) 32%,transparent)}
+*{-webkit-tap-highlight-color:transparent}
+body{background:
+  radial-gradient(900px 420px at 85% -10%,color-mix(in srgb,var(--accent) 13%,transparent),transparent 60%),
+  radial-gradient(700px 380px at -10% 0%,color-mix(in srgb,var(--primary) 10%,transparent),transparent 55%),
+  var(--bg)}
+::-webkit-scrollbar{width:9px;height:9px}
+::-webkit-scrollbar-thumb{background:#c3cede;border-radius:99px;border:2px solid transparent;background-clip:padding-box}
+::-webkit-scrollbar-thumb:hover{background:#9fb2c9;border:2px solid transparent;background-clip:padding-box}
+body.classroom-page ::-webkit-scrollbar-thumb{background:#334155;border:2px solid transparent;background-clip:padding-box}
+
+/* portal chrome */
+.topbar{box-shadow:var(--shadow-sm)}
+.logo-badge{box-shadow:0 6px 16px color-mix(in srgb,var(--primary) 45%,transparent);border-radius:12px}
+.topnav a{transition:background .15s,color .15s}
+.topnav a.active{background:var(--grad);box-shadow:0 4px 12px color-mix(in srgb,var(--accent) 45%,transparent)}
+.sidebar a .nav-ic{width:30px;height:30px;padding:6px;border-radius:9px;background:color-mix(in srgb,var(--primary) 9%,transparent);color:var(--primary);transition:all .15s}
+.sidebar a:hover .nav-ic{background:color-mix(in srgb,var(--primary) 16%,transparent)}
+.sidebar a.active{background:color-mix(in srgb,var(--accent) 10%,transparent);color:var(--primary)}
+.sidebar a.active .nav-ic{background:var(--grad);color:#fff;box-shadow:0 4px 10px color-mix(in srgb,var(--accent) 45%,transparent)}
+.bottomnav a.active .nav-ic{color:var(--accent)}
+.role-pill{box-shadow:var(--shadow-sm)}
+
+/* cards, stats, tables */
+.card{border-radius:var(--radius-lg);box-shadow:var(--shadow-sm)}
+.main .card:hover{box-shadow:var(--shadow-md)}
+.stat{position:relative;border-radius:var(--radius-lg);box-shadow:var(--shadow-sm);padding-inline-end:64px}
+.stat b{font-size:30px;line-height:1.35;background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.stat-ic{position:absolute;top:16px;inset-inline-end:16px;width:44px;height:44px;border-radius:14px;display:grid;place-items:center;background:color-mix(in srgb,var(--primary) 10%,#fff);color:var(--primary)}
+.stat-ic .nav-ic{width:22px;height:22px}
+th{background:#f3f7fb;color:#475569;font-weight:700;border-bottom:2px solid #e2eaf3}
+td{border-bottom:1px solid #eef2f7}
+tbody tr{transition:background .12s}
+tbody tr:hover{background:#f8fbff}
+.badge{box-shadow:inset 0 0 0 1px rgba(15,23,42,.05)}
+
+/* controls */
+.btn{background:var(--grad);box-shadow:0 6px 16px color-mix(in srgb,var(--accent) 38%,transparent);transition:transform .13s,box-shadow .13s,opacity .13s;font-weight:600}
+.btn:hover{transform:translateY(-1px);box-shadow:0 9px 22px color-mix(in srgb,var(--accent) 45%,transparent);opacity:1}
+.btn:active{transform:scale(.98)}
+.btn.secondary{background:#fff;color:var(--primary);border:1.5px solid color-mix(in srgb,var(--primary) 35%,#fff);box-shadow:var(--shadow-sm)}
+.btn.secondary:hover{background:color-mix(in srgb,var(--primary) 7%,#fff)}
+.btn.danger{background:linear-gradient(135deg,#dc2626,#b91c1c);box-shadow:0 6px 16px rgba(220,38,38,.35)}
+input,select,textarea{transition:border-color .15s,box-shadow .15s}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent);box-shadow:var(--ring)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+.alert{border-inline-start-width:4px;font-weight:600}
+.class-card{transition:transform .15s,box-shadow .15s}
+.class-card:hover{transform:translateY(-2px)}
+
+/* landing + login */
+.landing-hero::before,.landing-hero::after{content:"";position:absolute;border-radius:50%;filter:blur(2px);pointer-events:none}
+.landing-hero::before{width:340px;height:340px;top:-150px;inset-inline-start:-110px;background:radial-gradient(circle,color-mix(in srgb,var(--accent) 55%,transparent),transparent 68%)}
+.landing-hero::after{width:260px;height:260px;bottom:-130px;inset-inline-end:-80px;background:radial-gradient(circle,rgba(255,255,255,.20),transparent 68%)}
+.landing-hero>*{position:relative;z-index:1}
+.hero-actions .btn:first-child{background:var(--grad);box-shadow:0 10px 26px rgba(14,165,233,.5)}
+.feature-card{transition:transform .18s,box-shadow .18s}
+.feature-card:hover{transform:translateY(-4px);box-shadow:var(--shadow-md)}
+.step-box{box-shadow:var(--shadow-sm);transition:transform .15s}
+.step-box:hover{transform:translateY(-2px)}
+.login-wrap .card{border-radius:22px;box-shadow:var(--shadow-lg);padding:30px 26px}
+.login-wrap h1{text-align:center}
+
+/* classroom: deep-navy stage like a broadcast studio */
+body.classroom-page{background:
+  radial-gradient(1000px 520px at 80% -10%,rgba(37,99,235,.22),transparent 60%),
+  radial-gradient(800px 480px at -10% 110%,rgba(14,165,233,.14),transparent 60%),
+  #0a1120}
+.classroom-main{gap:14px;padding:14px}
+body.classroom-page .live-card{border-radius:22px;border:1px solid rgba(148,163,184,.18);box-shadow:0 20px 50px rgba(2,6,23,.45)}
+body.classroom-page .side-card{border-radius:22px;box-shadow:0 20px 50px rgba(2,6,23,.45)}
+.stage-title{font-size:17px;letter-spacing:.1px}
+.status-pill{backdrop-filter:blur(8px);box-shadow:inset 0 1px 0 rgba(255,255,255,.08)}
+.presence-pill{backdrop-filter:blur(8px);font-weight:700}
+.lesson-bar{backdrop-filter:blur(8px);border-radius:16px}
+.live-card .tile{border-radius:20px;box-shadow:0 10px 26px rgba(2,6,23,.35)}
+.live-card .tile.speaking{box-shadow:0 0 0 3px #22c55e,0 0 22px rgba(34,197,94,.35)}
+.tile-avatar::before{box-shadow:0 10px 28px rgba(2,6,23,.55),inset 0 1px 0 rgba(255,255,255,.25)}
+
+/* toolbar: glass circles with tiny labels underneath (studio style) */
+.toolbar{gap:14px;padding:4px 6px 22px}
+.tbtn{position:relative;width:54px;height:54px;backdrop-filter:blur(10px);box-shadow:0 8px 20px rgba(2,6,23,.4),inset 0 1px 0 rgba(255,255,255,.10)}
+.tbtn[data-label]::after{content:attr(data-label);position:absolute;left:50%;transform:translateX(-50%);bottom:-19px;font-size:10.5px;font-weight:700;color:#8fa3bd;white-space:nowrap;letter-spacing:.1px}
+.tbtn:hover:not(:disabled){transform:translateY(-2px)}
+.tbtn:active:not(:disabled){transform:scale(.96)}
+.tbtn.active{background:linear-gradient(135deg,#22c55e,#15803d);border-color:rgba(255,255,255,.25);box-shadow:0 8px 20px rgba(34,197,94,.4)}
+.tbtn.leave{width:auto;height:54px;padding:0 22px;box-shadow:0 8px 22px rgba(220,38,38,.45)}
+.tbtn.leave::after{display:none}
+.tbtn.leave:hover{transform:translateY(-2px)}
+@media(max-width:640px){.tbtn{width:50px;height:50px}.tbtn.leave{width:auto;height:50px}}
+
+/* board + side panel polish */
+.board-toolbar{box-shadow:0 14px 34px rgba(2,6,23,.55)}
+.wbtn.active{background:var(--grad);box-shadow:0 4px 12px rgba(14,165,233,.45)}
+.wbtn:active{transform:scale(.93)}
+body.classroom-page .tabs{border-radius:14px;padding:5px}
+body.classroom-page .tab-btn{border-radius:11px;font-weight:700}
+body.classroom-page .tab-btn.active{background:var(--grad)}
+.uavatar{box-shadow:0 3px 10px rgba(37,99,235,.35),inset 0 1px 0 rgba(255,255,255,.25)}
+body.classroom-page .user-row{border-radius:14px}
+body.classroom-page .chat-send input:focus{border-color:#60a5fa;box-shadow:0 0 0 3px rgba(96,165,250,.25)}
+.send-btn{background:var(--grad);box-shadow:0 6px 16px rgba(14,165,233,.4)}
+.modal-card,.class-ended-card{border-radius:22px;box-shadow:var(--shadow-lg)}
+.waiting-card{border-radius:26px;box-shadow:0 30px 70px rgba(2,6,23,.55)}
+
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}
+}

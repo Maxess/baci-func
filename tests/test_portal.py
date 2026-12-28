@@ -1631,5 +1631,49 @@ class PortalTest(unittest.TestCase):
         self.assertTrue(_hm.compare_digest(expect, data["mac"]))
 
 
+    # ---- v10 UI redesign + student-leave regression ----
+
+    def test_student_leave_targets_dashboard_not_class_detail(self):
+        # Regression: the leave anchor pointed at /classes/<id>, which
+        # redirects students straight back into /classroom/<id> — the
+        # student disconnected, reconnected, and could never leave.
+        from datetime import timedelta as _td
+        cls = self.create_class()
+        end = (datetime.now().astimezone() + _td(hours=1)).isoformat(timespec="seconds")
+        self.db.execute(
+            "UPDATE classes SET live_started_at=?, live_ends_at=?, live_period=1 WHERE id=?",
+            (datetime.now().astimezone().isoformat(timespec="seconds"), end, cls["id"]))
+        student = Client(self.port)
+        student.login("student", "student123")
+        sid = self.db.get_user_by_username("student")["id"]
+        self.db.execute(
+            "INSERT OR IGNORE INTO class_members(class_id,user_id) VALUES(?,?)",
+            (cls["id"], sid))
+        status, _h, body = student.request("GET", f"/classroom/{cls['id']}")
+        self.assertEqual(status, 200)
+        self.assertIn(b'id="btnLeave" href="/dashboard"', body)
+        # entering via the class-detail URL still lands in the classroom
+        status, headers, _b = student.request("GET", f"/classes/{cls['id']}")
+        self.assertEqual(status, 302)
+        self.assertIn(f"/classroom/{cls['id']}", headers.get("Location", ""))
+        # the JS leave/eject flows navigate to the dashboard explicitly
+        status, _h, js = self.admin.request("GET", "/static/classroom.js")
+        self.assertEqual(status, 200)
+        self.assertGreaterEqual(js.count(b"location.href = '/dashboard'"), 2)
+        self.assertIn(b"data-label", js)
+
+    def test_design_system_v10_assets(self):
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=10")
+        self.assertEqual(status, 200)
+        for token in (b"--shadow-md", b"--grad", b".stat-ic",
+                      b".tbtn[data-label]::after", b"prefers-reduced-motion",
+                      b"body.classroom-page{background:"):
+            self.assertIn(token, css)
+        status, _h, body = self.admin.request("GET", "/dashboard")
+        self.assertEqual(status, 200)
+        self.assertIn(b"style.css?v=10", body)
+        self.assertIn(b"stat-ic", body)
+
+
 if __name__ == "__main__":
     unittest.main()
