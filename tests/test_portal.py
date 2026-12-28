@@ -345,11 +345,30 @@ class PortalTest(unittest.TestCase):
         anon = Client(self.port)
         status, _h, body = anon.request("GET", "/login")
         self.assertNotIn("حساب‌های نمونه", body.decode("utf-8"))
+        status, _h, body = teacher.request("GET", "/dashboard")
+        dash = body.decode("utf-8")
+        self.assertIn('class="topnav"', dash)
+        self.assertIn('class="bottomnav"', dash)
         status, _h, body = anon.request("GET", "/")
         text = body.decode("utf-8")
         self.assertIn("landing-hero", text)
         for emoji in ("🎥", "📚", "✅", "⏱"):
             self.assertNotIn(emoji, text)
+
+    def test_recording_caption_meta(self):
+        cls = self.create_class()
+        self.db.set_setting("sync_bells", json.dumps(
+            {"1": {"start": "07:30", "end": "08:15"},
+             "2": {"start": "08:20", "end": "09:05"}}))
+        rec = {"id": 7, "class_id": cls["id"], "title": "جلسه ریاضی",
+               "created_at": "2026-09-23T08:35:00+04:30"}
+        caption = app.recording_caption(self.db, rec)
+        self.assertIn(cls["title"], caption)
+        self.assertIn("2026/09/23", caption)
+        self.assertIn("زنگ: 2", caption)
+        teacher = self.db.get_user_by_username("teacher")
+        self.assertIn(teacher["full_name"], caption)
+        self.assertIn("دبیر:", caption)
 
     def test_file_streaming_range_and_concurrency(self):
         # --- Range streaming: only the requested slice is sent
@@ -697,6 +716,17 @@ class PortalTest(unittest.TestCase):
             json.dumps({"period": 2}).encode(), {"Content-Type": "application/json"})
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body)["period"], 2)
+        # a stale attendance stamp from an earlier session must not
+        # instantly auto-close the freshly started period
+        _tid = self.db.get_user_by_username("teacher")["id"]
+        _old = (datetime.now().astimezone() - timedelta(minutes=10)).isoformat(timespec="seconds")
+        self.db.execute(
+            "INSERT INTO attendance(class_id,user_id,date,first_seen,last_seen,presence_seconds) "
+            "VALUES(?,?,?,?,?,0) ON CONFLICT(class_id,user_id,date) DO UPDATE SET last_seen=excluded.last_seen",
+            (cls["id"], _tid, today_str(), _old, _old))
+        status, _h, body = student_c.request(
+            "POST", f"/api/classes/{cls['id']}/heartbeat", b"{}")
+        self.assertTrue(json.loads(body)["class_active"])
         status, _h, _b = student_c.request(
             "POST", f"/api/classes/{cls['id']}/galene-token", b"")
         self.assertEqual(status, 200)

@@ -454,6 +454,41 @@ def _bridge_lesson(db, cls, date_str) -> dict:
     }
 
 
+def recording_caption(db, rec) -> str:
+    """Messenger caption for a recording: class + subject, date, period
+    and teacher, so clips are identifiable outside the portal."""
+    cls = get_class(db, rec["class_id"]) if rec.get("class_id") else None
+    lines = []
+    if cls:
+        lines.append(cls["title"] + (f" — {cls['subject']}" if cls["subject"] else ""))
+    if rec.get("title") and (not cls or rec["title"] not in cls["title"]):
+        lines.append(rec["title"])
+    if not lines:
+        lines.append("ضبط کلاس")
+    meta = []
+    created = rec.get("created_at") or ""
+    if len(created) >= 10:
+        meta.append("تاریخ: " + created[:10].replace("-", "/"))
+    period = 0
+    hhmm = created[11:16] if len(created) >= 16 else ""
+    if hhmm:
+        for per, s_, e_ in _parse_bells(db.get_settings().get("sync_bells", "")):
+            if s_ <= hhmm < e_:
+                period = per
+                break
+    if not period and cls is not None and "live_period" in cls.keys():
+        period = int(cls["live_period"] or 0)
+    if period:
+        meta.append(f"زنگ: {period}")
+    if cls is not None and cls["teacher_id"]:
+        tu = db.get_user(cls["teacher_id"])
+        if tu and (tu["full_name"] or tu["username"]):
+            meta.append("دبیر: " + (tu["full_name"] or tu["username"]))
+    if meta:
+        lines.append(" | ".join(meta))
+    return "\n".join(lines)
+
+
 def _send_recording_job(settings, rec, class_title, group, db_path):
     """Background sender: chunks are <=45 MB so messenger API caps hold.
     Runs on its own DB connection (thread-local) and logs the result."""
@@ -468,7 +503,7 @@ def _send_recording_job(settings, rec, class_title, group, db_path):
         res = send_recording(group["platform"],
                              settings.get("bot_" + group["platform"] + "_token", ""),
                              group["chat_id"], rec["output_path"],
-                             rec.get("title") or class_title, settings, workdir,
+                             recording_caption(tdb, rec) or class_title, settings, workdir,
                              chunk_bytes=chunk_bytes)
         _log_bot_send(tdb, "recording", rec.get("id"), rec.get("class_id"), group,
                       "ok", res.get("parts", 0), "")
@@ -587,17 +622,18 @@ def refresh_class_live(db, cls):
     row = db.conn.execute(
         "SELECT last_seen FROM attendance WHERE class_id=? AND user_id=? AND date=?",
         (cls["id"], starter, today_str())).fetchone()
-    ref = None
+    stamps = []
     if row and row["last_seen"]:
         try:
-            ref = datetime.fromisoformat(row["last_seen"])
+            stamps.append(datetime.fromisoformat(row["last_seen"]))
         except Exception:
-            ref = None
-    if ref is None and cls["live_started_at"]:
+            pass
+    if cls["live_started_at"]:
         try:
-            ref = datetime.fromisoformat(cls["live_started_at"])
+            stamps.append(datetime.fromisoformat(cls["live_started_at"]))
         except Exception:
-            ref = None
+            pass
+    ref = max(stamps) if stamps else None
     if ref is not None and (now - ref).total_seconds() > 300:
         db.execute("UPDATE classes SET live_ends_at=? WHERE id=?", (now_iso(), cls["id"]))
         return get_class(db, cls["id"])
@@ -651,23 +687,30 @@ def layout(db, user, title, content, settings=None, extra_head=""):
         else:
             links = [("/dashboard", "داشبورد من"), ("/classes", "کلاس‌های من"),
                      ("/books", "کتاب‌های درسی"), ("/profile", "حساب من")]
-        nav = ('<button class="menu-toggle" id="menuToggle" type="button" aria-label="منو">'
-               '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" '
-               'stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>')
-        nav += (f'<span class="role-pill">{esc(user["full_name"] or user["username"])}'
-                f' · {esc(ROLE_LABELS.get(user["role"], user["role"]))}</span>'
-                f'<a href="/logout">خروج</a>')
+        nav = (f'<span class="role-pill">{esc(user["full_name"] or user["username"])}'
+               f' · {esc(ROLE_LABELS.get(user["role"], user["role"]))}</span>'
+               f'<a href="/logout">خروج</a>')
+        topnav = '<nav class="topnav">' + "".join(
+            f'<a href="{u}">{esc(t)}</a>' for u, t in links) + "</nav>"
+        bottomnav = '<nav class="bottomnav">' + "".join(
+            f'<a href="{u}">{portal_icon(u)}<span>{esc(t)}</span></a>' for u, t in links[:4])
+        bottomnav += ('<button type="button" class="bottomnav-btn" id="menuToggle" aria-label="منوی کامل">'
+                      '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" '
+                      'stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>'
+                      '<span>منو</span></button></nav>')
         sidebar = '<div class="sidebar">' + "".join(
             f'<a href="{u}">{portal_icon(u)}<span>{esc(t)}</span></a>' for u, t in links) + "</div>"
     else:
         nav = '<a href="/login">ورود</a>'
         sidebar = ""
+        topnav = ""
+        bottomnav = ""
     return f"""<!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)} | {school}</title>
-<link rel="stylesheet" href="/static/style.css?v=8">
+<link rel="stylesheet" href="/static/style.css?v=9">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
 <style>:root{{--primary:{esc(primary)};--accent:{esc(accent)}}}</style>
 {extra_head}
@@ -675,16 +718,17 @@ def layout(db, user, title, content, settings=None, extra_head=""):
 <body>
 <header class="topbar">
   <a class="logo" href="/"><span class="logo-badge">{logo}</span><span>{school}</span></a>
-  <nav>{nav}</nav>
+  {topnav}<nav>{nav}</nav>
 </header>
 <div class="layout">{sidebar}<main class="main">{content}</main></div>
+{bottomnav}
 <footer>طراحی و توسعه : سید مهدی بیات</footer>
 <script>
 (function(){{var t=document.getElementById('menuToggle'),sb=document.querySelector('.sidebar');
 if(t&&sb){{t.addEventListener('click',function(e){{e.stopPropagation();sb.classList.toggle('open');}});}}
 if(sb){{sb.addEventListener('click',function(e){{if(e.target.closest('a'))sb.classList.remove('open');}});}}
 document.addEventListener('click',function(e){{if(sb&&!sb.contains(e.target)&&e.target.id!=='menuToggle'&&!e.target.closest('#menuToggle'))sb.classList.remove('open');}});
-if(sb){{sb.querySelectorAll('a').forEach(function(a){{if(a.getAttribute('href')===location.pathname)a.classList.add('active');}});}}
+document.querySelectorAll('.topnav a,.bottomnav a,.sidebar a').forEach(function(a){{if(a.getAttribute('href')===location.pathname)a.classList.add('active');}});
 }})();
 </script>
 </body></html>"""
@@ -1173,7 +1217,7 @@ def classroom_page(db, user, cls):
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="10">
 <title>{esc(cls["title"])} | در انتظار شروع کلاس</title>
-<link rel="stylesheet" href="/static/style.css?v=8">
+<link rel="stylesheet" href="/static/style.css?v=9">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1219,7 +1263,7 @@ def classroom_page(db, user, cls):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>انتخاب زنگ | {esc(cls["title"])}</title>
-<link rel="stylesheet" href="/static/style.css?v=8">
+<link rel="stylesheet" href="/static/style.css?v=9">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1236,7 +1280,8 @@ document.querySelectorAll('input[name="period"]').forEach(function(r){{r.addEven
 b.addEventListener('click',function(){{var sel=document.querySelector('input[name="period"]:checked');
 var p=sel?parseInt(sel.value,10)||0:0; b.disabled=true;
 fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-origin',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{period:p}})}})
-.then(function(){{location.href='/classroom/{cls['id']}';}}).catch(function(){{location.reload();}});}});}})();
+.then(function(r){{if(!r.ok)throw new Error(r.status);location.href='/classroom/{cls['id']}?t='+Date.now();}})
+.catch(function(){{b.disabled=false;window.alert('شروع زنگ انجام نشد؛ دوباره تلاش کنید.');}});}});}})();
 </script>
 </body></html>"""
     users_svg = ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" '
@@ -1360,7 +1405,7 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(cls["title"])} | کلاس زنده — {esc(s.get("school_name") or "مدرسه")}</title>
-<link rel="stylesheet" href="/static/style.css?v=8">
+<link rel="stylesheet" href="/static/style.css?v=9">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 {extra}
