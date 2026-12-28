@@ -100,6 +100,7 @@ CREATE TABLE IF NOT EXISTS classes (
     live_started_at TEXT NOT NULL DEFAULT '',
     live_ends_at TEXT NOT NULL DEFAULT '',
     live_by INTEGER,
+    live_period INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS class_members (
@@ -349,6 +350,7 @@ class DB:
             ("live_started_at", "TEXT NOT NULL DEFAULT ''"),
             ("live_ends_at", "TEXT NOT NULL DEFAULT ''"),
             ("live_by", "INTEGER"),
+            ("live_period", "INTEGER NOT NULL DEFAULT 0"),
         ):
             if col not in c:
                 self._main_conn.execute(f"ALTER TABLE classes ADD COLUMN {col} {ddl}")

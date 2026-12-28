@@ -347,3 +347,8 @@ footer{text-align:center}
   .sidebar{width:248px}
   .tbtn{width:48px;height:48px}
 }
+/* v7: dark board matching the classroom theme + period picker */
+.board-inner{background:linear-gradient(160deg,#111c30,#0b1220);background-image:radial-gradient(rgba(255,255,255,.07) 1px,transparent 1.3px);background-size:24px 24px}
+.wbtn svg{flex-shrink:0;pointer-events:none}
+.lesson-bar select{background:rgba(2,6,23,.45);color:#e2e8f0;border:1px solid rgba(148,163,184,.45);border-radius:999px;padding:5px 12px;font-family:inherit;font-size:13px;max-width:100%}
+.period-pick{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:#dbeafe}

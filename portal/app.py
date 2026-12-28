@@ -177,10 +177,29 @@ def whiteboard_state(db, class_id):
     return (wb["background_version"] or 0, wb["stroke_gen"] or 0, row["m"] or 0) if wb else (0, 0, 0)
 
 
+def _svg_icon(name, size=19):
+    """Inline SVG icon (same paths as classroom.js ICONS) so toolbar
+    buttons render even before/without JS."""
+    paths = {
+        "pen": '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>',
+        "eraser": '<path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/>',
+        "laser": '<circle cx="12" cy="12" r="7"/><line x1="12" y1="1" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="1" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="23" y2="12"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/>',
+        "mouse": '<path d="M4 3l7.5 18 2.4-7.4L21 11z"/><path d="M13.5 12.6L20 19"/>',
+        "plus": '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+        "minus": '<line x1="5" y1="12" x2="19" y2="12"/>',
+        "frame": '<path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>',
+        "trash": '<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+    }
+    return ('<svg class="ic" width="%d" height="%d" viewBox="0 0 24 24" fill="none" '
+            'stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+            'stroke-linejoin="round" aria-hidden="true">%s</svg>'
+            % (size, size, paths.get(name, "")))
+
+
 def book_background_html(db, book) -> str:
     if book is None:
         return '<div style="display:flex;align-items:center;justify-content:center;height:100%;' \
-               'color:var(--muted);padding:30px;text-align:center">تخته سفید خالی<br>' \
+               'color:#a8bdd8;padding:30px;text-align:center">تخته سفید خالی<br>' \
                'دبیر می‌تواند یک کتاب/فایل از بانک کتاب روی تخته قرار دهد.</div>'
     url = f"/files/books/{book['id']}"
     if book["kind"] == "pdf":
@@ -506,9 +525,24 @@ def current_lesson(db, cls, now=None):
     now = now or datetime.now().astimezone()
     day = FA_WEEKDAYS.get(now.weekday(), "")
     rows = [r for r in _class_schedules(cls) if str(r.get("day") or "") == day]
+    bells = {per: (s, e) for per, s, e in _parse_bells(db.get_settings().get("sync_bells", ""))}
+    if class_is_live(cls):
+        per = int(cls["live_period"] or 0) if "live_period" in cls.keys() else 0
+        if per:
+            for r in rows:
+                if int(r.get("period") or 0) == per:
+                    item = dict(r)
+                    bell = bells.get(per)
+                    item["start"] = bell[0] if bell else ""
+                    item["end"] = bell[1] if bell else ""
+                    item["state"] = "now"
+                    return item
+            bell = bells.get(per)
+            if bell:
+                return {"period": per, "subject": "", "teacher_name": "",
+                        "start": bell[0], "end": bell[1], "state": "now"}
     if not rows:
         return None
-    bells = {per: (s, e) for per, s, e in _parse_bells(db.get_settings().get("sync_bells", ""))}
     hhmm = now.strftime("%H:%M")
     rows.sort(key=lambda r: int(r.get("period") or 0))
     for r in rows:
@@ -570,23 +604,32 @@ def refresh_class_live(db, cls):
     return cls
 
 
-def activate_class(db, cls, user, now=None):
-    """Teacher starts the class period: students may join until the bell
-    ends (or for a bounded 2h window when no bell is known)."""
+def activate_class(db, cls, user, period=None, now=None):
+    """Start (or switch) the live period chosen by the teacher: students
+    may join until that bell ends (or a bounded 2h window if unknown)."""
     now = now or datetime.now().astimezone()
-    lesson = current_lesson(db, cls, now)
+    try:
+        period = int(period or 0)
+    except Exception:
+        period = 0
+    if not period:
+        lesson = current_lesson(db, cls, now)
+        if lesson:
+            period = int(lesson.get("period") or 0)
+    bells = {per: (s, e) for per, s, e in _parse_bells(db.get_settings().get("sync_bells", ""))}
     end = None
-    if lesson and lesson.get("end"):
+    bell = bells.get(period)
+    if bell:
         try:
             end = datetime.combine(now.date(),
-                                   datetime.strptime(lesson["end"], "%H:%M").time()).astimezone()
+                                   datetime.strptime(bell[1], "%H:%M").time()).astimezone()
         except Exception:
             end = None
     if not end or end <= now:
         end = now + timedelta(hours=2)
     db.execute(
-        "UPDATE classes SET live_started_at=?, live_ends_at=?, live_by=? WHERE id=?",
-        (now_iso(), end.isoformat(timespec="seconds"), user["id"], cls["id"]))
+        "UPDATE classes SET live_started_at=?, live_ends_at=?, live_by=?, live_period=? WHERE id=?",
+        (now_iso(), end.isoformat(timespec="seconds"), user["id"], period, cls["id"]))
 
 
 def layout(db, user, title, content, settings=None, extra_head=""):
@@ -624,7 +667,7 @@ def layout(db, user, title, content, settings=None, extra_head=""):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)} | {school}</title>
-<link rel="stylesheet" href="/static/style.css?v=6">
+<link rel="stylesheet" href="/static/style.css?v=7">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
 <style>:root{{--primary:{esc(primary)};--accent:{esc(accent)}}}</style>
 {extra_head}
@@ -974,13 +1017,16 @@ def class_detail_page(db, user, cls, query):
                         f'<td>{esc(tname or "—")}</td>'
                         f'<td dir="ltr">{esc(bell[0] if bell else "—")}–{esc(bell[1] if bell else "—")}</td>'
                         f'<td>{badge}</td></tr>')
-    live_line = (f'<span class="badge on">کلاس فعال است تا ساعت {esc((cls["live_ends_at"] or "")[11:16])}</span>'
-                 if live_now else '<span class="badge off">کلاس فعال نیست — منتظر فعال‌سازی دبیر</span>')
+    _live_per = int(cls["live_period"] or 0) if "live_period" in cls.keys() else 0
+    live_line = (f'<span class="badge on">کلاس فعال است'
+                 + (f' — زنگ {esc(_live_per)}' if _live_per else '')
+                 + f' تا ساعت {esc((cls["live_ends_at"] or "")[11:16])}</span>'
+                 if live_now else '<span class="badge off">کلاس فعال نیست — با ورود دبیر و انتخاب زنگ شروع می‌شود</span>')
     activate_forms = ""
     if manage:
         activate_forms = (f'<form method="post" action="/classes/{cls["id"]}/end-class"><button class="btn small danger">اتمام کلاس برای همه</button></form>'
                           if live_now else
-                          f'<form method="post" action="/classes/{cls["id"]}/activate-class"><button class="btn">فعال‌سازی کلاس توسط دبیر</button></form>')
+                          '<p class="muted">با ورود دبیر/مدیر به کلاس و انتخاب زنگ، کلاس به‌صورت خودکار شروع می‌شود.</p>')
     lesson_card = f"""
     <div class="card"><h2>برنامه امروز ({esc(today_name)}) و وضعیت زنگ</h2>
       <p>{live_line}</p>
@@ -1030,6 +1076,9 @@ def classroom_page(db, user, cls):
     """
     s = db.get_settings()
     cls = refresh_class_live(db, cls)
+    if can_manage_class(user, cls) and not class_is_live(cls) and not cls["live_by"]:
+        activate_class(db, cls, user)
+        cls = get_class(db, cls["id"])
     lesson_now = current_lesson(db, cls)
     live_now = class_is_live(cls)
     ensure_whiteboard(db, cls["id"])
@@ -1052,22 +1101,22 @@ def classroom_page(db, user, cls):
             </div>"""
         toolbar_html = ""
         if can_draw:
-            toolbar_html = """
+            toolbar_html = f"""
             <div class="board-toolbar" id="boardToolbar">
-              <button class="wbtn active" id="wbToolPen" type="button" title="قلم" aria-label="قلم"></button>
-              <button class="wbtn" id="wbToolErase" type="button" title="پاک‌کن" aria-label="پاک‌کن"></button>
-              <button class="wbtn" id="wbToolLaser" type="button" title="اشاره‌گر لیزری" aria-label="اشاره‌گر لیزری"></button>
-              <button class="wbtn" id="wbToolHand" type="button" title="تعامل با فایل (اسکرول و کنترل فیلم)" aria-label="تعامل با فایل"></button>
+              <button class="wbtn active" id="wbToolPen" type="button" title="قلم" aria-label="قلم">{_svg_icon('pen', 19)}</button>
+              <button class="wbtn" id="wbToolErase" type="button" title="پاک‌کن" aria-label="پاک‌کن">{_svg_icon('eraser', 19)}</button>
+              <button class="wbtn" id="wbToolLaser" type="button" title="اشاره‌گر لیزری" aria-label="اشاره‌گر لیزری">{_svg_icon('laser', 19)}</button>
+              <button class="wbtn" id="wbToolHand" type="button" title="تعامل با فایل (اسکرول و کنترل فیلم)" aria-label="تعامل با فایل">{_svg_icon('mouse', 19)}</button>
               <span class="wsep"></span>
               <input type="color" id="brushColor" value="#facc15" title="رنگ قلم" aria-label="رنگ قلم">
               <input type="range" id="brushSize" min="1" max="14" value="4" title="ضخامت قلم" aria-label="ضخامت قلم">
               <span class="wsep"></span>
-              <button class="wbtn" id="wbZoomOut" type="button" title="کوچک‌نمایی" aria-label="کوچک‌نمایی"></button>
+              <button class="wbtn" id="wbZoomOut" type="button" title="کوچک‌نمایی" aria-label="کوچک‌نمایی">{_svg_icon('minus', 18)}</button>
               <span class="zoom-label" id="wbZoomLabel">۱۰۰٪</span>
-              <button class="wbtn" id="wbZoomIn" type="button" title="بزرگ‌نمایی" aria-label="بزرگ‌نمایی"></button>
-              <button class="wbtn" id="wbZoomReset" type="button" title="بازنشانی نما" aria-label="بازنشانی نما"></button>
+              <button class="wbtn" id="wbZoomIn" type="button" title="بزرگ‌نمایی" aria-label="بزرگ‌نمایی">{_svg_icon('plus', 18)}</button>
+              <button class="wbtn" id="wbZoomReset" type="button" title="بازنشانی نما" aria-label="بازنشانی نما">{_svg_icon('frame', 18)}</button>
               <span class="wsep"></span>
-              <button class="wbtn danger" id="clearBoard" type="button" title="پاک کردن همه نوشته‌ها" aria-label="پاک کردن همه"></button>
+              <button class="wbtn danger" id="clearBoard" type="button" title="پاک کردن همه نوشته‌ها" aria-label="پاک کردن همه">{_svg_icon('trash', 18)}</button>
             </div>"""
         board_tools = f"""
         <div class="board-section"><h2>تخته تعاملی</h2>
@@ -1103,7 +1152,7 @@ def classroom_page(db, user, cls):
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="10">
 <title>{esc(cls["title"])} | در انتظار شروع کلاس</title>
-<link rel="stylesheet" href="/static/style.css?v=6">
+<link rel="stylesheet" href="/static/style.css?v=7">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1119,6 +1168,38 @@ def classroom_page(db, user, cls):
                  'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
                  '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c1.2-3.2 3.4-4.5 6-4.5s4.8 1.3 6 4.5"/>'
                  '<path d="M16 5.5a3.5 3.5 0 0 1 0 6.5M17.5 15.7c1.9.6 3 2 3.5 4.3"/></svg>')
+    period_select = ""
+    if can_manage_class(user, cls):
+        _bells_map = {per: (s_, e_) for per, s_, e_ in _parse_bells(s.get("sync_bells", ""))}
+        _today_name = FA_WEEKDAYS.get(datetime.now().astimezone().weekday(), "")
+        _entries = [r for r in _class_schedules(cls) if str(r.get("day") or "") == _today_name]
+        _entries.sort(key=lambda r: int(r.get("period") or 0))
+        _sel_per = int(cls["live_period"] or 0) if "live_period" in cls.keys() else 0
+        if not _sel_per and lesson_now:
+            _sel_per = int(lesson_now.get("period") or 0)
+        _opts = ""
+        if _entries:
+            for _r in _entries:
+                _per = int(_r.get("period") or 0)
+                _bell = _bells_map.get(_per)
+                _tname = _r.get("teacher_name") or ""
+                if _r.get("teacher_id"):
+                    _tu = db.get_user(_r["teacher_id"])
+                    if _tu:
+                        _tname = _tu["full_name"] or _tname
+                _lbl = f"زنگ {_per} — {_r.get('subject') or '—'}"
+                if _tname:
+                    _lbl += f" — {_tname}"
+                if _bell:
+                    _lbl += f" ({_bell[0]} تا {_bell[1]})"
+                _opts += f'<option value="{_per}"{" selected" if _per == _sel_per else ""}>{esc(_lbl)}</option>'
+        else:
+            for _per in (1, 2, 3, 4):
+                _bell = _bells_map.get(_per)
+                _lbl = f"زنگ {_per}" + (f" ({_bell[0]} تا {_bell[1]})" if _bell else "")
+                _opts += f'<option value="{_per}"{" selected" if _per == _sel_per else ""}>{esc(_lbl)}</option>'
+        period_select = (f'<label class="period-pick">زنگ کلاس: '
+                         f'<select id="periodSelect">{_opts}</select></label>')
     lesson_bar = ""
     if lesson_now or can_manage_class(user, cls):
         chip = ""
@@ -1128,15 +1209,16 @@ def classroom_page(db, user, cls):
             state_txt = {"now": "در حال برگزاری", "next": "زنگ بعدی",
                          "done": "برگزار شد", "today": "امروز"}.get(lesson_now.get("state"), "")
             chip = (f'<span class="lesson-chip">زنگ {lesson_now.get("period")} · '
-                    f'{esc(lesson_now.get("subject") or "—")} — '
+                    f'{esc(lesson_now.get("subject") or "کلاس")} — '
                     f'{esc(lesson_now.get("teacher_name") or "دبیر کلاس")}{esc(bell_txt)}'
                     f' <b>({esc(state_txt)})</b></span>')
         actions = ""
         if can_manage_class(user, cls):
-            actions = ('<span class="live-badge">کلاس فعال است</span>'
-                       '<button class="btn small danger" id="btnEndClass" type="button">اتمام کلاس برای همه</button>'
-                       if live_now else
-                       '<button class="btn small" id="btnActivate" type="button">شروع کلاس (فعال‌سازی برای دانش‌آموزان)</button>')
+            actions = (period_select
+                       + ('<span class="live-badge">کلاس فعال است</span>'
+                          '<button class="btn small danger" id="btnEndClass" type="button">اتمام کلاس برای همه</button>'
+                          if live_now else
+                          '<button class="btn small" id="btnStartPeriod" type="button">شروع این زنگ</button>'))
         lesson_bar = f'<div class="lesson-bar" id="lessonBar">{chip}{actions}</div>'
     body = f"""
     <div class="classroom-shell">
@@ -1200,14 +1282,14 @@ def classroom_page(db, user, cls):
       </div>
     </div>"""
     scripts = ('<script src="/static/galene-protocol.js?v=1"></script>'
-               '<script src="/static/classroom.js?v=4" defer></script>'
-               '<script src="/static/app.js?v=3" defer></script>')
+               '<script src="/static/classroom.js?v=11" defer></script>'
+               '<script src="/static/app.js?v=5" defer></script>')
     return f"""<!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(cls["title"])} | کلاس زنده — {esc(s.get("school_name") or "مدرسه")}</title>
-<link rel="stylesheet" href="/static/style.css?v=6">
+<link rel="stylesheet" href="/static/style.css?v=7">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 {extra}
@@ -1735,7 +1817,8 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/static/fonts/"):
                 full = os.path.join(STATIC_DIR, "fonts", name)
             if os.path.isfile(full):
-                return self.stream_file(full, cache_seconds=3600)
+                _cs = 0 if name.endswith((".js", ".css")) else 3600
+                return self.stream_file(full, cache_seconds=_cs)
             return self.send_html("یافت نشد", 404)
 
         if path == "/samples/students.csv":
@@ -2515,12 +2598,17 @@ class Handler(BaseHTTPRequestHandler):
             cls = get_class(db, int(m.group(1)))
             if not cls or not can_manage_class(user, cls):
                 return self.forbidden()
-            self.read_body()
+            form = self.form_fields()
             if m.group(2) == "activate-class":
-                activate_class(db, cls, user)
+                try:
+                    _per = int(form.get("period") or 0)
+                except Exception:
+                    _per = 0
+                activate_class(db, cls, user, period=_per)
                 msg = "کلاس فعال شد؛ دانش‌آموزان می‌توانند وارد شوند"
             else:
-                db.execute("UPDATE classes SET live_ends_at=? WHERE id=?", (now_iso(), cls["id"]))
+                db.execute("UPDATE classes SET live_ends_at=?, live_by=NULL, live_period=0 WHERE id=?",
+                           (now_iso(), cls["id"]))
                 msg = "کلاس برای همه پایان یافت"
             return self.redirect(f"/classes/{cls['id']}?msg=" + urllib.parse.quote(msg))
 
@@ -2529,12 +2617,20 @@ class Handler(BaseHTTPRequestHandler):
             cls = get_class(db, int(m.group(1)))
             if not cls or not can_manage_class(user, cls):
                 return self.send_json({"error": "forbidden"}, 403)
-            self.read_body()
+            raw = self.read_body()
             if m.group(2) == "activate":
-                activate_class(db, cls, user)
+                period = 0
+                try:
+                    period = int((json.loads(raw.decode("utf-8") or "{}") or {}).get("period") or 0)
+                except Exception:
+                    period = 0
+                activate_class(db, cls, user, period=period)
             else:
-                db.execute("UPDATE classes SET live_ends_at=? WHERE id=?", (now_iso(), cls["id"]))
-            return self.send_json({"ok": True, "live": class_is_live(get_class(db, cls["id"]))})
+                db.execute("UPDATE classes SET live_ends_at=?, live_by=NULL, live_period=0 WHERE id=?",
+                           (now_iso(), cls["id"]))
+            _row = get_class(db, cls["id"])
+            return self.send_json({"ok": True, "live": class_is_live(_row),
+                                   "period": (_row["live_period"] if _row and "live_period" in _row.keys() else 0) or 0})
 
         m = re.match(r"^/api/classes/(\d+)/heartbeat$", path)
         if m:

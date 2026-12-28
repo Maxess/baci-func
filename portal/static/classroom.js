@@ -1304,15 +1304,15 @@ function wbInit() {
     if (canDraw) {
         var penBtn = $('wbToolPen'), eraseBtn = $('wbToolErase'),
             laserBtn = $('wbToolLaser'), handBtn = $('wbToolHand');
-        if (penBtn) penBtn.insertAdjacentHTML('afterbegin', icon('pen', 19));
-        if (eraseBtn) eraseBtn.insertAdjacentHTML('afterbegin', icon('eraser', 19));
-        if (laserBtn) laserBtn.insertAdjacentHTML('afterbegin', icon('laser', 19));
-        if (handBtn) handBtn.insertAdjacentHTML('afterbegin', icon('mouse', 19));
+        if (penBtn && !penBtn.querySelector('svg')) penBtn.insertAdjacentHTML('afterbegin', icon('pen', 19));
+        if (eraseBtn && !eraseBtn.querySelector('svg')) eraseBtn.insertAdjacentHTML('afterbegin', icon('eraser', 19));
+        if (laserBtn && !laserBtn.querySelector('svg')) laserBtn.insertAdjacentHTML('afterbegin', icon('laser', 19));
+        if (handBtn && !handBtn.querySelector('svg')) handBtn.insertAdjacentHTML('afterbegin', icon('mouse', 19));
         var zi = $('wbZoomIn'), zo = $('wbZoomOut'), zr = $('wbZoomReset'), cbIcon = $('clearBoard');
-        if (zi) zi.insertAdjacentHTML('afterbegin', icon('plus', 18));
-        if (zo) zo.insertAdjacentHTML('afterbegin', icon('minus', 18));
-        if (zr) zr.insertAdjacentHTML('afterbegin', icon('frame', 18));
-        if (cbIcon) cbIcon.insertAdjacentHTML('afterbegin', icon('trash', 18));
+        if (zi && !zi.querySelector('svg')) zi.insertAdjacentHTML('afterbegin', icon('plus', 18));
+        if (zo && !zo.querySelector('svg')) zo.insertAdjacentHTML('afterbegin', icon('minus', 18));
+        if (zr && !zr.querySelector('svg')) zr.insertAdjacentHTML('afterbegin', icon('frame', 18));
+        if (cbIcon && !cbIcon.querySelector('svg')) cbIcon.insertAdjacentHTML('afterbegin', icon('trash', 18));
 
         function setTool(t) {
             wbTool = t;
@@ -1583,19 +1583,25 @@ if (leaveCancelBtn) leaveCancelBtn.addEventListener('click', function () {
     var m = $('leaveModal');
     if (m) m.hidden = true;
 });
-var actBtn = $('btnActivate'), endClassBtn = $('btnEndClass');
-if (actBtn) actBtn.addEventListener('click', function () {
-    this.disabled = true;
-    fetch('/api/classes/' + CLASS_ID + '/activate', {method: 'POST', credentials: 'same-origin'})
+var periodSel = $('periodSelect'), startPeriodBtn = $('btnStartPeriod'), endClassBtn = $('btnEndClass');
+function startPeriod(p) {
+    fetch('/api/classes/' + CLASS_ID + '/activate', {method: 'POST', credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json'}, body: JSON.stringify({period: p || 0})})
         .then(function () { location.reload(); })
         .catch(function () { location.reload(); });
+}
+if (periodSel) periodSel.addEventListener('change', function () {
+    startPeriod(parseInt(periodSel.value, 10) || 0);
+});
+if (startPeriodBtn) startPeriodBtn.addEventListener('click', function () {
+    startPeriod(periodSel ? (parseInt(periodSel.value, 10) || 0) : 0);
 });
 if (endClassBtn) endClassBtn.addEventListener('click', function () {
     if (!window.confirm('کلاس برای همه دانش‌آموزان همین حالا تمام شود؟')) return;
     this.disabled = true;
     fetch('/api/classes/' + CLASS_ID + '/end', {method: 'POST', credentials: 'same-origin'})
-        .then(function () { location.reload(); })
-        .catch(function () { location.reload(); });
+        .then(function () { location.href = '/classes/' + CLASS_ID; })
+        .catch(function () { location.href = '/classes/' + CLASS_ID; });
 });
 
 window.addEventListener('beforeunload', function () {

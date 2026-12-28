@@ -604,6 +604,18 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertFalse(json.loads(body.decode("utf-8"))["live"])
 
+        # Re-entering the classroom as the teacher starts the class again
+        # automatically with the chosen period (no separate start button).
+        status, _h, body = teacher_c.request("GET", f"/classroom/{cls['id']}")
+        self.assertEqual(status, 200)
+        self.assertIn(b"periodSelect", body)
+        row = self.db.conn.execute(
+            "SELECT * FROM classes WHERE id=?", (cls["id"],)).fetchone()
+        self.assertTrue(row["live_by"])
+        status, _h, _b = student_c.request(
+            "POST", f"/api/classes/{cls['id']}/galene-token", b"")
+        self.assertEqual(status, 200)
+
     def test_sync_api_token_and_baci_fields(self):
         cls = self.create_class()
         anon = Client(self.port)
