@@ -1,0 +1,18 @@
+[Unit]
+Description=Galene videoconferencing server (school)
+After=network.target
+
+[Service]
+Type=simple
+User=galene
+Group=galene
+WorkingDirectory=/opt/school/galene
+ExecStart=/opt/school/galene/galene -http :8443 -turn :1194
+Restart=always
+RestartSec=3
+LimitNOFILE=65536
+# Galene's -groups/-data/-recordings flags default to ./groups ./data
+# ./recordings relative to WorkingDirectory when unset.
+
+[Install]
+WantedBy=multi-user.target
