@@ -954,7 +954,8 @@ def settings_page(db, user, query):
       (و در صورت فعال بودن، فقط خارج از ساعت کلاس / در بازه کم‌ترافیک) صف رندر فعال می‌شود.</p>
       <div class="field-row">
         {field("recording_delay_minutes","تأخیر شروع رندر (دقیقه)")}
-        {select_field("recording_render_mode","حالت رندر",[("copy","Copy سریع بدون تبدیل"),("transcode","تبدیل با ffmpeg به MP4")])}
+        {select_field("recording_render_mode","حالت رندر ضبط‌ها",[("mux","Mux یکپارچه جلسه — یک MP4 واحد (پیشنهادی)"),("copy","Copy سریع بدون تبدیل (هر فایل جدا)"),("transcode","تبدیل با ffmpeg به MP4 (هر فایل جدا)")])}
+        {field("recording_session_gap_minutes","فاصله گروه‌بندی جلسه در اسکن ضبط (دقیقه)")}
         {field("recording_offpeak_start","شروع بازه کم‌ترافیک (HH:MM)")}
         {field("recording_offpeak_end","پایان بازه کم‌ترافیک (HH:MM)")}
         {select_field("recording_only_when_no_class","رندر فقط وقتی کلاسی زنده نیست",[("1","بله"),("0","خیر")])}
@@ -1687,12 +1688,19 @@ def recordings_page(db, user, query):
                              f'<button class="btn small secondary">ارسال فیلم به گروه</button></form>')
             else:
                 send_cell = '<span class="muted">گروهی برای این کلاس ثبت نشده است</span>'
+        tracks_badge = ""
+        try:
+            _ntracks = len(json.loads(r["tracks_json"] or "[]"))
+        except Exception:
+            _ntracks = 0
+        if _ntracks > 1:
+            tracks_badge = f'<br><span class="badge">جلسه یکپارچه: {_ntracks} ترک</span>'
         log_html = ""
         if r["log"]:
             log_html = ('<details><summary>لاگ</summary><pre class="log">'
                         + esc(r["log"]) + "</pre></details>")
         body += (f'<tr><td>{esc(r["title"])}</td><td>{esc(r["class_title"] or "—")}</td>'
-                 f'<td><span class="badge {badge_cls}">{esc(status_label.get(r["status"], r["status"]))}</span>{remaining}</td>'
+                 f'<td><span class="badge {badge_cls}">{esc(status_label.get(r["status"], r["status"]))}</span>{remaining}{tracks_badge}</td>'
                  f'<td>{out}</td><td>{send_cell}</td><td>{cancel}{delete_btn}{log_html}</td></tr>')
 
     grows = ""
@@ -1769,7 +1777,7 @@ def recordings_page(db, user, query):
       <p><button class="btn">افزودن به صف رندر با تأخیر</button></p>
     </form>
     <form method="post" action="/recordings/scan" style="margin-bottom:14px">
-      <button class="btn secondary">اسکن پوشه ضبط‌های گالنه و افزودن فایل‌های جدید</button>
+      <button class="btn secondary">اسکن ضبط‌های گالنه (گروه‌بندی جلسه‌ها و Mux یکپارچه)</button>
       <span class="muted">پوشه پیش‌فرض: galene/recordings (با GALENE_RECORDINGS_DIR قابل تغییر است)</span>
     </form>
     <div class="card"><table><tr><th>عنوان</th><th>کلاس</th><th>وضعیت</th><th>خروجی</th><th>ارسال به گروه</th><th></th></tr>
@@ -3296,20 +3304,13 @@ class Handler(BaseHTTPRequestHandler):
             if user["role"] != "admin":
                 return self.forbidden()
             root = os.environ.get("GALENE_RECORDINGS_DIR", os.path.join(BASE_DIR, "galene", "recordings"))
-            added = 0
-            if os.path.isdir(root):
-                existing = {r["source_path"] for r in db.conn.execute("SELECT source_path FROM recordings").fetchall()}
-                for dirpath, _dirs, filenames in os.walk(root):
-                    parent = os.path.basename(dirpath)
-                    cls = db.conn.execute(
-                        "SELECT * FROM classes WHERE slug=? OR galene_group=?", (parent, parent)).fetchone()
-                    for fn in sorted(filenames):
-                        full = os.path.join(dirpath, fn)
-                        if os.path.splitext(fn.lower())[1] in RECORDING_EXTS and full not in existing:
-                            queue_recording(db, title=fn, source_path=full,
-                                            class_id=cls["id"] if cls else None, created_by=user["id"])
-                            added += 1
-            return self.redirect("/recordings?msg=" + urllib.parse.quote(f"{added} فایل ضبط جدید به صف رندر (با تأخیر) افزوده شد"))
+            from portal.session_recordings import scan_recordings
+            result = scan_recordings(db, root, created_by=user["id"])
+            db.log_event("info", "recording",
+                         f"اسکن ضبط‌ها: {result['jobs']} جلسه/فایل جدید ({result['files']} فایل)", user["id"])
+            return self.redirect("/recordings?msg=" + urllib.parse.quote(
+                f"{result['jobs']} ضبط جدید ({result['files']} فایل) به صف رندر (با تأخیر) افزوده شد؛ "
+                "در حالت Mux هر جلسه یک MP4 واحد می‌شود"))
 
         m = re.match(r"^/recordings/(\d+)/cancel$", path)
         if m:

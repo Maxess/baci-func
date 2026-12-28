@@ -476,6 +476,9 @@ class DB:
             if _tbl in _tables and "tenant_id" not in cols(_tbl):
                 self._main_conn.execute(
                     f"ALTER TABLE {_tbl} ADD COLUMN tenant_id INTEGER NOT NULL DEFAULT 1")
+        if "recordings" in _tables and "tracks_json" not in cols("recordings"):
+            self._main_conn.execute(
+                "ALTER TABLE recordings ADD COLUMN tracks_json TEXT NOT NULL DEFAULT ''")
         try:
             if not self._main_conn.execute("SELECT id FROM tenants WHERE id=1").fetchone():
                 self._main_conn.execute(

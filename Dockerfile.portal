@@ -3,6 +3,7 @@ FROM python:3.12-alpine
 WORKDIR /app
 COPY portal /app/portal
 COPY samples /app/samples
+RUN apk add --no-cache ffmpeg
 RUN mkdir -p /app/data/uploads /app/data/recordings-out /app/galene/groups /app/galene/recordings
 EXPOSE 8000
 VOLUME ["/app/data"]

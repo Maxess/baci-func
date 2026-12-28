@@ -16,6 +16,7 @@ In production run it as its own systemd service (deploy/systemd/).
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -71,18 +72,39 @@ def active_class_count(db) -> int:
 
 
 def queue_recording(db, *, title, source_path, class_id=None, created_by=None,
-                    delay_minutes=None, finished_at=None) -> int:
+                    delay_minutes=None, finished_at=None, tracks=None,
+                    tenant_id=None) -> int:
     settings = db.get_settings()
     if delay_minutes is None:
         delay_minutes = int(settings.get("recording_delay_minutes") or 0)
     finished_at = finished_at or datetime.now().astimezone()
     scheduled = compute_scheduled_at(finished_at, delay_minutes, settings)
+    tracks = [t for t in (tracks or []) if t]
+    if tracks and not source_path:
+        source_path = tracks[0]
+    if tenant_id is None:
+        tenant_id = 1
+        try:
+            if class_id:
+                row = db.conn.execute(
+                    "SELECT tenant_id FROM classes WHERE id=?", (class_id,)).fetchone()
+                if row and "tenant_id" in row.keys():
+                    tenant_id = int(row["tenant_id"] or 1)
+            elif created_by:
+                row = db.conn.execute(
+                    "SELECT tenant_id FROM users WHERE id=?", (created_by,)).fetchone()
+                if row and "tenant_id" in row.keys():
+                    tenant_id = int(row["tenant_id"] or 1)
+        except Exception:
+            tenant_id = 1
     cur = db.execute(
         "INSERT INTO recordings(title,source_path,class_id,status,delay_minutes,"
-        "scheduled_at,render_mode,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?)",
+        "scheduled_at,render_mode,created_at,created_by,tenant_id,tracks_json) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
         (title, source_path, class_id, "scheduled", delay_minutes,
          scheduled.isoformat(timespec="seconds"),
-         settings.get("recording_render_mode", "copy"), now_iso(), created_by),
+         settings.get("recording_render_mode", "mux"), now_iso(), created_by,
+         int(tenant_id or 1), json.dumps(tracks, ensure_ascii=False)),
     )
     return cur.lastrowid
 
@@ -109,41 +131,110 @@ def next_due_job(db, now=None):
     ).fetchone()
 
 
+def _run_ffmpeg(cmd, log_lines) -> bool:
+    log_lines.append("RUN: " + " ".join(cmd))
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=6 * 3600)
+    log_lines.append(proc.stdout[-3000:])
+    log_lines.append(proc.stderr[-3000:])
+    return proc.returncode == 0
+
+
+def _transcode_one(db, ffmpeg, src, dst, log_lines) -> bool:
+    cmd = [ffmpeg, "-nostdin", "-y", "-i", src,
+           "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+           "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", dst]
+    nice = shutil.which("nice")
+    if nice:
+        cmd = [nice, "-n", "10"] + cmd
+    if not _run_ffmpeg(cmd, log_lines) or not os.path.isfile(dst) \
+            or os.path.getsize(dst) == 0:
+        raise RuntimeError("ffmpeg تبدیل ناموفق بود")
+    return True
+
+
+def _teacher_username(db, job):
+    try:
+        if not job["class_id"]:
+            return ""
+        row = db.conn.execute(
+            "SELECT u.username FROM classes c JOIN users u ON u.id=c.teacher_id "
+            "WHERE c.id=?", (job["class_id"],)).fetchone()
+        return row["username"] if row else ""
+    except Exception:
+        return ""
+
+
 def render_job(db, job, out_dir: str) -> bool:
+    """Render one queued recording.
+
+    Single-file jobs keep the legacy behaviour (copy fast-remux or plain
+    transcode). Multi-track session jobs in ``mux`` mode are composited
+    into ONE mp4 (teacher full-frame, screenshare PiP / student tiles,
+    mixed audio) with an automatic fallback to transcoding the primary
+    (teacher) track alone — a playable lesson video either way.
+    """
+    from portal.session_recordings import (
+        build_mux_command, existing_tracks, order_tracks, probe_streams,
+        _file_meta,
+    )
     os.makedirs(out_dir, exist_ok=True)
     src = job["source_path"]
+    tracks = []
+    try:
+        tracks = [t for t in existing_tracks(
+            job["tracks_json"] if "tracks_json" in job.keys() else "")
+            if os.path.isfile(t)]
+    except Exception:
+        tracks = []
+    if not tracks and src and os.path.isfile(src):
+        tracks = [src]
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    slug = os.path.splitext(os.path.basename(src or "recording"))[0] or f"rec-{job['id']}"
-    # Galene stores one file per track (.webm/.mkv); transcoding muxes to
-    # .mp4, "copy" mode keeps the original container/extension.
-    ext = ".mp4" if (job["render_mode"] or "copy") == "transcode" else (
-        os.path.splitext(src or "")[1] or ".webm")
+    slug = os.path.splitext(os.path.basename(src or "recording"))[0] \
+        or f"rec-{job['id']}"
+    mode = job["render_mode"] or "copy"
+    log_lines = [f"tracks: {len(tracks)} mode={mode}"]
+    wants_mp4 = mode in ("transcode", "mux") or len(tracks) > 1
+    ext = ".mp4" if wants_mp4 else (os.path.splitext(src or "")[1] or ".webm")
     dst = os.path.join(out_dir, f"{slug}-{stamp}{ext}")
     db.execute("UPDATE recordings SET status='rendering', started_at=? WHERE id=?",
                (now_iso(), job["id"]))
-    log_lines = []
     try:
-        if not src or not os.path.isfile(src):
+        if not tracks:
             raise RuntimeError(f"فایل ضبط پیدا نشد: {src}")
-        mode = job["render_mode"] or "copy"
-        if mode == "transcode":
-            ffmpeg = shutil.which("ffmpeg")
+        ffmpeg = shutil.which("ffmpeg")
+        if mode == "mux" and len(tracks) > 1:
             if not ffmpeg:
                 raise RuntimeError("ffmpeg نصب نیست؛ render_mode را روی copy بگذارید یا ffmpeg نصب کنید")
-            cmd = [ffmpeg, "-nostdin", "-y", "-i", src,
-                   "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
-                   "-c:a", "aac", "-b:a", "96k", dst]
-            nice = shutil.which("nice")
-            if nice:
-                cmd = [nice, "-n", "10"] + cmd
-            log_lines.append("RUN: " + " ".join(cmd))
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=6 * 3600)
-            log_lines.append(proc.stdout[-3000:])
-            log_lines.append(proc.stderr[-3000:])
-            if proc.returncode != 0 or not os.path.isfile(dst):
-                raise RuntimeError(f"ffmpeg با کد {proc.returncode} خارج شد")
+            metas = [_file_meta(t) for t in tracks]
+            ordered = order_tracks(metas, _teacher_username(db, job))
+            primary = ordered["primary"]
+            ffprobe = shutil.which("ffprobe")
+            probes = {m["path"]: probe_streams(ffprobe, m["path"]) for m in metas}
+            cmd = build_mux_command(
+                ffmpeg, primary=primary, screen=ordered["screen"],
+                students=ordered["students"], probes=probes, dst=dst)
+            mux_ok = False
+            try:
+                mux_ok = _run_ffmpeg(cmd, log_lines) \
+                    and os.path.isfile(dst) and os.path.getsize(dst) > 0
+            except Exception as exc:  # noqa: BLE001
+                log_lines.append(f"MUX attempt failed: {exc}")
+            if not mux_ok:
+                log_lines.append("mux ناموفق؛ بازگشت به تبدیل ترک اصلی (دبیر)")
+                if os.path.isfile(dst):
+                    os.remove(dst)
+                _transcode_one(db, ffmpeg, primary["path"], dst, log_lines)
+            else:
+                log_lines.append(
+                    f"mux یکپارچه: primary={primary['username'] or '?'} "
+                    f"screen={'بله' if ordered['screen'] else 'خیر'} "
+                    f"students={len(ordered['students'])}")
+        elif mode == "transcode" or (mode == "mux" and len(tracks) == 1):
+            if not ffmpeg:
+                raise RuntimeError("ffmpeg نصب نیست؛ render_mode را روی copy بگذارید یا ffmpeg نصب کنید")
+            _transcode_one(db, ffmpeg, tracks[0], dst, log_lines)
         else:  # copy / fast remux fallback: zero transcoding cost
-            shutil.copyfile(src, dst)
+            shutil.copyfile(tracks[0], dst)
             log_lines.append("copy (no transcode)")
         db.execute(
             "UPDATE recordings SET status='done', output_path=?, finished_at=?, log=? WHERE id=?",
@@ -160,7 +251,6 @@ def render_job(db, job, out_dir: str) -> bool:
         db.log_event("error", "recording",
                      f"رندر ضبط ناموفق: {job['title']} — {exc}")
         return False
-
 
 def run_loop(db_path: str, out_dir: str, once: bool = False, poll: int = 20):
     db = DB(db_path)

@@ -1324,5 +1324,164 @@ class PortalTest(unittest.TestCase):
         self.assertIn("فعال نشده".encode("utf-8"), body)
 
 
+    # ---- Phase 3: integrated session recording (mux) ----
+
+    def test_galene_recording_name_parsing(self):
+        from portal.session_recordings import parse_galene_recording_name as parse
+        info = parse("2026-01-01T10:00:00.000-teacher.webm")
+        self.assertEqual(info["username"], "teacher")
+        self.assertEqual(info["started_at"].hour, 10)
+        info = parse("2026-01-01T10:05:00.000-teacher-01.mkv")
+        self.assertEqual((info["username"], info["counter"]), ("teacher", 1))
+        info = parse("2026-01-01T10:00:07.000-student-1.webm")
+        self.assertEqual(info["username"], "student-1")
+        info = parse("random-file.webm")
+        self.assertIsNone(info["started_at"])
+        info = parse("notes.txt")
+        self.assertEqual(info["username"], "")
+
+    def test_session_grouping_and_track_order(self):
+        from portal.session_recordings import group_session_files, order_tracks
+        base = "/tmp/rec"
+        paths = [
+            f"{base}/2026-01-01T10:00:00.000-teacher.webm",
+            f"{base}/2026-01-01T10:00:07.000-student.webm",
+            f"{base}/2026-01-01T10:05:00.000-teacher-01.webm",
+            f"{base}/2026-01-01T13:00:00.000-teacher.webm",
+        ]
+        sessions = group_session_files(paths, gap_minutes=15)
+        self.assertEqual([len(x) for x in sessions], [3, 1])
+        ordered = order_tracks(sessions[0], teacher_username="teacher")
+        self.assertEqual(ordered["primary"]["username"], "teacher")
+        self.assertEqual(ordered["primary"]["counter"], 0)
+        self.assertIsNotNone(ordered["screen"])
+        self.assertEqual(ordered["screen"]["counter"], 1)
+        self.assertEqual([m["username"] for m in ordered["students"]], ["student"])
+
+    def test_mux_command_structure(self):
+        from portal.session_recordings import build_mux_command, _file_meta
+        metas = [_file_meta(p) for p in [
+            "/r/2026-01-01T10:00:00.000-teacher.webm",
+            "/r/2026-01-01T10:00:07.000-student.webm"]]
+        probes = {m["path"]: {"has_video": True, "has_audio": True} for m in metas}
+        cmd = build_mux_command("/usr/bin/ffmpeg", primary=metas[0], screen=None,
+                                students=metas[1:], probes=probes, dst="/out/x.mp4")
+        joined = " ".join(cmd)
+        self.assertIn("amix=inputs=2", joined)
+        self.assertIn("overlay=x=0:y=540", joined)
+        self.assertIn("+faststart", cmd)
+        self.assertEqual(cmd[-1], "/out/x.mp4")
+
+    def _write_old_file(self, path, data=b"x"):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as fh:
+            fh.write(data)
+        old = datetime.now().timestamp() - 7200
+        os.utime(path, (old, old))
+
+    def test_scan_groups_sessions_in_mux_mode(self):
+        from portal.session_recordings import scan_recordings
+        cls = self.create_class()
+        root = os.path.join(self.tmp.name, "recordings")
+        group = cls["galene_group"]
+        p1 = os.path.join(root, group, "2026-01-01T10:00:00.000-teacher.webm")
+        p2 = os.path.join(root, group, "2026-01-01T10:00:07.000-student.webm")
+        p3 = os.path.join(root, group, "2026-01-01T10:05:00.000-teacher-01.webm")
+        p4 = os.path.join(root, group, "2026-01-02T10:00:00.000-teacher.webm")
+        for pth in (p1, p2, p3, p4):
+            self._write_old_file(pth)
+        self.db.set_setting("recording_render_mode", "mux")
+        result = scan_recordings(self.db, root, created_by=1)
+        self.assertEqual(result["jobs"], 2)
+        self.assertEqual(result["files"], 4)
+        jobs = self.db.conn.execute(
+            "SELECT * FROM recordings ORDER BY id").fetchall()
+        self.assertEqual(len(jobs), 2)
+        self.assertEqual(len(json.loads(jobs[0]["tracks_json"])), 3)
+        self.assertEqual(jobs[0]["class_id"], cls["id"])
+        self.assertEqual(jobs[0]["render_mode"], "mux")
+        # rescan is a no-op (files already queued via tracks_json dedupe)
+        self.assertEqual(scan_recordings(self.db, root, created_by=1)["jobs"], 0)
+        # copy mode: one job per file
+        root2 = os.path.join(self.tmp.name, "recordings2")
+        for name in ("2026-01-03T10:00:00.000-teacher.webm",
+                     "2026-01-03T10:00:05.000-student.webm"):
+            self._write_old_file(os.path.join(root2, group, name))
+        self.db.set_setting("recording_render_mode", "copy")
+        result2 = scan_recordings(self.db, root2, created_by=1)
+        self.assertEqual(result2["jobs"], 2)
+
+    def _fake_ffmpeg(self, dirname, fail_on_mux=False):
+        ff = os.path.join(dirname, "ffmpeg")
+        probe = os.path.join(dirname, "ffprobe")
+        argv_log = os.path.join(dirname, "argv.log")
+        lines = ["#!/bin/sh"]
+        if fail_on_mux:
+            lines.append('case "$*" in *amix*) exit 1;; esac')
+        lines.append("for last; do true; done")
+        lines.append("printf 'fake-mp4-data' > " + chr(34) + "$last" + chr(34))
+        lines.append("printf '%s' \"$*\" >> " + chr(34) + argv_log + chr(34))
+        lines.append("exit 0")
+        with open(ff, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(lines) + "\n")
+        with open(probe, "w", encoding="utf-8") as fh:
+            fh.write("#!/bin/sh\n")
+            fh.write("echo '{\"streams\":[{\"codec_type\":\"video\"},{\"codec_type\":\"audio\"}]}'\n")
+        os.chmod(ff, 0o755)
+        os.chmod(probe, 0o755)
+        import shutil as _shutil
+        real_which = _shutil.which
+        from unittest import mock as _mock
+        def fake_which(name, *a, **kw):
+            if name == "ffmpeg":
+                return ff
+            if name == "ffprobe":
+                return probe
+            return real_which(name, *a, **kw)
+        return _mock.patch("portal.recording_worker.shutil.which",
+                           side_effect=fake_which)
+
+    def test_mux_render_and_fallback_with_fake_ffmpeg(self):
+        cls = self.create_class()
+        root = os.path.join(self.tmp.name, "raw")
+        p_teacher = os.path.join(root, "2026-01-01T10:00:00.000-teacher.webm")
+        p_screen = os.path.join(root, "2026-01-01T10:05:00.000-teacher-01.webm")
+        p_student = os.path.join(root, "2026-01-01T10:00:07.000-student.webm")
+        for pth in (p_teacher, p_screen, p_student):
+            self._write_old_file(pth)
+        self.db.set_setting("recording_render_mode", "mux")
+        job_id = queue_recording(
+            self.db, title="جلسه تست", source_path=p_teacher,
+            tracks=[p_teacher, p_screen, p_student], class_id=cls["id"],
+            created_by=1, finished_at=datetime.now().astimezone())
+        out_dir = os.path.join(self.tmp.name, "out")
+        with self._fake_ffmpeg(self.tmp.name):
+            job = self.db.conn.execute(
+                "SELECT * FROM recordings WHERE id=?", (job_id,)).fetchone()
+            self.assertTrue(render_job(self.db, job, out_dir))
+        done = self.db.conn.execute(
+            "SELECT * FROM recordings WHERE id=?", (job_id,)).fetchone()
+        self.assertEqual(done["status"], "done")
+        self.assertTrue(done["output_path"].endswith(".mp4"))
+        self.assertTrue(os.path.isfile(done["output_path"]))
+        self.assertIn("mux یکپارچه", done["log"])
+        argv_log = open(os.path.join(self.tmp.name, "argv.log"), encoding="utf-8").read()
+        self.assertIn("amix=inputs=3", argv_log)
+        self.assertIn("overlay", argv_log)
+        # fallback: mux command fails -> primary transcode still produces MP4
+        job_id2 = queue_recording(
+            self.db, title="جلسه فال‌بک", source_path=p_teacher,
+            tracks=[p_teacher, p_student], class_id=cls["id"],
+            created_by=1, finished_at=datetime.now().astimezone())
+        with self._fake_ffmpeg(self.tmp.name, fail_on_mux=True):
+            job2 = self.db.conn.execute(
+                "SELECT * FROM recordings WHERE id=?", (job_id2,)).fetchone()
+            self.assertTrue(render_job(self.db, job2, out_dir))
+        done2 = self.db.conn.execute(
+            "SELECT * FROM recordings WHERE id=?", (job_id2,)).fetchone()
+        self.assertEqual(done2["status"], "done")
+        self.assertIn("بازگشت به تبدیل ترک اصلی", done2["log"])
+
+
 if __name__ == "__main__":
     unittest.main()
