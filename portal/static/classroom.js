@@ -1092,6 +1092,15 @@ function wbHandle(msg, privileged, sourceId) {
         wbRender();
         break;
     }
+    case 'erase': {
+        var eids = msg.ids || [], eseqs = msg.seqs || [];
+        wbStrokes = wbStrokes.filter(function (s) {
+            return !(eids.indexOf(s.id) >= 0 || (s.seq && eseqs.indexOf(s.seq) >= 0));
+        });
+        eids.forEach(function (id) { wbDead[id] = true; });
+        wbRender();
+        break;
+    }
     case 'laser':
         if (!own && typeof msg.x === 'number' && typeof msg.y === 'number') {
             wbLaserShow([msg.x, msg.y]);
@@ -1123,7 +1132,8 @@ function wbApplySnapshot(d) {
     if (!d || !d.changed) return;
     if (d.full) {
         wbStrokes = (d.strokes || []).map(function (s) {
-            return {seq: s.seq, color: s.color, width: s.width, points: s.points};
+            return {seq: s.seq, uid: s.uid || '', id: s.uid || ('srv-' + s.seq),
+                    color: s.color, width: s.width, erase: s.erase || 0, points: s.points};
         });
         wbFp = {};
         wbStrokes.forEach(function (s) {
@@ -1137,7 +1147,7 @@ function wbApplySnapshot(d) {
         (d.strokes || []).forEach(function (s) {
             var fp = wbFingerprint(s);
             if (fp && wbFp[fp]) return;
-            wbStrokes.push({seq: s.seq, color: s.color, width: s.width, points: s.points});
+            wbStrokes.push({seq: s.seq, uid: s.uid || '', id: s.uid || ('srv-' + s.seq), color: s.color, width: s.width, erase: s.erase || 0, points: s.points});
             if (fp) wbFp[fp] = true;
         });
     }
@@ -1294,6 +1304,58 @@ function wbZoomReset() {
     wbApplyZoom();
 }
 
+var wbLastErase = 0;
+
+function wbSegDist(px, py, a, b) {
+    var dx = b[0] - a[0], dy = b[1] - a[1];
+    var len2 = dx * dx + dy * dy;
+    var t = len2 ? Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / len2)) : 0;
+    return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));
+}
+
+function wbStrokeHit(s, x, y, radius) {
+    if (!s.points || !s.points.length) return false;
+    var pts = s.points.map(function (p) {
+        return [p[0] / 1000 * wbCanvas.width, p[1] / 1000 * wbCanvas.height];
+    });
+    var pad = radius + ((s.width || 3) / 2);
+    if (pts.length === 1) return Math.hypot(pts[0][0] - x, pts[0][1] - y) <= pad;
+    for (var i = 0; i < pts.length - 1; i++) {
+        if (wbSegDist(x, y, pts[i], pts[i + 1]) <= pad) return true;
+    }
+    return false;
+}
+
+function wbEraseAt(e) {
+    var now = Date.now();
+    if (now - wbLastErase < 40) return;
+    wbLastErase = now;
+    var rect = wbCanvas.getBoundingClientRect();
+    if (!rect.width) return;
+    var px = (e.clientX - rect.left) * (wbCanvas.width / rect.width);
+    var py = (e.clientY - rect.top) * (wbCanvas.height / rect.height);
+    var width = parseInt(($('brushSize') || {}).value || '4', 10);
+    var radius = Math.max(18, width * 3 + 10);
+    var hitIds = [], hitSeqs = [];
+    wbStrokes = wbStrokes.filter(function (s) {
+        if (wbStrokeHit(s, px, py, radius)) {
+            if (s.id) { hitIds.push(s.id); wbDead[s.id] = true; }
+            if (s.seq) hitSeqs.push(s.seq);
+            return false;
+        }
+        return true;
+    });
+    if (hitIds.length || hitSeqs.length) {
+        wbSend({t: 'erase', ids: hitIds, seqs: hitSeqs});
+        fetch('/api/classes/' + CLASS_ID + '/whiteboard/erase', {
+            method: 'POST', credentials: 'same-origin',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({seqs: hitSeqs, uids: hitIds}),
+        }).catch(function () { });
+        wbRender();
+    }
+}
+
 function wbInit() {
     wbCanvas = $('boardCanvas');
     wbHost = $('boardWrap');
@@ -1352,8 +1414,9 @@ function wbInit() {
             if (ids.length > 1) return;
             var p = wbPos(e);
             if (wbTool === 'laser') { wbLaserShow(p); wbLaserSend(p); return; }
-            if (wbTool !== 'pen' && wbTool !== 'erase') return;
-            var isErase = wbTool === 'erase';
+            if (wbTool === 'erase') { wbEraseAt(e); return; }
+            if (wbTool !== 'pen') return;
+            var isErase = false;
             var width = parseInt(($('brushSize') || {}).value || '4', 10);
             wbDrawing = {id: wbUid(),
                          color: isErase ? '#000000' : (($('brushColor') || {}).value || '#facc15'),
@@ -1382,6 +1445,10 @@ function wbInit() {
             if (wbTool === 'laser') {
                 wbLaserShow(p);
                 if (e.buttons) wbLaserSend(p);
+                return;
+            }
+            if (wbTool === 'erase') {
+                if (e.buttons) wbEraseAt(e);
                 return;
             }
             if (!wbDrawing) return;
@@ -1474,6 +1541,35 @@ function wbInit() {
                     wbBgVersion = -1;
                     return wbLoadSnapshot();
                 }).then(function () { wbSend({t: 'bg'}); });
+            });
+        }
+
+        var upInput = $('boardUpload'), upBtn = $('boardUploadBtn');
+        if (upInput && upBtn) {
+            upBtn.addEventListener('click', function () {
+                var file = upInput.files && upInput.files[0];
+                if (!file) { window.alert('ابتدا یک فایل (PDF، تصویر یا فیلم) انتخاب کنید'); return; }
+                upBtn.disabled = true;
+                var fd = new FormData();
+                fd.append('file', file);
+                fetch('/api/classes/' + CLASS_ID + '/whiteboard/upload', {
+                    method: 'POST', credentials: 'same-origin', body: fd,
+                }).then(function (r) { return r.json(); }).then(function (d) {
+                    upBtn.disabled = false;
+                    if (!d || !d.ok) { window.alert('بارگذاری فایل انجام نشد'); return; }
+                    if (bgSel) {
+                        var opt = document.createElement('option');
+                        opt.value = d.book_id;
+                        opt.textContent = d.title;
+                        bgSel.appendChild(opt);
+                        bgSel.value = d.book_id;
+                    }
+                    wbBgVersion = -1;
+                    wbLoadSnapshot().then(function () { wbSend({t: 'bg'}); });
+                }).catch(function () {
+                    upBtn.disabled = false;
+                    window.alert('خطا در بارگذاری فایل');
+                });
             });
         }
     }

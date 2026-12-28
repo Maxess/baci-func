@@ -149,9 +149,15 @@ CREATE TABLE IF NOT EXISTS whiteboard_strokes (
     color TEXT NOT NULL DEFAULT '#dc2626',
     width INTEGER NOT NULL DEFAULT 3,
     erase INTEGER NOT NULL DEFAULT 0,
+    uid TEXT NOT NULL DEFAULT '',
+    hidden INTEGER NOT NULL DEFAULT 0,
     points_json TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS idx_wb_strokes_class ON whiteboard_strokes(class_id, seq);
+CREATE TABLE IF NOT EXISTS whiteboard_tombstones (
+    uid TEXT PRIMARY KEY,
+    class_id INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS recordings (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     class_id INTEGER REFERENCES classes(id),
@@ -357,6 +363,9 @@ class DB:
         if "erase" not in cols("whiteboard_strokes"):
             self._main_conn.execute(
                 "ALTER TABLE whiteboard_strokes ADD COLUMN erase INTEGER NOT NULL DEFAULT 0")
+        for _col, _ddl in (("uid", "TEXT NOT NULL DEFAULT ''"), ("hidden", "INTEGER NOT NULL DEFAULT 0")):
+            if _col not in cols("whiteboard_strokes"):
+                self._main_conn.execute(f"ALTER TABLE whiteboard_strokes ADD COLUMN {_col} {_ddl}")
         if "presence_seconds" not in cols("attendance"):
             self._main_conn.execute(
                 "ALTER TABLE attendance ADD COLUMN presence_seconds INTEGER NOT NULL DEFAULT 0")

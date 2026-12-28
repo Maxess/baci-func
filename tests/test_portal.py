@@ -285,6 +285,72 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(delta["strokes"][0]["seq"], second_seq)
         self.assertEqual(delta["strokes"][0]["points"], [[400, 400], [500, 500]])
 
+    def test_board_erase_upload_and_student_views(self):
+        cls = self.create_class()
+        student = self.db.get_user_by_username("student")
+        self.db.execute("INSERT OR IGNORE INTO class_members(class_id,user_id) VALUES(?,?)",
+                        (cls["id"], student["id"]))
+        teacher = Client(self.port)
+        teacher.login("teacher", "teacher123")
+        student_c = Client(self.port)
+        student_c.login("student", "student123")
+
+        # teacher draws a stroke, then erases it stroke-by-stroke
+        status, _h, body = teacher.request(
+            "POST", f"/api/classes/{cls['id']}/whiteboard/stroke",
+            json.dumps({"id": "t-erase-1", "color": "#dc2626", "width": 3,
+                        "points": [[10, 10], [200, 150]]}).encode(),
+            {"Content-Type": "application/json"})
+        self.assertEqual(status, 200)
+        seq = json.loads(body)["seq"]
+        status, _h, body = teacher.request(
+            "POST", f"/api/classes/{cls['id']}/whiteboard/erase",
+            json.dumps({"seqs": [seq], "uids": ["t-erase-1"]}).encode(),
+            {"Content-Type": "application/json"})
+        self.assertEqual(status, 200)
+        status, _h, body = student_c.request("GET", f"/api/classes/{cls['id']}/whiteboard")
+        self.assertEqual(json.loads(body)["strokes"], [])
+        # tombstone: the same uid cannot resurrect the erased stroke
+        teacher.request(
+            "POST", f"/api/classes/{cls['id']}/whiteboard/stroke",
+            json.dumps({"id": "t-erase-1", "color": "#dc2626", "width": 3,
+                        "points": [[10, 10], [200, 150]]}).encode(),
+            {"Content-Type": "application/json"})
+        status, _h, body = student_c.request("GET", f"/api/classes/{cls['id']}/whiteboard")
+        self.assertEqual(json.loads(body)["strokes"], [])
+
+        # direct file upload onto the board (image) sets the background
+        png = b"\x89PNG\r\n\x1a\n" + b"0" * 64
+        body, ctype = build_multipart({}, {"file": ("chart.png", png, "image/png")})
+        status, _h, body = teacher.request(
+            "POST", f"/api/classes/{cls['id']}/whiteboard/upload", body,
+            {"Content-Type": ctype})
+        self.assertEqual(status, 200)
+        up = json.loads(body)
+        self.assertTrue(up["ok"])
+        status, _h, body = teacher.request("GET", f"/api/classes/{cls['id']}/whiteboard")
+        self.assertIn(f"/files/books/{up['book_id']}", json.loads(body)["background_html"])
+
+        # student views: no reports, no details detour
+        status, _h, _b = student_c.request("GET", "/reports")
+        self.assertIn(status, (302, 403))
+        status, headers, _b = student_c.request("GET", f"/classes/{cls['id']}")
+        self.assertEqual(status, 302)
+        self.assertIn(f"/classroom/{cls['id']}",
+                      headers.get("Location") or headers.get("location") or "")
+        status, _h, body = student_c.request("GET", "/dashboard")
+        self.assertNotIn("جزئیات", body.decode("utf-8"))
+
+        # login page has no demo-accounts hint; landing is emoji-free
+        anon = Client(self.port)
+        status, _h, body = anon.request("GET", "/login")
+        self.assertNotIn("حساب‌های نمونه", body.decode("utf-8"))
+        status, _h, body = anon.request("GET", "/")
+        text = body.decode("utf-8")
+        self.assertIn("landing-hero", text)
+        for emoji in ("🎥", "📚", "✅", "⏱"):
+            self.assertNotIn(emoji, text)
+
     def test_file_streaming_range_and_concurrency(self):
         # --- Range streaming: only the requested slice is sent
         payload = bytes(range(256)) * 40  # ~10 KB patterned file
@@ -454,6 +520,11 @@ class PortalTest(unittest.TestCase):
         cls = self.create_class()
         teacher = Client(self.port)
         teacher.login("teacher", "teacher123")
+        # teacher first picks a period (selection screen), which starts it
+        status, _h, _b = teacher.request(
+            "POST", f"/api/classes/{cls['id']}/activate",
+            json.dumps({"period": 1}).encode(), {"Content-Type": "application/json"})
+        self.assertEqual(status, 200)
         status, _h, body = teacher.request("GET", f"/classroom/{cls['id']}")
         self.assertEqual(status, 200)
         html = body.decode("utf-8")
@@ -473,6 +544,11 @@ class PortalTest(unittest.TestCase):
         cls = self.create_class()
         teacher = Client(self.port)
         teacher.login("teacher", "teacher123")
+        # teacher first picks a period (selection screen), which starts it
+        status, _h, _b = teacher.request(
+            "POST", f"/api/classes/{cls['id']}/activate",
+            json.dumps({"period": 1}).encode(), {"Content-Type": "application/json"})
+        self.assertEqual(status, 200)
         status, _h, body = teacher.request("GET", f"/classroom/{cls['id']}")
         self.assertEqual(status, 200)
         html = body.decode("utf-8")
@@ -604,17 +680,30 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertFalse(json.loads(body.decode("utf-8"))["live"])
 
-        # Re-entering the classroom as the teacher starts the class again
-        # automatically with the chosen period (no separate start button).
+        # Entering the classroom as teacher asks for the period first;
+        # nothing starts until the teacher picks one (no start button).
         status, _h, body = teacher_c.request("GET", f"/classroom/{cls['id']}")
         self.assertEqual(status, 200)
-        self.assertIn(b"periodSelect", body)
+        self.assertIn(b"enterClassBtn", body)
         row = self.db.conn.execute(
             "SELECT * FROM classes WHERE id=?", (cls["id"],)).fetchone()
-        self.assertTrue(row["live_by"])
+        self.assertFalse(row["live_by"])
+        status, _h, _b = student_c.request(
+            "POST", f"/api/classes/{cls['id']}/galene-token", b"")
+        self.assertEqual(status, 403)
+        # picking period 2 starts exactly that period on entry
+        status, _h, body = teacher_c.request(
+            "POST", f"/api/classes/{cls['id']}/activate",
+            json.dumps({"period": 2}).encode(), {"Content-Type": "application/json"})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["period"], 2)
         status, _h, _b = student_c.request(
             "POST", f"/api/classes/{cls['id']}/galene-token", b"")
         self.assertEqual(status, 200)
+        status, _h, body = teacher_c.request("GET", f"/classroom/{cls['id']}")
+        self.assertIn(b"boardToolbar", body)
+        self.assertNotIn(b"btnStartPeriod", body)
+        self.assertNotIn(b"btnEndClass", body)
 
     def test_sync_api_token_and_baci_fields(self):
         cls = self.create_class()

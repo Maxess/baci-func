@@ -149,12 +149,12 @@ def stroke_rows(db, class_id, since_seq=None):
     """Whiteboard strokes as dicts, optionally only those after since_seq."""
     if since_seq is None:
         rows = db.conn.execute(
-            "SELECT seq,color,width,erase,points_json FROM whiteboard_strokes "
-            "WHERE class_id=? ORDER BY seq", (class_id,)).fetchall()
+            "SELECT seq,color,width,erase,uid,points_json FROM whiteboard_strokes "
+            "WHERE class_id=? AND hidden=0 ORDER BY seq", (class_id,)).fetchall()
     else:
         rows = db.conn.execute(
-            "SELECT seq,color,width,erase,points_json FROM whiteboard_strokes "
-            "WHERE class_id=? AND seq>? ORDER BY seq", (class_id, int(since_seq))).fetchall()
+            "SELECT seq,color,width,erase,uid,points_json FROM whiteboard_strokes "
+            "WHERE class_id=? AND hidden=0 AND seq>? ORDER BY seq", (class_id, int(since_seq))).fetchall()
     out = []
     for r in rows:
         try:
@@ -162,7 +162,7 @@ def stroke_rows(db, class_id, since_seq=None):
         except Exception:
             points = []
         out.append({"seq": r["seq"], "color": r["color"], "width": r["width"],
-                    "erase": r["erase"], "points": points})
+                    "erase": r["erase"], "uid": r["uid"], "points": points})
     return out
 
 
@@ -667,7 +667,7 @@ def layout(db, user, title, content, settings=None, extra_head=""):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)} | {school}</title>
-<link rel="stylesheet" href="/static/style.css?v=7">
+<link rel="stylesheet" href="/static/style.css?v=8">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
 <style>:root{{--primary:{esc(primary)};--accent:{esc(accent)}}}</style>
 {extra_head}
@@ -705,21 +705,45 @@ def flash(query) -> str:
 
 def landing_page(db):
     s = db.get_settings()
+
+    def _ic(paths, size=26):
+        return ('<svg width="%d" height="%d" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+                'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">%s</svg>'
+                % (size, size, paths))
+
+    features = [
+        ('<polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/>',
+         "کلاس آنلاین زنده", "صدا، تصویر، اشتراک صفحه و گفت‌وگو برای هر کلاس، بدون نیاز به نرم‌افزار اضافه."),
+        ('<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>',
+         "تخته تعاملی", "قلم، پاک‌کن و اشاره‌گر لیزری روی کتاب و فایل درسی؛ مناسب موبایل و تبلت."),
+        ('<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>',
+         "بانک کتاب و فایل", "کتاب‌های درسی PDF، فیلم و تصویر برای تدریس روی تخته و مطالعه دانش‌آموزان."),
+        ('<path d="M22 11.1V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>',
+         "حضور و غیاب لحظه‌ای", "حضور دانش‌آموزان به‌صورت خودکار ثبت می‌شود؛ غایب‌ها همان لحظه مشخص‌اند."),
+        ('<path d="M5 20v-7M11 20V5M17 20v-10"/><path d="M3 20h18"/>',
+         "گزارش‌های دقیق", "مدت حضور هر دانش‌آموز به دقیقه و درصد، برای هر جلسه و هر کلاس."),
+        ('<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 13.5"/>',
+         "ضبط و آرشیو کلاس", "فیلم کلاس‌ها ضبط و پس از رندر در صف، برای مرور دوباره در دسترس قرار می‌گیرد."),
+    ]
+    feature_cards = "".join(
+        f'<div class="card feature-card"><span class="feature-ic">{_ic(p)}</span><h3>{esc(t)}</h3><p>{esc(d)}</p></div>'
+        for p, t, d in features)
     content = f"""
-    <div class="hero">
+    <div class="landing-hero">
+      <span class="hero-chip">پورتال آموزش آنلاین مدرسه</span>
       <h1>{esc(s.get("school_name"))} — {esc(s.get("school_subtitle"))}</h1>
       <p>{esc(s.get("welcome_text"))}</p>
-      <p><a class="btn" style="background:#fff;color:var(--primary)" href="/login">ورود به پورتال</a></p>
+      <div class="hero-actions">
+        <a class="btn" href="/login">ورود به پورتال</a>
+        <a class="btn btn-ghost" href="/login">ورود دانش‌آموزان و دبیران</a>
+      </div>
     </div>
-    <div class="grid">
-      <div class="stat"><b>🎥</b><span>کلاس آنلاین با Galene، تخته تعاملی و ارائه کتاب درسی</span></div>
-      <div class="stat"><b>📚</b><span>بانک کتاب درسی (PDF، فیلم و عکس) برای تدریس روی تخته</span></div>
-      <div class="stat"><b>✅</b><span>حضور و غیاب لحظه‌ای و گزارش‌گیری</span></div>
-      <div class="stat"><b>⏱️</b><span>رندر ضبط کلاس با تأخیر تنظیم‌شده، خارج از ساعت کلاس</span></div>
-    </div>
-    <div class="card"><h2>نحوه ورود</h2>
-      <p>مدیر، دبیر یا دانش‌آموز با نام کاربری مدرسه وارد شوید. صفحه داشبورد بر اساس نقش شما
-      (مدیر / دبیر / دانش‌آموز) کلاس‌ها و ابزارهای مربوط را نشان می‌دهد.</p>
+    <div class="grid" style="margin:18px 0">{feature_cards}</div>
+    <h2 style="margin:26px 0 12px">شروع کار در سه گام</h2>
+    <div class="steps">
+      <div class="step-box"><span class="step-num">۱</span><div><b>ورود با حساب مدرسه</b><p>مدیر، دبیر یا دانش‌آموز با نام کاربری مدرسه وارد پورتال می‌شود.</p></div></div>
+      <div class="step-box"><span class="step-num">۲</span><div><b>انتخاب کلاس و زنگ</b><p>دبیر زنگ موردنظر را انتخاب می‌کند و کلاس همان زنگ شروع به کار می‌کند.</p></div></div>
+      <div class="step-box"><span class="step-num">۳</span><div><b>تدریس و پیگیری</b><p>تدریس روی تخته تعاملی، حضور و غیاب خودکار و گزارش کامل جلسه.</p></div></div>
     </div>"""
     return layout(db, None, "پورتال مدرسه", content, s)
 
@@ -735,8 +759,6 @@ def login_page(db, query):
         <label>رمز عبور</label><input name="password" type="password" required>
         <p><button class="btn" style="width:100%">ورود</button></p>
       </form>
-      <p class="muted">حساب‌های نمونه اولیه: admin / teacher / student
-      (رمزها در README آمده‌اند — در نصب واقعی حتماً تغییر دهید)</p>
     </div></div>"""
     return layout(db, None, "ورود", content, s)
 
@@ -755,9 +777,10 @@ def dashboard_page(db, user):
     cards = ""
     for cls in classes[:6]:
         cards += (f'<div class="card class-card"><h3>{esc(cls["title"])}</h3>'
-                  f'<p class="muted">{esc(cls["subject"])} · {esc(cls["grade"])} · {esc(cls["schedule_text"])}</p>'
-                  f'<div class="flex"><a class="btn small" href="/classroom/{cls["id"]}">ورود به کلاس</a>'
-                  f'<a class="btn small secondary" href="/classes/{cls["id"]}">جزئیات</a></div></div>')
+                  f'<p class="muted">{esc(cls["subject"])} · {esc(cls["grade"])}</p>'
+                  '<div class="flex">' + f'<a class="btn small" href="/classroom/{cls["id"]}">ورود به کلاس</a>'
+                  + ('' if user["role"] == "student" else f'<a class="btn small secondary" href="/classes/{cls["id"]}">جزئیات</a>')
+                  + '</div></div>')
     content = f"""
     <h1>{esc(role_titles.get(user["role"], "داشبورد"))}</h1>
     <p class="muted">سلام {esc(user["full_name"] or user["username"])} عزیز! {esc(s.get("term_name",""))}</p>
@@ -940,9 +963,9 @@ def classes_page(db, user, query):
         teacher_name = (teacher["full_name"] if teacher else "—")
         cards += f"""<div class="card class-card"><h3>{esc(cls["title"])}</h3>
           <p class="muted">{esc(cls["subject"])} · پایه {esc(cls["grade"])} · دبیر: {esc(teacher_name)}<br>
-          {esc(cls["schedule_text"])} · گروه گالنه: <code dir="ltr">{esc(cls["galene_group"] or cls["slug"])}</code></p>
+          گروه گالنه: <code dir="ltr">{esc(cls["galene_group"] or cls["slug"])}</code></p>
           <div class="flex"><a class="btn small" href="/classroom/{cls["id"]}">ورود به کلاس</a>
-          <a class="btn small secondary" href="/classes/{cls["id"]}">مدیریت کلاس</a></div></div>"""
+          {'' if user["role"] == "student" else f'<a class="btn small secondary" href="/classes/{cls["id"]}">مدیریت کلاس</a>'}</div></div>"""
     create_form = ""
     if user["role"] in ("admin", "teacher"):
         teacher_opts = "".join(
@@ -1036,8 +1059,7 @@ def class_detail_page(db, user, cls, query):
     content = f"""
     <h1>{esc(cls["title"])}</h1>{flash(query)}
     <div class="card">
-      <p class="muted">{esc(cls["subject"])} · پایه {esc(cls["grade"])} · دبیر: {esc((teacher["full_name"] if teacher else "—") or "")}
-      · {esc(cls["schedule_text"])}</p>
+      <p class="muted">{esc(cls["subject"])} · پایه {esc(cls["grade"])} · دبیر: {esc((teacher["full_name"] if teacher else "—") or "")}</p>
       <p>{esc(cls["description"])}</p>
       <div class="flex">
         <a class="btn" href="/classroom/{cls['id']}">{portal_icon("/classes")} ورود به کلاس زنده</a>
@@ -1076,9 +1098,6 @@ def classroom_page(db, user, cls):
     """
     s = db.get_settings()
     cls = refresh_class_live(db, cls)
-    if can_manage_class(user, cls) and not class_is_live(cls) and not cls["live_by"]:
-        activate_class(db, cls, user)
-        cls = get_class(db, cls["id"])
     lesson_now = current_lesson(db, cls)
     live_now = class_is_live(cls)
     ensure_whiteboard(db, cls["id"])
@@ -1098,6 +1117,8 @@ def classroom_page(db, user, cls):
             <div class="board-book-row">
               <select id="backgroundBook" style="max-width:320px">{book_opts}</select>
               <button class="btn small" id="setBackground" type="button">قرار دادن روی تخته</button>
+              <input type="file" id="boardUpload" accept=".pdf,image/*,video/*" style="max-width:220px">
+              <button class="btn small secondary" id="boardUploadBtn" type="button">بارگذاری فایل روی تخته</button>
             </div>"""
         toolbar_html = ""
         if can_draw:
@@ -1152,7 +1173,7 @@ def classroom_page(db, user, cls):
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="10">
 <title>{esc(cls["title"])} | در انتظار شروع کلاس</title>
-<link rel="stylesheet" href="/static/style.css?v=7">
+<link rel="stylesheet" href="/static/style.css?v=8">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1163,6 +1184,60 @@ def classroom_page(db, user, cls):
   <p class="muted">به‌محض فعال‌سازی دبیر، کلاس به‌صورت خودکار برای شما بارگذاری می‌شود.</p>
   <p><a class="btn secondary" href="/classes/{cls['id']}">بازگشت به صفحه کلاس</a></p>
 </div>
+</body></html>"""
+    if can_manage_class(user, cls) and not live_now:
+        _bells_map = {per: (s_, e_) for per, s_, e_ in _parse_bells(s.get("sync_bells", ""))}
+        _today_name = FA_WEEKDAYS.get(datetime.now().astimezone().weekday(), "")
+        _entries = [r for r in _class_schedules(cls) if str(r.get("day") or "") == _today_name]
+        _entries.sort(key=lambda r: int(r.get("period") or 0))
+        _sel_per = int(lesson_now.get("period") or 0) if lesson_now else 0
+        if not _sel_per and _entries:
+            _sel_per = int(_entries[0].get("period") or 0)
+        if not _sel_per:
+            _sel_per = 1
+        _cards = ""
+        for _per in ([int(r.get("period") or 0) for r in _entries] or [1, 2, 3, 4]):
+            _entry = next((r for r in _entries if int(r.get("period") or 0) == _per), {})
+            _bell = _bells_map.get(_per)
+            _tname = _entry.get("teacher_name") or ""
+            if _entry.get("teacher_id"):
+                _tu = db.get_user(_entry["teacher_id"])
+                if _tu:
+                    _tname = _tu["full_name"] or _tname
+            _badge = ""
+            if lesson_now and int(lesson_now.get("period") or 0) == _per:
+                _badge = ('<span class="badge on">زنگ جاری</span>' if lesson_now.get("state") == "now"
+                          else '<span class="badge wait">زنگ بعدی</span>')
+            _when = f'<span dir="ltr">{_bell[0]} تا {_bell[1]}</span>' if _bell else ""
+            _cards += (f'<label class="period-card{" selected" if _per == _sel_per else ""}">'
+                       f'<input type="radio" name="period" value="{_per}"{" checked" if _per == _sel_per else ""}>'
+                       f'<span class="pc-main">زنگ {_per} — {esc(_entry.get("subject") or "کلاس")}'
+                       + (f' — {esc(_tname)}' if _tname else "") + '</span>'
+                       f'<span class="pc-side">{_when}{_badge}</span></label>')
+        return f"""<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>انتخاب زنگ | {esc(cls["title"])}</title>
+<link rel="stylesheet" href="/static/style.css?v=8">
+<style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
+</head>
+<body class="waiting-page">
+<div class="waiting-card wide">
+  <h1>{esc(cls["title"])}</h1>
+  <p class="muted">زنگ موردنظر را انتخاب کنید؛ با ورود، همان زنگ برای دانش‌آموزان شروع می‌شود.</p>
+  <div class="period-list">{_cards}</div>
+  <p><button class="btn" id="enterClassBtn" type="button">ورود و شروع زنگ</button></p>
+  <p><a class="btn secondary" href="/classes/{cls['id']}">بازگشت به صفحه کلاس</a></p>
+</div>
+<script>
+(function(){{var b=document.getElementById('enterClassBtn');
+document.querySelectorAll('input[name="period"]').forEach(function(r){{r.addEventListener('change',function(){{document.querySelectorAll('.period-card').forEach(function(c){{c.classList.remove('selected');}});var card=r.closest('.period-card');if(card)card.classList.add('selected');}});}});
+b.addEventListener('click',function(){{var sel=document.querySelector('input[name="period"]:checked');
+var p=sel?parseInt(sel.value,10)||0:0; b.disabled=true;
+fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-origin',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{period:p}})}})
+.then(function(){{location.href='/classroom/{cls['id']}';}}).catch(function(){{location.reload();}});}});}})();
+</script>
 </body></html>"""
     users_svg = ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" '
                  'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
@@ -1214,11 +1289,7 @@ def classroom_page(db, user, cls):
                     f' <b>({esc(state_txt)})</b></span>')
         actions = ""
         if can_manage_class(user, cls):
-            actions = (period_select
-                       + ('<span class="live-badge">کلاس فعال است</span>'
-                          '<button class="btn small danger" id="btnEndClass" type="button">اتمام کلاس برای همه</button>'
-                          if live_now else
-                          '<button class="btn small" id="btnStartPeriod" type="button">شروع این زنگ</button>'))
+            actions = period_select + ('<span class="live-badge">کلاس فعال است</span>' if live_now else '')
         lesson_bar = f'<div class="lesson-bar" id="lessonBar">{chip}{actions}</div>'
     body = f"""
     <div class="classroom-shell">
@@ -1282,14 +1353,14 @@ def classroom_page(db, user, cls):
       </div>
     </div>"""
     scripts = ('<script src="/static/galene-protocol.js?v=1"></script>'
-               '<script src="/static/classroom.js?v=11" defer></script>'
+               '<script src="/static/classroom.js?v=12" defer></script>'
                '<script src="/static/app.js?v=5" defer></script>')
     return f"""<!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(cls["title"])} | کلاس زنده — {esc(s.get("school_name") or "مدرسه")}</title>
-<link rel="stylesheet" href="/static/style.css?v=7">
+<link rel="stylesheet" href="/static/style.css?v=8">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 {extra}
@@ -1949,6 +2020,8 @@ class Handler(BaseHTTPRequestHandler):
             cls = get_class(db, int(m.group(1)))
             if not can_enter_class(user, cls):
                 return self.forbidden()
+            if user["role"] == "student":
+                return self.redirect(f"/classroom/{cls['id']}")
             return self.send_html(class_detail_page(db, user, cls, query))
 
         m = re.match(r"^/classroom/(\d+)$", path)
@@ -2675,14 +2748,18 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception:
                     continue
             _maxw = 48 if stroke.get("erase") else 12
+            _uid = str(stroke.get("id") or "")[:80]
             clean = {"color": str(stroke.get("color", "#dc2626"))[:16],
                      "width": max(1, min(_maxw, int(stroke.get("width", 3)))),
                      "erase": 1 if stroke.get("erase") else 0,
                      "points": clean_points}
             ensure_whiteboard(db, cls["id"])
+            _hidden = 0
+            if _uid and db.conn.execute("SELECT 1 FROM whiteboard_tombstones WHERE uid=?", (_uid,)).fetchone():
+                _hidden = 1
             cur = db.execute(
-                "INSERT INTO whiteboard_strokes(class_id,color,width,erase,points_json) VALUES(?,?,?,?,?)",
-                (cls["id"], clean["color"], clean["width"], clean["erase"], json.dumps(clean["points"])))
+                "INSERT INTO whiteboard_strokes(class_id,color,width,erase,uid,hidden,points_json) VALUES(?,?,?,?,?,?,?)",
+                (cls["id"], clean["color"], clean["width"], clean["erase"], _uid, _hidden, json.dumps(clean["points"])))
             seq = cur.lastrowid
             count = db.conn.execute(
                 "SELECT COUNT(*) c FROM whiteboard_strokes WHERE class_id=?",
@@ -2712,6 +2789,76 @@ class Handler(BaseHTTPRequestHandler):
                        "updated_at=?, updated_by=? WHERE class_id=?",
                        (now_iso(), user["id"], cls["id"]))
             return self.send_json({"ok": True})
+
+        m = re.match(r"^/api/classes/(\d+)/whiteboard/erase$", path)
+        if m:
+            settings = db.get_settings()
+            cls = get_class(db, int(m.group(1)))
+            can_draw = can_manage_class(user, cls) or (settings.get("allow_student_draw") == "1")
+            if not can_enter_class(user, cls) or not can_draw:
+                return self.send_json({"error": "forbidden"}, 403)
+            try:
+                payload = json.loads(self.read_body().decode("utf-8") or "{}")
+            except Exception:
+                payload = {}
+            seqs, uids = [], []
+            for x in (payload.get("seqs") or [])[:500]:
+                try:
+                    seqs.append(int(x))
+                except Exception:
+                    continue
+            for x in (payload.get("uids") or [])[:500]:
+                uids.append(str(x)[:80])
+            erased = 0
+            if seqs:
+                erased += db.execute(
+                    "UPDATE whiteboard_strokes SET hidden=1 WHERE class_id=? AND seq IN (%s)" % ",".join("?" * len(seqs)),
+                    (cls["id"], *seqs)).rowcount
+            if uids:
+                erased += db.execute(
+                    "UPDATE whiteboard_strokes SET hidden=1 WHERE class_id=? AND uid IN (%s)" % ",".join("?" * len(uids)),
+                    (cls["id"], *uids)).rowcount
+                for _u in uids:
+                    if _u:
+                        db.execute("INSERT OR IGNORE INTO whiteboard_tombstones(uid,class_id) VALUES(?,?)", (_u, cls["id"]))
+            if erased:
+                ensure_whiteboard(db, cls["id"])
+                db.execute("UPDATE whiteboards SET stroke_gen=stroke_gen+1, updated_at=?, updated_by=? WHERE class_id=?",
+                           (now_iso(), user["id"], cls["id"]))
+            return self.send_json({"ok": True, "erased": erased})
+
+        m = re.match(r"^/api/classes/(\d+)/whiteboard/upload$", path)
+        if m:
+            cls = get_class(db, int(m.group(1)))
+            if not cls or not can_manage_class(user, cls):
+                return self.send_json({"error": "forbidden"}, 403)
+            body = self.read_body()
+            _fields, files = parse_multipart(body, self.headers.get("Content-Type", ""))
+            f = files.get("file") or files.get("board_file")
+            if not f or not f["data"]:
+                return self.send_json({"error": "no file"}, 400)
+            kind = kind_for_filename(f["filename"])
+            if kind is None:
+                return self.send_json({"error": "bad type"}, 400)
+            max_bytes = int(db.get_settings().get("max_upload_mb") or 200) * 1024 * 1024
+            if len(f["data"]) > max_bytes:
+                return self.send_json({"error": "too large"}, 400)
+            os.makedirs(UPLOADS_DIR, exist_ok=True)
+            ext = os.path.splitext(f["filename"].lower())[1]
+            stored = f"{secrets.token_hex(12)}{ext}"
+            with open(os.path.join(UPLOADS_DIR, stored), "wb") as fh:
+                fh.write(f["data"])
+            cur = db.execute(
+                "INSERT INTO books(title,subject,grade,author,description,kind,original_name,stored_name,size,class_id,uploaded_by,created_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                (f["filename"], cls["subject"], cls["grade"], "", "", kind, f["filename"],
+                 stored, len(f["data"]), cls["id"], user["id"], now_iso()))
+            book_id = cur.lastrowid
+            ensure_whiteboard(db, cls["id"])
+            db.execute("UPDATE whiteboards SET background_book_id=?, background_version=background_version+1, "
+                       "updated_at=?, updated_by=? WHERE class_id=?",
+                       (book_id, now_iso(), user["id"], cls["id"]))
+            return self.send_json({"ok": True, "book_id": book_id, "title": f["filename"], "kind": kind})
 
         m = re.match(r"^/api/classes/(\d+)/whiteboard/background$", path)
         if m:
