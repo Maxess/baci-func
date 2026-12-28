@@ -68,16 +68,16 @@ Danger Zone ← Change visibility ← Public):
 
 ```bash
 curl -L -o /tmp/school-portal.tar.gz \
-  https://raw.githubusercontent.com/Maxess/baci-func/arena/17da2057-baci-func/school-portal.tar.gz
+  https://raw.githubusercontent.com/Maxess/baci-func/arena/7dbccf56-baci-func/school-portal.tar.gz
 curl -L -o /tmp/install.sh \
-  https://raw.githubusercontent.com/Maxess/baci-func/arena/17da2057-baci-func/install.sh
+  https://raw.githubusercontent.com/Maxess/baci-func/arena/7dbccf56-baci-func/install.sh
 sudo sh /tmp/install.sh \
   --portal-domain class.example.ir \
   --meet-domain media.example.ir
 ```
 
 (معادل فشرده‌ی کل برنچ با codeload هم ممکن است:
-`https://codeload.github.com/Maxess/baci-func/tar.gz/refs/heads/arena/17da2057-baci-func`)
+`https://codeload.github.com/Maxess/baci-func/tar.gz/refs/heads/arena/7dbccf56-baci-func`)
 
 **ب) ریپو Private می‌ماند** — در مرورگر (با ورود به گیت‌هاب خودتان) هر دو فایل
 `school-portal.tar.gz` و `install.sh` را از ریشه‌ی ریپو دانلود کنید و از
@@ -94,18 +94,21 @@ sudo sh install.sh \
 
 `install.sh` بسته را extract می‌کند و نصب‌کننده‌ی `deploy/install.sh` را اجرا می‌کند.
 روش clone هم به قوت خود باقی است
-(`git clone -b arena/17da2057-baci-func https://github.com/Maxess/baci-func.git`
+(`git clone -b arena/7dbccf56-baci-func https://github.com/Maxess/baci-func.git`
 سپس همان دستور نصب بالا)؛ بسته‌ی tar.gz اسنپ‌شات همین درخت کد است — بعد از
 هر تغییر کد، قبل از کامیت باید دوباره ساخته شود:
 
 ```bash
-rm -rf /tmp/pkgbuild && mkdir -p /tmp/pkgbuild/school-portal
-tar -C . -cf - --exclude=.git --exclude='./data' --exclude='./school-portal.tar.gz' \
-  --exclude='__pycache__' --exclude='*.pyc' --exclude='./galene/groups/*.json' . \
-  | tar -C /tmp/pkgbuild/school-portal -xf -
-tar --sort=name --mtime='2026-12-26 00:00:00 UTC' --owner=0 --group=0 --numeric-owner \
-  -cf - -C /tmp/pkgbuild school-portal | gzip -n -9 > school-portal.tar.gz
+sh tools/build_package.sh
 ```
+
+اسکریپت `tools/build_package.sh` بسته را **بایت‌به‌بایت قابل‌بازتولید**
+می‌سازد (همان خروجی روی هر ماشین). در CI (`.github/workflows/ci.yml`) هم
+همین اسکریپت اجرا می‌شود: تست‌های پورتال (پایتون ۳٫۱۱ و ۳٫۱۲)، بیلد و تست
+Galene، و **چک drift** که مطمئن شود tarball کامیت‌شده با کد هم‌گام است؛
+خروجی هر اجرا به‌صورت artifact در دسترس است و روی تگ‌های `v*` به‌عنوان
+release asset منتشر می‌شود. اگر CI پیام stale بودن tarball داد، اسکریپت
+بالا را اجرا و نتیجه را کامیت کنید.
 
 اسکریپت همه‌ی پیش‌نیازها را خودش نصب می‌کند: `python3` و `ffmpeg`، گـو ۱٫۲۴
 (اگر نباشد)، swap کمکی برای سرورهای کوچک، Caddy با HTTPS خودکار برای هر دو

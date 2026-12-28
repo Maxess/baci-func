@@ -47,3 +47,50 @@
 3. **CSRF توکن‌دار در فرم‌ها** و اجباری‌کردن تغییر رمزهای پیش‌فرض نمونه.
 4. **CI روی GitHub Actions:** اجرای ۳۴ تست در هر PR و ساخت `school-portal.tar.gz` در CI به‌جای کامیت دستی باینری داخل گیت.
 5. **مقیاس:** مسیر مهاجرت SQLite→PostgreSQL (وقتی چندمدرسه‌ای شد)، ذخیره فایل روی object storage، صف واقعی برای worker/بات‌ها.
+
+## وضعیت فازهای ۲ و ۳ — انجام شد (۲۸ دسامبر ۲۰۲۶)
+
+- **ضبط یکپارچه جلسه:** `portal/session_recordings.py` فایل‌های per-participant گالنه
+  (`<timestamp>-<username>.webm|mkv`) را با فاصله زمانی گروه‌بندی می‌کند، دبیر و اشتراک صفحه‌اش
+  را تشخیص می‌دهد و با یک فیلترگراف ffmpeg یک MP4 واحد می‌سازد (دبیر تمام‌صفحه، اشتراک صفحه
+  به‌صورت PiP یا نوار دانش‌آموزان، میکس صدا با صدای دبیر در حجم کامل). اگر Mux به هر دلیلی
+  شکست بخورد، رندر به‌صورت خودکار به تبدیل ترک دبیر برمی‌گردد تا همیشه یک فیلم قابل پخش
+  تولید شود. در تنظیمات و برندینگ، حالت رندر «Mux یکپارچه جلسه» پیش‌فرض نصب‌های جدید است؛
+  روی نصب‌های قبلی مقدار ذخیره‌شده (copy) می‌ماند و مدیر از پنل آن را به Mux تغییر می‌دهد.
+- **اسکوپ کامل tenant:** تشخیص مدرسه از روی دامنه (Host)، نقش «مدیر سرور» (platform admin —
+  مالک مانیتورینگ/لاگ‌ها/مدیریت مدارس و دیدن همه مدارس) در برابر «مدیر مدرسه» (فقط داده‌ها و
+  تنظیمات مدرسه خودش؛ تنظیمات اختصاصی هر مدرسه در `tenant_settings` ذخیره می‌شود و کلیدهای
+  زیرساختی سرور سراسری می‌مانند)، سینک سایت هر مدرسه با کلید bridge و آدرس سایت خودش، و
+  پیشوند `t<id>-` روی گروه Galene هر کلاس غیرپیش‌فرض.
+- **CI:** `.github/workflows/ci.yml` — تست پورتال روی پایتون ۳٫۱۱/۳٫۱۲، بیلد و تست Galene با
+  Go 1.24، ساخت بسته با `tools/build_package.sh` و چک drift نسبت به tarball کامیت‌شده،
+  انتشار artifact و release asset روی تگ‌های `v*`.
+
+## دستور آپدیت سرور (bare-metal، روش tarball)
+
+```bash
+# 0) روی سرور، اول بک‌آپ بگیرید:
+sudo cp /opt/school/data/portal.db /root/portal-backup-$(date +%F).db
+
+# 1) بسته و نصب‌کننده جدید را بگیرید (همان دو دامنه‌ای که نصب اول داشتید):
+curl -L -o /tmp/school-portal.tar.gz \
+  https://raw.githubusercontent.com/Maxess/baci-func/arena/7dbccf56-baci-func/school-portal.tar.gz
+curl -L -o /tmp/install.sh \
+  https://raw.githubusercontent.com/Maxess/baci-func/arena/7dbccf56-baci-func/install.sh
+sudo sh /tmp/install.sh \
+  --portal-domain class.example.ir \
+  --meet-domain media.example.ir
+
+# 2) بعد از نصب، در پنل مدیر ← تنظیمات و برندینگ:
+#    - حالت رندر ضبط‌ها را روی «Mux یکپارچه جلسه» بگذارید و ذخیره کنید
+#    - (اختیاری) آزمون/تکلیف را با کلیدهای فعال/غیرفعال روشن کنید
+
+# 3) بررسی سلامت:
+sudo systemctl --no-pager status school-portal recording-worker galene
+curl -s http://127.0.0.1:8000/healthz
+# سپس در مرورگر: «مانیتورینگ» و «لاگ‌های سیستم» را باز کنید
+```
+
+روش git هم همان است: `git clone -b arena/7dbccf56-baci-func ...` روی پوشه‌ای جدا و اجرای
+`deploy/install.sh` با همان دو دامنه. برای Docker: `docker compose pull` کافی نیست (بیلد لازم است)؛
+`docker compose up -d --build` اجرا کنید.
