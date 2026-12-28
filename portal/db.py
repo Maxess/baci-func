@@ -57,6 +57,7 @@ DEFAULT_SETTINGS = {
     "sync_api_token": "",
     "sync_bridge_path": "/plugins/class-bridge.php",
     "sync_bridge_key": "",  # 64-hex shared secret with the site plugin (both directions)
+    "sync_bells": "",  # JSON {period: {start, end}} synced from the site plugin
     "sync_site_url": "",       # school site (Baci) base URL, for plugin sync pull
     "sync_enabled": "0",       # master switch for site <-> portal sync APIs
     "sync_bot_from_site": "1", # pull bot tokens/settings from the school site
@@ -95,6 +96,10 @@ CREATE TABLE IF NOT EXISTS classes (
     galene_group TEXT NOT NULL DEFAULT '',
     galene_join_code TEXT NOT NULL DEFAULT '',
     site_id INTEGER NOT NULL DEFAULT 0,
+    schedules TEXT NOT NULL DEFAULT '',
+    live_started_at TEXT NOT NULL DEFAULT '',
+    live_ends_at TEXT NOT NULL DEFAULT '',
+    live_by INTEGER,
     created_at TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS class_members (
@@ -142,6 +147,7 @@ CREATE TABLE IF NOT EXISTS whiteboard_strokes (
     class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
     color TEXT NOT NULL DEFAULT '#dc2626',
     width INTEGER NOT NULL DEFAULT 3,
+    erase INTEGER NOT NULL DEFAULT 0,
     points_json TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS idx_wb_strokes_class ON whiteboard_strokes(class_id, seq);
@@ -169,6 +175,14 @@ CREATE TABLE IF NOT EXISTS class_bot_groups (
     title TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT '',
     UNIQUE(class_id, platform, chat_id)
+);
+CREATE TABLE IF NOT EXISTS bot_groups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    platform TEXT NOT NULL DEFAULT '',  -- bale | telegram | rubika
+    chat_id TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT '',
+    UNIQUE(platform, chat_id)
 );
 CREATE TABLE IF NOT EXISTS bot_send_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -329,6 +343,18 @@ class DB:
         if "site_id" not in cols("classes"):
             self._main_conn.execute(
                 "ALTER TABLE classes ADD COLUMN site_id INTEGER NOT NULL DEFAULT 0")
+        c = cols("classes")
+        for col, ddl in (
+            ("schedules", "TEXT NOT NULL DEFAULT ''"),
+            ("live_started_at", "TEXT NOT NULL DEFAULT ''"),
+            ("live_ends_at", "TEXT NOT NULL DEFAULT ''"),
+            ("live_by", "INTEGER"),
+        ):
+            if col not in c:
+                self._main_conn.execute(f"ALTER TABLE classes ADD COLUMN {col} {ddl}")
+        if "erase" not in cols("whiteboard_strokes"):
+            self._main_conn.execute(
+                "ALTER TABLE whiteboard_strokes ADD COLUMN erase INTEGER NOT NULL DEFAULT 0")
         if "presence_seconds" not in cols("attendance"):
             self._main_conn.execute(
                 "ALTER TABLE attendance ADD COLUMN presence_seconds INTEGER NOT NULL DEFAULT 0")

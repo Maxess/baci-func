@@ -346,6 +346,14 @@ class PortalTest(unittest.TestCase):
         location = headers.get("Location") or headers.get("location") or ""
         self.assertEqual(location, f"/classroom/{cls['id']}")
 
+        # Students may only mint a token once the teacher opened the class.
+        status, _h, body = student_c.request("POST", f"/api/classes/{cls['id']}/galene-token", b"")
+        self.assertEqual(status, 403)
+        teacher0 = Client(self.port)
+        teacher0.login("teacher", "teacher123")
+        status, _h, _b = teacher0.request("POST", f"/api/classes/{cls['id']}/activate", b"")
+        self.assertEqual(status, 200)
+
         # The classroom client mints its token from the portal API.
         status, _h, body = student_c.request("POST", f"/api/classes/{cls['id']}/galene-token", b"")
         self.assertEqual(status, 200)
@@ -502,31 +510,99 @@ class PortalTest(unittest.TestCase):
             "SELECT * FROM recordings WHERE id=?", (rec_id,)).fetchone()
         self.assertIsNone(row)
 
-    def test_bot_group_and_attendance_send(self):
+    def test_bot_group_assignment_and_bridge_attendance(self):
         cls = self.create_class()
-        status, _h, _b = self.admin.form("/recordings/groups/add", {
-            "class_id": str(cls["id"]), "platform": "bale",
-            "chat_id": "-100999", "title": "گروه ریاضی"})
+        # Groups the school bots sit in, synced from the site plugin.
+        self.db.execute(
+            "INSERT OR IGNORE INTO bot_groups(platform,chat_id,title,updated_at) "
+            "VALUES('bale','-100999','گروه ریاضی','')")
+        self.db.execute(
+            "INSERT OR IGNORE INTO bot_groups(platform,chat_id,title,updated_at) "
+            "VALUES('telegram','-100888','گروه تلگرام','')")
+        status, _h, _b = self.admin.form("/recordings/groups/assign", {
+            "class_id": str(cls["id"]), "bale_chat_id": "-100999",
+            "telegram_chat_id": "", "rubika_chat_id": ""})
         self.assertIn(status, (200, 302))
-        row = self.db.conn.execute(
-            "SELECT * FROM class_bot_groups WHERE class_id=?", (cls["id"],)).fetchone()
-        self.assertIsNotNone(row)
-        self.assertEqual(row["platform"], "bale")
-        self.db.set_setting("bot_bale_token", "TESTTOKEN")
-        with mock.patch("portal.app.send_text") as fake_send:
-            fake_send.return_value = {"ok": True}
+        rows = self.db.conn.execute(
+            "SELECT * FROM class_bot_groups WHERE class_id=?", (cls["id"],)).fetchall()
+        self.assertEqual([r["platform"] for r in rows], ["bale"])
+        self.assertEqual(rows[0]["chat_id"], "-100999")
+        # re-assigning keeps one group per messenger and replaces the rest
+        self.admin.form("/recordings/groups/assign", {
+            "class_id": str(cls["id"]), "bale_chat_id": "-100999",
+            "telegram_chat_id": "-100888", "rubika_chat_id": ""})
+        rows = self.db.conn.execute(
+            "SELECT * FROM class_bot_groups WHERE class_id=? ORDER BY platform",
+            (cls["id"],)).fetchall()
+        self.assertEqual([r["platform"] for r in rows], ["bale", "telegram"])
+
+        # Attendance now goes through the SCHOOL notification bot (site
+        # bridge); no portal group assignment is involved.
+        self.db.set_setting("sync_enabled", "1")
+        self.db.set_setting("sync_site_url", "https://school.example")
+        self.db.set_setting("sync_bridge_key", "k" * 64)
+        with mock.patch("portal.app.bridge_call") as fake_bridge:
+            fake_bridge.return_value = {"ok": True}
             status, _h, _b = self.admin.form(
-                "/recordings/attendance-send", {"class_id": str(cls["id"])})
+                "/reports/attendance-send",
+                {"class_id": str(cls["id"]), "date": today_str()})
         self.assertIn(status, (200, 302))
-        fake_send.assert_called_once()
-        args = fake_send.call_args[0]
-        self.assertEqual(args[0], "bale")
-        self.assertEqual(args[2], "-100999")
-        self.assertIn(cls["title"], args[3])
-        logs = self.db.conn.execute("SELECT * FROM bot_send_log").fetchall()
+        fake_bridge.assert_called_once()
+        self.assertEqual(fake_bridge.call_args[0][1], "attendance")
+        payload = fake_bridge.call_args[0][2]
+        self.assertEqual(payload["class_name"], cls["title"])
+        self.assertEqual(payload["phase"], "finished")
+        logs = self.db.conn.execute(
+            "SELECT * FROM bot_send_log WHERE kind='attendance-bridge'").fetchall()
         self.assertEqual(len(logs), 1)
         self.assertEqual(logs[0]["status"], "ok")
-        self.assertEqual(logs[0]["kind"], "attendance")
+
+    def test_class_activation_gate_and_auto_close(self):
+        cls = self.create_class()
+        student = self.db.get_user_by_username("student")
+        self.db.execute("INSERT OR IGNORE INTO class_members(class_id,user_id) VALUES(?,?)",
+                        (cls["id"], student["id"]))
+        student_c = Client(self.port)
+        student_c.login("student", "student123")
+        teacher_c = Client(self.port)
+        teacher_c.login("teacher", "teacher123")
+
+        # inactive class: student token refused, presence says inactive
+        status, _h, _b = student_c.request(
+            "POST", f"/api/classes/{cls['id']}/galene-token", b"")
+        self.assertEqual(status, 403)
+        status, _h, body = student_c.request(
+            "POST", f"/api/classes/{cls['id']}/heartbeat", b"{}")
+        self.assertEqual(status, 200)
+        self.assertFalse(json.loads(body.decode("utf-8"))["class_active"])
+
+        # teacher activates -> student can join
+        status, _h, body = teacher_c.request(
+            "POST", f"/api/classes/{cls['id']}/activate", b"")
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body.decode("utf-8"))["live"])
+        status, _h, _b = student_c.request(
+            "POST", f"/api/classes/{cls['id']}/galene-token", b"")
+        self.assertEqual(status, 200)
+
+        # teacher silent for > 5 minutes -> next refresh auto-closes the class
+        long_ago = (datetime.now().astimezone() - timedelta(minutes=6)).isoformat(timespec="seconds")
+        self.db.execute("UPDATE classes SET live_started_at=? WHERE id=?",
+                        (long_ago, cls["id"]))
+        status, _h, body = student_c.request(
+            "POST", f"/api/classes/{cls['id']}/heartbeat", b"{}")
+        self.assertEqual(status, 200)
+        self.assertFalse(json.loads(body.decode("utf-8"))["class_active"])
+        status, _h, _b = student_c.request(
+            "POST", f"/api/classes/{cls['id']}/galene-token", b"")
+        self.assertEqual(status, 403)
+
+        # teacher can also end it for everyone right away
+        teacher_c.request("POST", f"/api/classes/{cls['id']}/activate", b"")
+        status, _h, body = teacher_c.request(
+            "POST", f"/api/classes/{cls['id']}/end", b"")
+        self.assertEqual(status, 200)
+        self.assertFalse(json.loads(body.decode("utf-8"))["live"])
 
     def test_sync_api_token_and_baci_fields(self):
         cls = self.create_class()

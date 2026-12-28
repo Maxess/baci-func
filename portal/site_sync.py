@@ -219,6 +219,11 @@ def run_site_sync(db) -> dict:
     snap = bridge_call(settings, "snapshot", data, timeout=120)
     if not isinstance(snap, dict):
         raise SiteSyncError("پاسخ snapshot سایت ساختار مورد انتظار را ندارد")
+    if snap.get("bells"):
+        try:
+            db.set_setting("sync_bells", json.dumps(snap["bells"], ensure_ascii=False))
+        except Exception:
+            pass
     summary = {"teachers": 0, "management": 0, "classes": 0, "students": 0,
                "memberships": 0, "bot_tokens": 0, "bot_groups": 0}
     errors = []
@@ -313,6 +318,23 @@ def run_site_sync(db) -> dict:
             "subject=CASE WHEN subject='' THEN ? ELSE subject END, "
             "schedule_text=CASE WHEN schedule_text='' THEN ? ELSE schedule_text END WHERE id=?",
             (teacher_id, subjects[0] if subjects else "", " | ".join(lines), cls["id"]))
+        sched_entries = []
+        for r in rows:
+            tid = teacher_id_by_site.get(str(r.get("teacher_id") or ""))
+            tname = ""
+            if tid:
+                tu = db.get_user(tid)
+                tname = tu["full_name"] if tu else ""
+            try:
+                period = int(r.get("period_num") or 0)
+            except (TypeError, ValueError):
+                period = 0
+            sched_entries.append({
+                "day": (r.get("day_of_week") or "").strip(), "period": period,
+                "subject": (r.get("subject_name") or "").strip(),
+                "teacher_id": tid, "teacher_name": tname})
+        db.execute("UPDATE classes SET schedules=? WHERE id=?",
+                   (json.dumps(sched_entries, ensure_ascii=False), cls["id"]))
 
     for row in snap.get("students") or []:
         try:
@@ -342,15 +364,24 @@ def run_site_sync(db) -> dict:
                     db.set_setting("bot_" + platform + "_token", token)
                     summary["bot_tokens"] += 1
                 for g in info.get("groups") or []:
-                    cls = class_by_name.get((g.get("title") or "").strip())
                     chat_id = str(g.get("chat_id") or "").strip()
-                    if cls and chat_id:
-                        cur = db.execute(
+                    gtitle = (g.get("title") or "").strip()
+                    if not chat_id:
+                        continue
+                    # inventory: every group the bot sits in (for the pickers)
+                    db.execute(
+                        "INSERT INTO bot_groups(platform,chat_id,title,updated_at) VALUES(?,?,?,?) "
+                        "ON CONFLICT(platform,chat_id) DO UPDATE SET "
+                        "title=excluded.title, updated_at=excluded.updated_at",
+                        (platform, chat_id, gtitle, now_iso()))
+                    summary["bot_groups"] += 1
+                    # convenience auto-assign only on an exact class-title match
+                    cls = class_by_name.get(gtitle)
+                    if cls:
+                        db.execute(
                             "INSERT OR IGNORE INTO class_bot_groups(class_id,platform,chat_id,title,created_at) "
                             "VALUES(?,?,?,?,?)",
-                            (cls["id"], platform, chat_id, (g.get("title") or "").strip(), now_iso()))
-                        if cur.rowcount:
-                            summary["bot_groups"] += 1
+                            (cls["id"], platform, chat_id, gtitle, now_iso()))
         except Exception as exc:  # noqa: BLE001
             errors.append(f"اطلاعات بات: {exc}")
 

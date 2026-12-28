@@ -67,14 +67,34 @@ function presenceMinutes(username) {
     var mins = Math.round(m.presence_seconds / 60);
     return mins > 0 ? (mins + ' دقیقه حضور') : '';
 }
+function fullNameFor(username) {
+    var m = presenceMap[username];
+    return (m && m.name) ? m.name : (username || '');
+}
+
+var classEjected = false;
 document.addEventListener('portal-presence', function (e) {
     var d = (e && e.detail) || {};
-    (d.members || []).forEach(function (m) { presenceMap[m.username] = m; });
+    (d.members || []).forEach(function (m) {
+        presenceMap[m.username] = m;
+        var tile = document.querySelector('.tile[data-username="' + m.username + '"] .tile-speaker');
+        if (tile) tile.textContent = m.name || m.username;
+    });
     document.querySelectorAll('[data-dur-for]').forEach(function (el) {
         var t = presenceMinutes(el.getAttribute('data-dur-for'));
         el.textContent = t;
         el.hidden = !t;
     });
+    // The teacher ended the class (or has been gone > 5 minutes): eject.
+    if (typeof d.class_active === 'boolean' && !d.can_manage && !d.class_active && !classEjected) {
+        classEjected = true;
+        var ov = document.createElement('div');
+        ov.className = 'class-ended';
+        ov.innerHTML = '<div class="class-ended-card"><h3>کلاس به پایان رسید</h3>'
+            + '<p class="muted">دبیر کلاس را خاتمه داد یا بیش از ۵ دقیقه در کلاس حضور نداشت.</p></div>';
+        document.body.appendChild(ov);
+        setTimeout(function () { location.href = '/classes/' + CLASS_ID; }, 2200);
+    }
 });
 var diagStage = 'status';        // last connection stage, for error hints
 
@@ -102,7 +122,12 @@ var ICONS = {
     pen: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>',
     mouse: '<path d="M4 3l7.5 18 2.4-7.4L21 11z"/><path d="M13.5 12.6L20 19"/>',
     image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
-    users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>'
+    users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+    eraser: '<path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/>',
+    laser: '<circle cx="12" cy="12" r="7"/><line x1="12" y1="1" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="1" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="23" y2="12"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/>',
+    plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+    minus: '<line x1="5" y1="12" x2="19" y2="12"/>',
+    frame: '<path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>'
 };
 
 function icon(name, size) {
@@ -318,21 +343,19 @@ function makeTile(key, label, kind) {
     v.playsInline = true;
     tile.appendChild(v);
 
-    var av = document.createElement('div');
-    av.className = 'tile-avatar';
-    var initial = (label || '؟').trim().charAt(0) || '؟';
-    av.setAttribute('data-initial', initial);
-    av.textContent = initial;
-    av.hidden = true;
-    tile.appendChild(av);
-
     var lab = document.createElement('span');
     lab.className = 'tile-label';
     lab.textContent = label;
     tile.appendChild(lab);
 
+    var spk = document.createElement('span');
+    spk.className = 'tile-speaker';
+    spk.textContent = fullNameFor(label);
+    tile.appendChild(spk);
+    tile.setAttribute('data-username', label);
+
     elGrid.appendChild(tile);
-    var entry = {tile: tile, video: v, avatar: av, label: lab};
+    var entry = {tile: tile, video: v, label: lab, speaker: spk};
     tiles[key] = entry;
     return entry;
 }
@@ -352,7 +375,6 @@ function attach(entry, stream) {
     if (p && p.catch) p.catch(function () { });
     var audioOnly = stream.getVideoTracks().length === 0;
     entry.tile.classList.toggle('audio-only', audioOnly);
-    entry.avatar.hidden = !audioOnly;
     if (entry._src !== stream) {
         entry._src = stream;
         watchSpeaking(entry, stream);
@@ -749,6 +771,8 @@ function onDownStream(s) {
                          s.label === 'screenshare' ? 'screenshare' : '');
     } else if (s.username) {
         entry.label.textContent = s.username;
+        entry.tile.setAttribute('data-username', s.username);
+        entry.speaker.textContent = fullNameFor(s.username);
     }
     s.onclose = function (replace) {
         if (!replace) removeTile(key);
@@ -795,7 +819,7 @@ async function startUpstream(kind, opts) {
     s.label = kind;
     s.setStream(ms);
 
-    var label = kind === 'camera' ? 'شما' : 'اشتراک صفحه شما';
+    var label = kind === 'camera' ? USERNAME : USERNAME + ' (اشتراک صفحه)';
     var entry = makeTile('up:' + kind, label, kind);
     entry.tile.classList.add('local-tile');
 
@@ -1024,7 +1048,7 @@ var wbReconcileTimer = null;
 function wbFingerprint(s) {
     if (!s || !s.points || !s.points.length) return '';
     var f = s.points[0], l = s.points[s.points.length - 1];
-    return (s.color || '') + '|' + (s.width || 3) + '|' + s.points.length +
+    return (s.erase ? 'E|' : '') + (s.color || '') + '|' + (s.width || 3) + '|' + s.points.length +
            '|' + f[0] + ',' + f[1] + '|' + l[0] + ',' + l[1];
 }
 
@@ -1049,7 +1073,7 @@ function wbHandle(msg, privileged, sourceId) {
         var cur = wbLive[msg.id];
         if (!cur) {
             cur = wbLive[msg.id] = {id: msg.id, color: msg.color || '#dc2626',
-                                    width: msg.width || 3, points: []};
+                                    width: msg.width || 3, erase: msg.erase ? 1 : 0, points: []};
         }
         msg.pts.forEach(function (p) { cur.points.push(p); });
         wbRender();
@@ -1060,7 +1084,7 @@ function wbHandle(msg, privileged, sourceId) {
             !Array.isArray(msg.points) || msg.points.length < 2) return;
         delete wbLive[msg.id];
         if (own) return;                     // already applied locally
-        var st = {id: msg.id, color: msg.color, width: msg.width, points: msg.points};
+        var st = {id: msg.id, color: msg.color, width: msg.width, erase: msg.erase ? 1 : 0, points: msg.points};
         var fp = wbFingerprint(st);
         if (fp && wbFp[fp]) return;          // already in the snapshot
         wbStrokes.push(st);
@@ -1068,6 +1092,11 @@ function wbHandle(msg, privileged, sourceId) {
         wbRender();
         break;
     }
+    case 'laser':
+        if (!own && typeof msg.x === 'number' && typeof msg.y === 'number') {
+            wbLaserShow([msg.x, msg.y]);
+        }
+        break;
     case 'clear':
         if (privileged || own) wbClearLocal();
         break;
@@ -1145,17 +1174,29 @@ function wbOnJoined() {
 
 function wbDrawStroke(s) {
     if (!s.points || !s.points.length) return;
-    wbCtx.strokeStyle = s.color || '#dc2626';
-    wbCtx.lineWidth = s.width || 3;
-    wbCtx.lineCap = 'round';
-    wbCtx.lineJoin = 'round';
-    wbCtx.beginPath();
-    s.points.forEach(function (p, i) {
-        var x = p[0] / 1000 * wbCanvas.width;
-        var y = p[1] / 1000 * wbCanvas.height;
-        if (i === 0) wbCtx.moveTo(x, y); else wbCtx.lineTo(x, y);
+    var ctx = wbCtx;
+    ctx.globalCompositeOperation = s.erase ? 'destination-out' : 'source-over';
+    ctx.strokeStyle = s.color || '#dc2626';
+    ctx.lineWidth = s.width || 3;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    var pts = s.points.map(function (p) {
+        return [p[0] / 1000 * wbCanvas.width, p[1] / 1000 * wbCanvas.height];
     });
-    wbCtx.stroke();
+    ctx.beginPath();
+    if (pts.length < 3) {
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        for (var i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    } else {
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        for (var j = 1; j < pts.length - 1; j++) {
+            var mx = (pts[j][0] + pts[j + 1][0]) / 2, my = (pts[j][1] + pts[j + 1][1]) / 2;
+            ctx.quadraticCurveTo(pts[j][0], pts[j][1], mx, my);
+        }
+        ctx.lineTo(pts[pts.length - 1][0], pts[pts.length - 1][1]);
+    }
+    ctx.stroke();
+    ctx.globalCompositeOperation = 'source-over';
 }
 
 function wbRender() {
@@ -1188,6 +1229,71 @@ function wbPersist(stroke) {
     }).then(function (r) { return r.json(); }).catch(function () { return null; });
 }
 
+var wbTool = 'pen';
+var wbZoom = {s: 1, tx: 0, ty: 0};
+var wbLaserTimer = null, wbLastLaserSend = 0;
+
+function faDigits(n) {
+    return String(n).replace(/\d/g, function (d) { return '۰۱۲۳۴۵۶۷۸۹'[d]; });
+}
+
+function wbLaserShow(p) {
+    var el = $('wbLaser');
+    if (!el) return;
+    el.hidden = false;
+    el.style.left = (p[0] / 10) + '%';
+    el.style.top = (p[1] / 10) + '%';
+    if (wbLaserTimer) clearTimeout(wbLaserTimer);
+    wbLaserTimer = setTimeout(wbLaserHide, 1600);
+}
+
+function wbLaserHide() {
+    var el = $('wbLaser');
+    if (el) el.hidden = true;
+}
+
+function wbLaserSend(p) {
+    var now = Date.now();
+    if (now - wbLastLaserSend < 70) return;
+    wbLastLaserSend = now;
+    wbSend({t: 'laser', x: p[0], y: p[1]});
+}
+
+function wbApplyZoom() {
+    var inner = $('boardInner');
+    if (!inner) return;
+    inner.style.transform = 'translate(' + wbZoom.tx + 'px,' + wbZoom.ty + 'px) scale(' + wbZoom.s + ')';
+    var lab = $('wbZoomLabel');
+    if (lab) lab.textContent = faDigits(Math.round(wbZoom.s * 100)) + '٪';
+}
+
+function wbZoomClamp() {
+    var host = wbHost;
+    if (!host) return;
+    var r = host.getBoundingClientRect();
+    wbZoom.tx = Math.min(0, Math.max(r.width * (1 - wbZoom.s), wbZoom.tx));
+    wbZoom.ty = Math.min(0, Math.max(r.height * (1 - wbZoom.s), wbZoom.ty));
+}
+
+function wbZoomStep(factor, cx, cy) {
+    var host = wbHost;
+    if (!host) return;
+    var r = host.getBoundingClientRect();
+    if (cx == null) { cx = r.left + r.width / 2; cy = r.top + r.height / 2; }
+    var ns = Math.min(4, Math.max(0.5, wbZoom.s * factor));
+    var k = ns / wbZoom.s;
+    wbZoom.tx = (cx - r.left) - ((cx - r.left) - wbZoom.tx) * k;
+    wbZoom.ty = (cy - r.top) - ((cy - r.top) - wbZoom.ty) * k;
+    wbZoom.s = ns;
+    wbZoomClamp();
+    wbApplyZoom();
+}
+
+function wbZoomReset() {
+    wbZoom = {s: 1, tx: 0, ty: 0};
+    wbApplyZoom();
+}
+
 function wbInit() {
     wbCanvas = $('boardCanvas');
     wbHost = $('boardWrap');
@@ -1196,49 +1302,111 @@ function wbInit() {
     var canDraw = wbHost.getAttribute('data-can-draw') === '1';
 
     if (canDraw) {
-        var tdIcon = $('toggleDraw'), cbIcon = $('clearBoard'), sbIcon = $('setBackground');
-        if (tdIcon) tdIcon.insertAdjacentHTML('afterbegin', icon('mouse', 16));
-        if (cbIcon) cbIcon.insertAdjacentHTML('afterbegin', icon('trash', 16));
-        if (sbIcon) sbIcon.insertAdjacentHTML('afterbegin', icon('image', 16));
-        var toggleBtn = $('toggleDraw');
-        if (toggleBtn) {
-            toggleBtn.addEventListener('click', function () {
-                var off = wbCanvas.style.pointerEvents !== 'none';
-                wbCanvas.style.pointerEvents = off ? 'none' : 'auto';
-                wbCanvas.style.cursor = off ? 'default' : 'crosshair';
-                toggleBtn.innerHTML = off
-                    ? icon('pen', 16) + '<span>حالت قلم (نوشتن روی فایل)</span>'
-                    : icon('mouse', 16) + '<span>تعامل با فایل (اسکرول PDF / کنترل فیلم)</span>';
-                if (off) { wbDrawing = null; wbRender(); }
+        var penBtn = $('wbToolPen'), eraseBtn = $('wbToolErase'),
+            laserBtn = $('wbToolLaser'), handBtn = $('wbToolHand');
+        if (penBtn) penBtn.insertAdjacentHTML('afterbegin', icon('pen', 19));
+        if (eraseBtn) eraseBtn.insertAdjacentHTML('afterbegin', icon('eraser', 19));
+        if (laserBtn) laserBtn.insertAdjacentHTML('afterbegin', icon('laser', 19));
+        if (handBtn) handBtn.insertAdjacentHTML('afterbegin', icon('mouse', 19));
+        var zi = $('wbZoomIn'), zo = $('wbZoomOut'), zr = $('wbZoomReset'), cbIcon = $('clearBoard');
+        if (zi) zi.insertAdjacentHTML('afterbegin', icon('plus', 18));
+        if (zo) zo.insertAdjacentHTML('afterbegin', icon('minus', 18));
+        if (zr) zr.insertAdjacentHTML('afterbegin', icon('frame', 18));
+        if (cbIcon) cbIcon.insertAdjacentHTML('afterbegin', icon('trash', 18));
+
+        function setTool(t) {
+            wbTool = t;
+            [[penBtn, 'pen'], [eraseBtn, 'erase'], [laserBtn, 'laser'], [handBtn, 'hand']].forEach(function (pair) {
+                if (pair[0]) pair[0].classList.toggle('active', t === pair[1]);
             });
+            if (t === 'hand') {
+                wbCanvas.style.pointerEvents = 'none';
+                wbLaserHide();
+            } else {
+                wbCanvas.style.pointerEvents = 'auto';
+                wbCanvas.style.cursor = t === 'laser' ? 'none' : (t === 'erase' ? 'cell' : 'crosshair');
+            }
         }
+        if (penBtn) penBtn.addEventListener('click', function () { setTool('pen'); });
+        if (eraseBtn) eraseBtn.addEventListener('click', function () { setTool('erase'); });
+        if (laserBtn) laserBtn.addEventListener('click', function () { setTool('laser'); });
+        if (handBtn) handBtn.addEventListener('click', function () { setTool('hand'); });
+        if (zi) zi.addEventListener('click', function () { wbZoomStep(1.25); });
+        if (zo) zo.addEventListener('click', function () { wbZoomStep(1 / 1.25); });
+        if (zr) zr.addEventListener('click', function () { wbZoomReset(); });
+        setTool('pen');
+
+        var ptrs = {}, pinch = null;
 
         wbCanvas.addEventListener('pointerdown', function (e) {
-            wbCanvas.setPointerCapture(e.pointerId);
-            var color = ($('brushColor') || {}).value || '#dc2626';
-            var width = parseInt(($('brushSize') || {}).value || '3', 10);
-            wbDrawing = {id: wbUid(), color: color, width: width,
-                         points: [wbPos(e)], _sent: 0, _lastPart: 0};
+            try { wbCanvas.setPointerCapture(e.pointerId); } catch (err) { }
+            ptrs[e.pointerId] = {x: e.clientX, y: e.clientY};
+            var ids = Object.keys(ptrs);
+            if (ids.length === 2) {
+                wbDrawing = null;
+                var a = ptrs[ids[0]], b = ptrs[ids[1]];
+                pinch = {d: Math.hypot(a.x - b.x, a.y - b.y), cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2};
+                wbRender();
+                return;
+            }
+            if (ids.length > 1) return;
+            var p = wbPos(e);
+            if (wbTool === 'laser') { wbLaserShow(p); wbLaserSend(p); return; }
+            if (wbTool !== 'pen' && wbTool !== 'erase') return;
+            var isErase = wbTool === 'erase';
+            var width = parseInt(($('brushSize') || {}).value || '4', 10);
+            wbDrawing = {id: wbUid(),
+                         color: isErase ? '#000000' : (($('brushColor') || {}).value || '#facc15'),
+                         width: isErase ? Math.max(14, width * 6) : width,
+                         erase: isErase ? 1 : 0,
+                         points: [p], _sent: 0, _lastPart: 0};
             wbRender();
         });
+
         wbCanvas.addEventListener('pointermove', function (e) {
+            if (ptrs[e.pointerId]) ptrs[e.pointerId] = {x: e.clientX, y: e.clientY};
+            var ids = Object.keys(ptrs);
+            if (pinch && ids.length >= 2) {
+                var a = ptrs[ids[0]], b = ptrs[ids[1]];
+                var d = Math.hypot(a.x - b.x, a.y - b.y);
+                var cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+                if (pinch.d > 0) wbZoomStep(d / pinch.d, cx, cy);
+                wbZoom.tx += cx - pinch.cx;
+                wbZoom.ty += cy - pinch.cy;
+                wbZoomClamp();
+                wbApplyZoom();
+                pinch = {d: d, cx: cx, cy: cy};
+                return;
+            }
+            var p = wbPos(e);
+            if (wbTool === 'laser') {
+                wbLaserShow(p);
+                if (e.buttons) wbLaserSend(p);
+                return;
+            }
             if (!wbDrawing) return;
-            wbDrawing.points.push(wbPos(e));
-            if (wbDrawing.points.length > 500) wbDrawing.points.shift();
+            var last = wbDrawing.points[wbDrawing.points.length - 1];
+            if (last && last[0] === p[0] && last[1] === p[1]) return;
+            wbDrawing.points.push(p);
+            if (wbDrawing.points.length > 900) wbDrawing.points.shift();
             wbRender();
             var now = Date.now();
             if (joined && now - wbDrawing._lastPart >= 60) {
                 var pts = wbDrawing.points.slice(wbDrawing._sent);
                 if (pts.length) {
                     wbSend({t: 'part', id: wbDrawing.id, color: wbDrawing.color,
-                            width: wbDrawing.width, pts: pts});
+                            width: wbDrawing.width, erase: wbDrawing.erase, pts: pts});
                     wbDrawing._sent = wbDrawing.points.length;
                     wbDrawing._lastPart = now;
                 }
             }
         });
-        wbCanvas.addEventListener('pointerup', function () {
-            if (!wbDrawing || wbDrawing.points.length < 2) {
+
+        function wbPointerEnd(e) {
+            delete ptrs[e.pointerId];
+            if (Object.keys(ptrs).length < 2) pinch = null;
+            if (!wbDrawing) { wbRender(); return; }
+            if (wbDrawing.points.length < 2) {
                 wbDrawing = null;
                 wbRender();
                 return;
@@ -1246,33 +1414,39 @@ function wbInit() {
             var done = wbDrawing;
             wbDrawing = null;
             var fin = {id: done.id, color: done.color, width: done.width,
-                       points: done.points.slice()};
+                       erase: done.erase || 0, points: done.points.slice()};
             if (joined) {
-                // Instant for the whole class over Galene; also persist
-                // so late joiners get it in their snapshot.
                 wbStrokes.push(fin);
                 var fp = wbFingerprint(fin);
                 if (fp) wbFp[fp] = true;
                 wbSend({t: 'stroke', id: fin.id, color: fin.color,
-                        width: fin.width, points: fin.points});
-                wbPersist(fin).then(function (d) {
-                    if (d && d.seq) { fin.seq = d.seq; if (d.seq > wbLastSeq) wbLastSeq = d.seq; }
+                        width: fin.width, erase: fin.erase, points: fin.points});
+                wbPersist(fin).then(function (res) {
+                    if (res && res.seq) { fin.seq = res.seq; if (res.seq > wbLastSeq) wbLastSeq = res.seq; }
                 });
             } else {
-                // Media channel down: portal fallback transport.
-                wbPersist(fin).then(function (d) {
-                    if (d && d.seq) {
-                        fin.seq = d.seq;
+                wbPersist(fin).then(function (res) {
+                    if (res && res.seq) {
+                        fin.seq = res.seq;
                         wbStrokes.push(fin);
                         var fp2 = wbFingerprint(fin);
                         if (fp2) wbFp[fp2] = true;
-                        if (d.seq > wbLastSeq) wbLastSeq = d.seq;
+                        if (res.seq > wbLastSeq) wbLastSeq = res.seq;
                     }
                     wbRender();
                 });
             }
             wbRender();
-        });
+        }
+        wbCanvas.addEventListener('pointerup', wbPointerEnd);
+        wbCanvas.addEventListener('pointercancel', wbPointerEnd);
+
+        wbCanvas.addEventListener('wheel', function (e) {
+            if (!e.ctrlKey) return;
+            e.preventDefault();
+            wbZoomStep(e.deltaY < 0 ? 1.12 : 1 / 1.12, e.clientX, e.clientY);
+        }, {passive: false});
+        wbCanvas.addEventListener('dblclick', function () { wbZoomReset(); });
 
         var clearBtn = $('clearBoard');
         if (clearBtn) {
@@ -1311,7 +1485,7 @@ function wbInit() {
 
     wbLoadSnapshot();
     // Fallback polling runs only while the Galene channel is down;
-    // once joined, the 30s reconcile in wbOnJoined keeps us honest.
+    // once joined, the 30s reconcile keeps us honest.
     setInterval(function () {
         if (!joined) wbReconcile();
     }, 10000);
@@ -1375,16 +1549,54 @@ if (btnReconnect) {
 }
 
 var btnLeave = $('btnLeave');
+function leaveRoomNow() {
+    intentionalClose = true;
+    cleanupLocalStreams();
+    if (sc) {
+        try { sc.leave(GROUP); } catch (e) { }
+        try { sc.close(); } catch (e) { }
+    }
+}
 if (btnLeave) {
-    btnLeave.addEventListener('click', function () {
-        intentionalClose = true;
-        cleanupLocalStreams();
-        if (sc) {
-            try { sc.leave(GROUP); } catch (e) { }
-            try { sc.close(); } catch (e) { }
+    btnLeave.addEventListener('click', function (e) {
+        if (btnLeave.getAttribute('data-manage') === '1') {
+            e.preventDefault();
+            var modal = $('leaveModal');
+            if (modal) modal.hidden = false;
+            return;
         }
+        leaveRoomNow();
     });
 }
+var leaveSelfBtn = $('leaveSelfBtn'), leaveAllBtn = $('leaveAllBtn'), leaveCancelBtn = $('leaveCancelBtn');
+if (leaveSelfBtn) leaveSelfBtn.addEventListener('click', function () {
+    leaveRoomNow();
+    location.href = '/classes/' + CLASS_ID;
+});
+if (leaveAllBtn) leaveAllBtn.addEventListener('click', function () {
+    this.disabled = true;
+    fetch('/api/classes/' + CLASS_ID + '/end', {method: 'POST', credentials: 'same-origin'})
+        .then(function () { leaveRoomNow(); location.href = '/classes/' + CLASS_ID; })
+        .catch(function () { leaveRoomNow(); location.href = '/classes/' + CLASS_ID; });
+});
+if (leaveCancelBtn) leaveCancelBtn.addEventListener('click', function () {
+    var m = $('leaveModal');
+    if (m) m.hidden = true;
+});
+var actBtn = $('btnActivate'), endClassBtn = $('btnEndClass');
+if (actBtn) actBtn.addEventListener('click', function () {
+    this.disabled = true;
+    fetch('/api/classes/' + CLASS_ID + '/activate', {method: 'POST', credentials: 'same-origin'})
+        .then(function () { location.reload(); })
+        .catch(function () { location.reload(); });
+});
+if (endClassBtn) endClassBtn.addEventListener('click', function () {
+    if (!window.confirm('کلاس برای همه دانش‌آموزان همین حالا تمام شود؟')) return;
+    this.disabled = true;
+    fetch('/api/classes/' + CLASS_ID + '/end', {method: 'POST', credentials: 'same-origin'})
+        .then(function () { location.reload(); })
+        .catch(function () { location.reload(); });
+});
 
 window.addEventListener('beforeunload', function () {
     cleanupLocalStreams();

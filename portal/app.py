@@ -28,7 +28,7 @@ import urllib.parse
 import urllib.request
 import urllib.error
 from contextlib import nullcontext
-from datetime import datetime
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 mimetypes.add_type("font/woff2", ".woff2")
@@ -149,11 +149,11 @@ def stroke_rows(db, class_id, since_seq=None):
     """Whiteboard strokes as dicts, optionally only those after since_seq."""
     if since_seq is None:
         rows = db.conn.execute(
-            "SELECT seq,color,width,points_json FROM whiteboard_strokes "
+            "SELECT seq,color,width,erase,points_json FROM whiteboard_strokes "
             "WHERE class_id=? ORDER BY seq", (class_id,)).fetchall()
     else:
         rows = db.conn.execute(
-            "SELECT seq,color,width,points_json FROM whiteboard_strokes "
+            "SELECT seq,color,width,erase,points_json FROM whiteboard_strokes "
             "WHERE class_id=? AND seq>? ORDER BY seq", (class_id, int(since_seq))).fetchall()
     out = []
     for r in rows:
@@ -162,7 +162,7 @@ def stroke_rows(db, class_id, since_seq=None):
         except Exception:
             points = []
         out.append({"seq": r["seq"], "color": r["color"], "width": r["width"],
-                    "points": points})
+                    "erase": r["erase"], "points": points})
     return out
 
 
@@ -364,36 +364,23 @@ def _log_bot_send(db, kind, recording_id, class_id, group, status, parts, messag
         pass
 
 
-def send_attendance_report(db, cls, date_str, settings) -> tuple:
-    """Send the attendance report for one class+date to all its portal bot
-    groups AND push the finished lesson to the school-site bridge (the
-    site plugin then notifies through its own bots). Returns
-    (portal_groups_sent, bridge_pushed)."""
+def send_attendance_report(db, cls, date_str, settings) -> bool:
+    """Send one class+date attendance report through the SCHOOL
+    notification bot: the finished lesson is pushed to the site bridge
+    and the site plugin notifies students via its own bot providers.
+    No portal group assignment is required. Returns True on success."""
+    if not bridge_configured(settings) or settings.get("sync_enabled") != "1":
+        return False
     eff_date = date_str or today_str()
-    text = build_attendance_text(db, cls, settings, date_str)
-    gs = db.conn.execute(
-        "SELECT * FROM class_bot_groups WHERE class_id=? ORDER BY id",
-        (cls["id"],)).fetchall()
-    sent = 0
-    for g in gs:
-        try:
-            send_text(g["platform"], settings.get("bot_" + g["platform"] + "_token", ""),
-                      g["chat_id"], text, settings)
-            _log_bot_send(db, "attendance", None, cls["id"], dict(g), "ok", 0, "")
-            sent += 1
-        except Exception as exc:  # noqa: BLE001
-            _log_bot_send(db, "attendance", None, cls["id"], dict(g), "error", 0, str(exc)[:300])
-    bridge_ok = False
-    if bridge_configured(settings) and settings.get("sync_enabled") == "1":
-        try:
-            bridge_call(settings, "attendance", _bridge_lesson(db, cls, eff_date))
-            _log_bot_send(db, "attendance-bridge", None, cls["id"],
-                          {"platform": "site", "chat_id": ""}, "ok", 0, "")
-            bridge_ok = True
-        except Exception as exc:  # noqa: BLE001
-            _log_bot_send(db, "attendance-bridge", None, cls["id"],
-                          {"platform": "site", "chat_id": ""}, "error", 0, str(exc)[:300])
-    return sent, bridge_ok
+    try:
+        bridge_call(settings, "attendance", _bridge_lesson(db, cls, eff_date))
+    except Exception as exc:  # noqa: BLE001
+        _log_bot_send(db, "attendance-bridge", None, cls["id"],
+                      {"platform": "site", "chat_id": ""}, "error", 0, str(exc)[:300])
+        return False
+    _log_bot_send(db, "attendance-bridge", None, cls["id"],
+                  {"platform": "site", "chat_id": ""}, "ok", 0, "")
+    return True
 
 
 def _bridge_lesson(db, cls, date_str) -> dict:
@@ -473,6 +460,135 @@ def _send_recording_job(settings, rec, class_title, group, db_path):
         shutil.rmtree(workdir, ignore_errors=True)
 
 
+FA_WEEKDAYS = {5: "شنبه", 6: "یکشنبه", 0: "دوشنبه", 1: "سه‌شنبه",
+               2: "چهارشنبه", 3: "پنج‌شنبه", 4: "جمعه"}
+
+
+def _parse_bells(raw):
+    """sync_bells JSON -> [(period, 'HH:MM', 'HH:MM')] sorted by period.
+    The site plugin sends {period: {start, end}} (periods 1-4)."""
+    try:
+        data = json.loads(raw or "null")
+    except Exception:
+        return []
+    if isinstance(data, dict):
+        items = list(data.items())
+    elif isinstance(data, list):
+        items = [(i + 1, v) for i, v in enumerate(data)]
+    else:
+        return []
+    out = []
+    for key, v in items:
+        if not isinstance(v, dict):
+            continue
+        try:
+            period = int(key)
+        except Exception:
+            continue
+        start, end = str(v.get("start") or ""), str(v.get("end") or "")
+        if len(start) == 5 and len(end) == 5 and start[2] == ":" and end[2] == ":":
+            out.append((period, start, end))
+    return sorted(out)
+
+
+def _class_schedules(cls):
+    try:
+        rows = json.loads((cls["schedules"] if "schedules" in cls.keys() else "") or "[]")
+        return rows if isinstance(rows, list) else []
+    except Exception:
+        return []
+
+
+def current_lesson(db, cls, now=None):
+    """Today's lesson for a class from the synced weekly schedule + bells.
+    Returns {period, subject, teacher_name, start, end, state} with state
+    'now' | 'next' | 'done' | 'today', or None when nothing is scheduled."""
+    now = now or datetime.now().astimezone()
+    day = FA_WEEKDAYS.get(now.weekday(), "")
+    rows = [r for r in _class_schedules(cls) if str(r.get("day") or "") == day]
+    if not rows:
+        return None
+    bells = {per: (s, e) for per, s, e in _parse_bells(db.get_settings().get("sync_bells", ""))}
+    hhmm = now.strftime("%H:%M")
+    rows.sort(key=lambda r: int(r.get("period") or 0))
+    for r in rows:
+        period = int(r.get("period") or 0)
+        bell = bells.get(period)
+        item = dict(r)
+        item["start"] = bell[0] if bell else ""
+        item["end"] = bell[1] if bell else ""
+        if bell and bell[0] <= hhmm < bell[1]:
+            item["state"] = "now"
+            return item
+        if bell and hhmm < bell[0]:
+            item["state"] = "next"
+            return item
+    last = dict(rows[-1])
+    bell = bells.get(int(last.get("period") or 0))
+    last["start"] = bell[0] if bell else ""
+    last["end"] = bell[1] if bell else ""
+    last["state"] = "done" if bell else "today"
+    return last
+
+
+def class_is_live(cls, now=None) -> bool:
+    if cls is None or not cls["live_ends_at"]:
+        return False
+    now = now or datetime.now().astimezone()
+    try:
+        return datetime.fromisoformat(cls["live_ends_at"]) > now
+    except Exception:
+        return False
+
+
+def refresh_class_live(db, cls):
+    """Auto-close a live class whose activating teacher has been offline
+    for more than 5 minutes; returns the (possibly fresh) class row."""
+    if cls is None or not class_is_live(cls):
+        return cls
+    now = datetime.now().astimezone()
+    starter = cls["live_by"] or cls["teacher_id"]
+    if not starter:
+        return cls
+    row = db.conn.execute(
+        "SELECT last_seen FROM attendance WHERE class_id=? AND user_id=? AND date=?",
+        (cls["id"], starter, today_str())).fetchone()
+    ref = None
+    if row and row["last_seen"]:
+        try:
+            ref = datetime.fromisoformat(row["last_seen"])
+        except Exception:
+            ref = None
+    if ref is None and cls["live_started_at"]:
+        try:
+            ref = datetime.fromisoformat(cls["live_started_at"])
+        except Exception:
+            ref = None
+    if ref is not None and (now - ref).total_seconds() > 300:
+        db.execute("UPDATE classes SET live_ends_at=? WHERE id=?", (now_iso(), cls["id"]))
+        return get_class(db, cls["id"])
+    return cls
+
+
+def activate_class(db, cls, user, now=None):
+    """Teacher starts the class period: students may join until the bell
+    ends (or for a bounded 2h window when no bell is known)."""
+    now = now or datetime.now().astimezone()
+    lesson = current_lesson(db, cls, now)
+    end = None
+    if lesson and lesson.get("end"):
+        try:
+            end = datetime.combine(now.date(),
+                                   datetime.strptime(lesson["end"], "%H:%M").time()).astimezone()
+        except Exception:
+            end = None
+    if not end or end <= now:
+        end = now + timedelta(hours=2)
+    db.execute(
+        "UPDATE classes SET live_started_at=?, live_ends_at=?, live_by=? WHERE id=?",
+        (now_iso(), end.isoformat(timespec="seconds"), user["id"], cls["id"]))
+
+
 def layout(db, user, title, content, settings=None, extra_head=""):
     settings = settings or db.get_settings()
     primary = settings.get("primary_color") or "#2563eb"
@@ -492,7 +608,9 @@ def layout(db, user, title, content, settings=None, extra_head=""):
         else:
             links = [("/dashboard", "داشبورد من"), ("/classes", "کلاس‌های من"),
                      ("/books", "کتاب‌های درسی"), ("/profile", "حساب من")]
-        nav = "".join(f'<a href="{u}">{esc(t)}</a>' for u, t in links)
+        nav = ('<button class="menu-toggle" id="menuToggle" type="button" aria-label="منو">'
+               '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" '
+               'stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>')
         nav += (f'<span class="role-pill">{esc(user["full_name"] or user["username"])}'
                 f' · {esc(ROLE_LABELS.get(user["role"], user["role"]))}</span>'
                 f'<a href="/logout">خروج</a>')
@@ -506,7 +624,7 @@ def layout(db, user, title, content, settings=None, extra_head=""):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)} | {school}</title>
-<link rel="stylesheet" href="/static/style.css?v=5">
+<link rel="stylesheet" href="/static/style.css?v=6">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
 <style>:root{{--primary:{esc(primary)};--accent:{esc(accent)}}}</style>
 {extra_head}
@@ -517,7 +635,15 @@ def layout(db, user, title, content, settings=None, extra_head=""):
   <nav>{nav}</nav>
 </header>
 <div class="layout">{sidebar}<main class="main">{content}</main></div>
-<footer>{school} · {esc(settings.get("term_name",""))} · پورتال آموزش آنلاین روی Galene</footer>
+<footer>طراحی و توسعه : سید مهدی بیات</footer>
+<script>
+(function(){{var t=document.getElementById('menuToggle'),sb=document.querySelector('.sidebar');
+if(t&&sb){{t.addEventListener('click',function(e){{e.stopPropagation();sb.classList.toggle('open');}});}}
+if(sb){{sb.addEventListener('click',function(e){{if(e.target.closest('a'))sb.classList.remove('open');}});}}
+document.addEventListener('click',function(e){{if(sb&&!sb.contains(e.target)&&e.target.id!=='menuToggle'&&!e.target.closest('#menuToggle'))sb.classList.remove('open');}});
+if(sb){{sb.querySelectorAll('a').forEach(function(a){{if(a.getAttribute('href')===location.pathname)a.classList.add('active');}});}}
+}})();
+</script>
 </body></html>"""
 
 
@@ -824,6 +950,43 @@ def class_detail_page(db, user, cls, query):
         "SELECT * FROM books WHERE class_id=? ORDER BY title", (cls["id"],)).fetchall()
     book_html = "".join(f'<li><a href="/files/books/{b["id"]}">{esc(b["title"])}</a> <span class="muted">({esc(b["kind"])})</span></li>' for b in books)
     manage = can_manage_class(user, cls)
+    cls = refresh_class_live(db, cls)
+    live_now = class_is_live(cls)
+    bells_map = {per: (s, e) for per, s, e in _parse_bells(db.get_settings().get("sync_bells", ""))}
+    today_name = FA_WEEKDAYS.get(datetime.now().astimezone().weekday(), "")
+    today_rows = [r for r in _class_schedules(cls) if str(r.get("day") or "") == today_name]
+    today_rows.sort(key=lambda r: int(r.get("period") or 0))
+    lesson_now = current_lesson(db, cls)
+    lesson_rows = ""
+    for r in today_rows:
+        per = int(r.get("period") or 0)
+        bell = bells_map.get(per)
+        badge = ""
+        if lesson_now and int(lesson_now.get("period") or 0) == per:
+            badge = ('<span class="badge on">زنگ جاری</span>' if lesson_now.get("state") == "now"
+                     else '<span class="badge wait">زنگ بعدی</span>')
+        tname = r.get("teacher_name") or ""
+        if r.get("teacher_id"):
+            tu = db.get_user(r["teacher_id"])
+            if tu:
+                tname = tu["full_name"] or tname
+        lesson_rows += (f'<tr><td>زنگ {per}</td><td>{esc(r.get("subject") or "—")}</td>'
+                        f'<td>{esc(tname or "—")}</td>'
+                        f'<td dir="ltr">{esc(bell[0] if bell else "—")}–{esc(bell[1] if bell else "—")}</td>'
+                        f'<td>{badge}</td></tr>')
+    live_line = (f'<span class="badge on">کلاس فعال است تا ساعت {esc((cls["live_ends_at"] or "")[11:16])}</span>'
+                 if live_now else '<span class="badge off">کلاس فعال نیست — منتظر فعال‌سازی دبیر</span>')
+    activate_forms = ""
+    if manage:
+        activate_forms = (f'<form method="post" action="/classes/{cls["id"]}/end-class"><button class="btn small danger">اتمام کلاس برای همه</button></form>'
+                          if live_now else
+                          f'<form method="post" action="/classes/{cls["id"]}/activate-class"><button class="btn">فعال‌سازی کلاس توسط دبیر</button></form>')
+    lesson_card = f"""
+    <div class="card"><h2>برنامه امروز ({esc(today_name)}) و وضعیت زنگ</h2>
+      <p>{live_line}</p>
+      {"<table><tr><th>زنگ</th><th>درس</th><th>دبیر</th><th>ساعت</th><th></th></tr>" + lesson_rows + "</table>" if lesson_rows else '<p class="muted">برای امروز برنامه‌ای همگام نشده است؛ با همگام‌سازی برنامه هفتگی از سایت، زنگ‌های امروز اینجا نمایش داده می‌شود.</p>'}
+      {activate_forms}
+    </div>"""
     content = f"""
     <h1>{esc(cls["title"])}</h1>{flash(query)}
     <div class="card">
@@ -831,12 +994,13 @@ def class_detail_page(db, user, cls, query):
       · {esc(cls["schedule_text"])}</p>
       <p>{esc(cls["description"])}</p>
       <div class="flex">
-        <a class="btn" href="/classroom/{cls['id']}">🎥 ورود به کلاس زنده</a>
+        <a class="btn" href="/classroom/{cls['id']}">{portal_icon("/classes")} ورود به کلاس زنده</a>
         <a class="btn secondary" href="/classes/{cls['id']}/attendance.csv">دانلود حضورغیاب امروز (CSV)</a>
       </div>
       <p class="muted">کلاس آنلاین، گفت‌وگو و تخته همه در صفحه‌ی کلاسِ همین پورتال برگزار می‌شود؛ ورود جداگانه‌ای لازم نیست.</p>
       {f'<form method="post" action="/classes/{cls["id"]}/sync"><button class="btn secondary">همگام‌سازی اتاق با Galene</button></form>' if manage else ""}
     </div>
+    {lesson_card}
     <div class="card"><h2>اعضای کلاس ({len(members)})</h2>
       <table><tr><th>نام</th><th>نام کاربری</th><th>نقش</th><th>کد</th><th></th></tr>{member_rows}</table>
       {f'''<form method="post" action="/classes/{cls["id"]}/members/add" class="flex" style="margin-top:14px">
@@ -865,6 +1029,9 @@ def classroom_page(db, user, cls):
     live attendance count appears as a pill in the stage head.
     """
     s = db.get_settings()
+    cls = refresh_class_live(db, cls)
+    lesson_now = current_lesson(db, cls)
+    live_now = class_is_live(cls)
     ensure_whiteboard(db, cls["id"])
     wb = db.conn.execute("SELECT * FROM whiteboards WHERE class_id=?", (cls["id"],)).fetchone()
     bg_book = db.conn.execute("SELECT * FROM books WHERE id=?", (wb["background_book_id"],)).fetchone() if wb and wb["background_book_id"] else None
@@ -875,25 +1042,45 @@ def classroom_page(db, user, cls):
         f'<option value="{b["id"]}"{" selected" if bg_book and bg_book["id"]==b["id"] else ""}>{esc(b["title"])} ({esc(b["kind"])})</option>' for b in books)
     board_tools = ""
     if s.get("whiteboard_enabled") == "1":
-        tools_inner = ""
-        if can_manage_class(user, cls):
-            tools_inner = f"""
-            <select id="backgroundBook" style="max-width:320px">{book_opts}</select>
-            <button class="btn small" id="setBackground" type="button">قرار دادن روی تخته</button>"""
+        manage_cls = can_manage_class(user, cls)
+        book_row = ""
+        if manage_cls:
+            book_row = f"""
+            <div class="board-book-row">
+              <select id="backgroundBook" style="max-width:320px">{book_opts}</select>
+              <button class="btn small" id="setBackground" type="button">قرار دادن روی تخته</button>
+            </div>"""
+        toolbar_html = ""
         if can_draw:
-            tools_inner += """
-            <button class="btn small secondary" id="toggleDraw" type="button">تعامل با فایل (اسکرول PDF / کنترل فیلم)</button>
-            <label style="margin:0">رنگ قلم</label><input type="color" id="brushColor" value="#dc2626">
-            <label style="margin:0">ضخامت</label><input type="number" id="brushSize" value="3" min="1" max="12" style="width:64px">
-            <button class="btn small danger" id="clearBoard" type="button">پاک کردن تخته</button>"""
+            toolbar_html = """
+            <div class="board-toolbar" id="boardToolbar">
+              <button class="wbtn active" id="wbToolPen" type="button" title="قلم" aria-label="قلم"></button>
+              <button class="wbtn" id="wbToolErase" type="button" title="پاک‌کن" aria-label="پاک‌کن"></button>
+              <button class="wbtn" id="wbToolLaser" type="button" title="اشاره‌گر لیزری" aria-label="اشاره‌گر لیزری"></button>
+              <button class="wbtn" id="wbToolHand" type="button" title="تعامل با فایل (اسکرول و کنترل فیلم)" aria-label="تعامل با فایل"></button>
+              <span class="wsep"></span>
+              <input type="color" id="brushColor" value="#facc15" title="رنگ قلم" aria-label="رنگ قلم">
+              <input type="range" id="brushSize" min="1" max="14" value="4" title="ضخامت قلم" aria-label="ضخامت قلم">
+              <span class="wsep"></span>
+              <button class="wbtn" id="wbZoomOut" type="button" title="کوچک‌نمایی" aria-label="کوچک‌نمایی"></button>
+              <span class="zoom-label" id="wbZoomLabel">۱۰۰٪</span>
+              <button class="wbtn" id="wbZoomIn" type="button" title="بزرگ‌نمایی" aria-label="بزرگ‌نمایی"></button>
+              <button class="wbtn" id="wbZoomReset" type="button" title="بازنشانی نما" aria-label="بازنشانی نما"></button>
+              <span class="wsep"></span>
+              <button class="wbtn danger" id="clearBoard" type="button" title="پاک کردن همه نوشته‌ها" aria-label="پاک کردن همه"></button>
+            </div>"""
         board_tools = f"""
         <div class="board-section"><h2>تخته تعاملی</h2>
-          <p class="muted">کتاب درسی/PDF/عکس/فیلم را انتخاب کنید تا برای همه روی تخته بیاید؛
-          با قلم روی آن بنویسید — نوشته‌ها لحظه‌ای برای دانش‌آموزان به‌روز می‌شود.</p>
-          <div class="board-tools">{tools_inner}</div>
+          <p class="muted">با قلم روی فایل بنویسید؛ پاک‌کن، اشاره‌گر لیزری و بزرگ‌نمایی در نوار ابزار شناور تخته است.
+          روی موبایل با دو انگشت می‌توانید بزرگ‌نمایی کنید.</p>
+          {book_row}
           <div class="board-wrap" id="boardWrap" data-class-id="{cls['id']}" data-can-draw="{1 if can_draw else 0}">
-            <div class="board-bg" id="boardBg">{book_background_html(db, bg_book)}</div>
-            <canvas id="boardCanvas" style="pointer-events:{'auto' if can_draw else 'none'}"></canvas>
+            <div class="board-inner" id="boardInner">
+              <div class="board-bg" id="boardBg">{book_background_html(db, bg_book)}</div>
+              <canvas id="boardCanvas" style="pointer-events:{'auto' if can_draw else 'none'}"></canvas>
+              <div class="wb-laser" id="wbLaser" hidden></div>
+            </div>
+            {toolbar_html}
           </div>
         </div>"""
     slug = cls["galene_group"] or cls["slug"]
@@ -904,14 +1091,58 @@ def classroom_page(db, user, cls):
              f'<meta name="galene-base" content="{esc((s.get("galene_base_url") or "").rstrip("/"))}">'
              f'<meta name="galene-username" content="{esc(urllib.parse.quote(user["username"]))}">'
              f'<meta name="heartbeat-seconds" content="{esc(s.get("heartbeat_seconds", "15"))}">')
+    if user["role"] == "student" and not live_now:
+        lesson_txt = ""
+        if lesson_now:
+            lesson_txt = (f"زنگ {lesson_now.get('period')} — {esc(lesson_now.get('subject') or '')}"
+                          + (f" — دبیر: {esc(lesson_now.get('teacher_name') or '')}"
+                             if lesson_now.get("teacher_name") else ""))
+        return f"""<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="10">
+<title>{esc(cls["title"])} | در انتظار شروع کلاس</title>
+<link rel="stylesheet" href="/static/style.css?v=6">
+<style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
+</head>
+<body class="waiting-page">
+<div class="waiting-card">
+  <h1>{esc(cls["title"])}</h1>
+  <p class="muted">کلاس هنوز توسط دبیر فعال نشده است.</p>
+  {f'<p><span class="lesson-chip">{lesson_txt}</span></p>' if lesson_txt else ""}
+  <p class="muted">به‌محض فعال‌سازی دبیر، کلاس به‌صورت خودکار برای شما بارگذاری می‌شود.</p>
+  <p><a class="btn secondary" href="/classes/{cls['id']}">بازگشت به صفحه کلاس</a></p>
+</div>
+</body></html>"""
     users_svg = ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" '
                  'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
                  '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c1.2-3.2 3.4-4.5 6-4.5s4.8 1.3 6 4.5"/>'
                  '<path d="M16 5.5a3.5 3.5 0 0 1 0 6.5M17.5 15.7c1.9.6 3 2 3.5 4.3"/></svg>')
+    lesson_bar = ""
+    if lesson_now or can_manage_class(user, cls):
+        chip = ""
+        if lesson_now:
+            bell_txt = (f" ساعت {lesson_now['start']} تا {lesson_now['end']}"
+                        if lesson_now.get("start") else "")
+            state_txt = {"now": "در حال برگزاری", "next": "زنگ بعدی",
+                         "done": "برگزار شد", "today": "امروز"}.get(lesson_now.get("state"), "")
+            chip = (f'<span class="lesson-chip">زنگ {lesson_now.get("period")} · '
+                    f'{esc(lesson_now.get("subject") or "—")} — '
+                    f'{esc(lesson_now.get("teacher_name") or "دبیر کلاس")}{esc(bell_txt)}'
+                    f' <b>({esc(state_txt)})</b></span>')
+        actions = ""
+        if can_manage_class(user, cls):
+            actions = ('<span class="live-badge">کلاس فعال است</span>'
+                       '<button class="btn small danger" id="btnEndClass" type="button">اتمام کلاس برای همه</button>'
+                       if live_now else
+                       '<button class="btn small" id="btnActivate" type="button">شروع کلاس (فعال‌سازی برای دانش‌آموزان)</button>')
+        lesson_bar = f'<div class="lesson-bar" id="lessonBar">{chip}{actions}</div>'
     body = f"""
     <div class="classroom-shell">
       <div class="classroom-main">
         <div class="card live-card">
+          {lesson_bar}
           <div class="stage-head">
             <span class="status-pill wait"><span class="status-dot"></span><span id="liveStatus">در حال اتصال به کلاس…</span></span>
             <span class="presence-pill" id="presencePill" hidden>{users_svg}<span id="presencePillText"></span></span>
@@ -930,7 +1161,7 @@ def classroom_page(db, user, cls):
             <button class="tbtn" id="btnScreen" type="button" disabled title="اشتراک صفحه" aria-label="اشتراک صفحه">اشتراک صفحه</button>
             {record_btn}
             <button class="tbtn" id="btnRaise" type="button" disabled title="دست بلند" aria-label="دست بلند">دست بلند</button>
-            <a class="tbtn leave" id="btnLeave" href="/classes/{cls['id']}" title="ترک کلاس">ترک کلاس</a>
+            <a class="tbtn leave" id="btnLeave" href="/classes/{cls['id']}" data-manage="{1 if can_manage_class(user, cls) else 0}" title="ترک کلاس">ترک کلاس</a>
           </div>
           <p class="stage-hint" style="text-align:center;margin-top:8px">برای روشن کردن دوربین/میکروفون مرورگر از شما اجازه می‌خواهد.</p>
         {board_tools}
@@ -955,6 +1186,18 @@ def classroom_page(db, user, cls):
           </div>
         </div>
       </div>
+    </div>
+    <div class="modal-backdrop" id="leaveModal" hidden>
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="leaveModalTitle">
+        <h3 id="leaveModalTitle">ترک کلاس</h3>
+        <p class="muted">با «خروج خودم» فقط شما خارج می‌شوید؛ اگر تا ۵ دقیقه برنگردید، کلاس برای همه دانش‌آموزان بسته می‌شود.
+        با «اتمام کلاس برای همه»، زنگ همین حالا برای همه پایان می‌یابد.</p>
+        <div class="modal-actions">
+          <button class="btn" id="leaveAllBtn" type="button">اتمام کلاس برای همه</button>
+          <button class="btn secondary" id="leaveSelfBtn" type="button">خروج خودم</button>
+          <button class="btn secondary" id="leaveCancelBtn" type="button">انصراف</button>
+        </div>
+      </div>
     </div>"""
     scripts = ('<script src="/static/galene-protocol.js?v=1"></script>'
                '<script src="/static/classroom.js?v=4" defer></script>'
@@ -964,7 +1207,7 @@ def classroom_page(db, user, cls):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(cls["title"])} | کلاس زنده — {esc(s.get("school_name") or "مدرسه")}</title>
-<link rel="stylesheet" href="/static/style.css?v=5">
+<link rel="stylesheet" href="/static/style.css?v=6">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 {extra}
@@ -1084,14 +1327,10 @@ def reports_page(db, user, query):
         groups_count = db.conn.execute(
             "SELECT COUNT(*) c FROM class_bot_groups WHERE class_id=?",
             (cls["id"],)).fetchone()["c"]
-        if groups_count:
-            send_cell = (f'<form method="post" action="/reports/attendance-send">'
-                         f'<input type="hidden" name="class_id" value="{cls["id"]}">'
-                         f'<input type="hidden" name="date" value="{esc(sess["date"])}">'
-                         f'<button class="btn small secondary">ارسال گزارش حضور به گروه‌های کلاس ({groups_count})</button></form>')
-        else:
-            send_cell = ('<span class="muted">برای این کلاس گروهی ثبت نشده است؛ '
-                         'ثبت گروه از صفحه «ضبط و رندر» انجام می‌شود.</span>')
+        send_cell = (f'<form method="post" action="/reports/attendance-send">'
+                     f'<input type="hidden" name="class_id" value="{cls["id"]}">'
+                     f'<input type="hidden" name="date" value="{esc(sess["date"])}">'
+                     f'<button class="btn small secondary">ارسال گزارش حضور با بات اطلاع‌رسانی مدرسه</button></form>')
         blocks += f"""
     <details class="card report-session">
       <summary><b>{esc(cls["title"])}</b>
@@ -1110,7 +1349,7 @@ def reports_page(db, user, query):
     <h1>گزارشات حضور و غیاب</h1>{flash(query)}
     <div class="alert warn">کلاس‌های برگزار‌شده را می‌بینید؛ با کلیک روی هر رکورد، فهرست حاضرین و غایبین
     و مدت حضور هر دانش‌آموز (به دقیقه و درصد از کل زمان جلسه) باز می‌شود. گزارش هر جلسه را
-    می‌توانید با بات مدرسه به گروه‌های همان کلاس ارسال کنید.</div>
+    با بات اطلاع‌رسانی مدرسه (سایت) و بدون نیاز به تخصیص گروه ارسال می‌شود.</div>
     {blocks or '<div class="card muted">هنوز کلاس برگزار‌شده‌ای ثبت نشده است.</div>'}"""
     return layout(db, user, "گزارشات", content)
 
@@ -1201,6 +1440,37 @@ def recordings_page(db, user, query):
         for p in ("bale", "telegram", "rubika"))
     class_opts = "".join(
         f'<option value="{c["id"]}">{esc(c["title"])}</option>' for c in visible_classes(db, user))
+    inventory = db.conn.execute(
+        "SELECT * FROM bot_groups ORDER BY platform, title, id").fetchall()
+    inv_by_platform = {"bale": [], "telegram": [], "rubika": []}
+    for g in inventory:
+        inv_by_platform.setdefault(g["platform"], []).append(g)
+
+    def inv_options(platform, current_chat):
+        opts = '<option value="">— ندارد —</option>'
+        for g in inv_by_platform.get(platform, []):
+            sel = " selected" if current_chat == g["chat_id"] else ""
+            label = g["title"] or g["chat_id"]
+            opts += f'<option value="{esc(g["chat_id"])}"{sel}>{esc(label)} ({esc(g["chat_id"])})</option>'
+        return opts
+
+    assign_blocks = ""
+    for c in visible_classes(db, user):
+        cur = {g["platform"]: g["chat_id"] for g in group_by_class.get(c["id"], [])}
+        assign_blocks += f"""
+        <form method="post" action="/recordings/groups/assign" class="assign-row">
+          <b>{esc(c["title"])}</b>
+          <label>بله <select name="bale_chat_id">{inv_options("bale", cur.get("bale", ""))}</select></label>
+          <label>تلگرام <select name="telegram_chat_id">{inv_options("telegram", cur.get("telegram", ""))}</select></label>
+          <label>روبیکا <select name="rubika_chat_id">{inv_options("rubika", cur.get("rubika", ""))}</select></label>
+          <input type="hidden" name="class_id" value="{c["id"]}">
+          <button class="btn small">ذخیره تخصیص</button>
+        </form>"""
+    inventory_rows = ""
+    for g in inventory:
+        inventory_rows += (f'<tr><td>{esc(PLATFORM_LABELS.get(g["platform"], g["platform"]))}</td>'
+                           f'<td>{esc(g["title"] or "—")}</td>'
+                           f'<td dir="ltr" style="text-align:left">{esc(g["chat_id"])}</td></tr>')
     content = f"""
     <h1>ضبط کلاس‌ها و صف رندر با تأخیر</h1>{flash(query)}
     <div class="alert warn">تنظیم فعلی: رندر هر ضبط <b>{esc(s.get("recording_delay_minutes"))} دقیقه</b> بعد از پایان کلاس
@@ -1225,21 +1495,16 @@ def recordings_page(db, user, query):
     </form>
     <div class="card"><table><tr><th>عنوان</th><th>کلاس</th><th>وضعیت</th><th>خروجی</th><th>ارسال به گروه</th><th></th></tr>
     {body or '<tr><td colspan="6" class="muted">هنوز ضبطی در صف نیست.</td></tr>'}</table></div>
-    <form method="post" action="/recordings/groups/add" class="card">
-      <h2 style="margin-top:0">گروه‌های پیام‌رسان کلاس‌ها</h2>
-      <p class="muted">برای هر کلاس، گروه بله/تلگرام/روبیکا را ثبت کنید تا فیلم ضبط‌شده و گزارش حضور مستقیم به همان گروه ارسال شود.
-      شناسه گروه (chat_id) در بات مدرسه قابل مشاهده است.</p>
-      <div class="field-row">
-        <div><label>کلاس</label><select name="class_id">{class_opts}</select></div>
-        <div><label>پیام‌رسان</label><select name="platform">
-          <option value="bale">بله</option><option value="telegram">تلگرام</option><option value="rubika">روبیکا</option></select></div>
-        <div><label>شناسه گروه (chat_id)</label><input name="chat_id" required dir="ltr" placeholder="-1001234567890"></div>
-        <div><label>عنوان گروه (اختیاری)</label><input name="title" placeholder="گروه ریاضی هفتم"></div>
-      </div>
-      <p><button class="btn">ثبت گروه برای کلاس</button></p>
-    </form>
-    <div class="card"><table><tr><th>کلاس</th><th>پیام‌رسان</th><th>شناسه گروه</th><th>عنوان</th><th></th></tr>
-    {grows or '<tr><td colspan="5" class="muted">هنوز گروهی ثبت نشده است.</td></tr>'}</table></div>
+    <div class="card">
+      <h2 style="margin-top:0">تخصیص گروه‌های بات به کلاس‌ها</h2>
+      <p class="muted">گروه‌هایی که ربات مدرسه در آن‌ها عضو است، هنگام همگام‌سازی با سایت در فهرست زیر می‌آیند.
+      برای هر کلاس از هر پیام‌رسان حداکثر یک گروه انتخاب کنید؛ فیلم ضبط‌شده همان کلاس به گروه‌های انتخاب‌شده ارسال می‌شود.
+      اگر فهرستی خالی است، در تنظیمات پلاگین سایت «اجازهٔ همگام‌سازی توکن ربات‌ها و گروه‌ها» را فعال و همگام‌سازی را اجرا کنید.</p>
+      {assign_blocks or '<p class="muted">کلاسی برای نمایش نیست.</p>'}
+    </div>
+    <div class="card"><h2 style="margin-top:0">گروه‌های موجود در بات‌ها (همگام‌شده از سایت)</h2>
+    <table><tr><th>پیام‌رسان</th><th>عنوان گروه</th><th>شناسه گروه</th></tr>
+    {inventory_rows or '<tr><td colspan="3" class="muted">هنوز گروهی همگام نشده است؛ پس از همگام‌سازی با سایت اینجا نمایش داده می‌شود.</td></tr>'}</table></div>
     <div class="card muted">ارسال گزارش حضور و مشاهده مدت حضور دانش‌آموزان در صفحه «گزارشات» انجام می‌شود.</div>
     <div class="card"><h2 style="margin-top:0">آخرین ارسال‌های بات</h2>
     <table><tr><th>زمان</th><th>نوع</th><th>پیام‌رسان</th><th>وضعیت</th><th>جزئیات</th></tr>
@@ -1761,10 +2026,14 @@ class Handler(BaseHTTPRequestHandler):
                                                   - datetime.fromisoformat(min(firsts))).total_seconds()))
                 except Exception:
                     session_seconds = 0
+            cls = refresh_class_live(db, cls)
             return self.send_json({"members": out_members,
                                    "total": len(out_members),
                                    "online": sum(1 for m in out_members if m["online"]),
-                                   "session_seconds": session_seconds})
+                                   "session_seconds": session_seconds,
+                                   "class_active": class_is_live(cls),
+                                   "can_manage": can_manage_class(user, cls),
+                                   "live_ends_at": cls["live_ends_at"] or ""})
 
         m = re.match(r"^/api/classes/(\d+)/galene-status$", path)
         if m:
@@ -2163,6 +2432,29 @@ class Handler(BaseHTTPRequestHandler):
                        (cls["id"], platform, chat_id, form.get("title", ""), now_iso()))
             return self.redirect("/recordings?msg=" + urllib.parse.quote("گروه کلاس ثبت شد"))
 
+        if path == "/recordings/groups/assign":
+            if user["role"] == "student":
+                return self.forbidden()
+            form = self.form_fields()
+            cls = get_class(db, int(form.get("class_id") or 0))
+            if not cls or not can_manage_class(user, cls):
+                return self.forbidden()
+            db.execute("DELETE FROM class_bot_groups WHERE class_id=?", (cls["id"],))
+            for platform in ("bale", "telegram", "rubika"):
+                chat_id = (form.get(platform + "_chat_id") or "").strip()
+                if not chat_id:
+                    continue
+                inv = db.conn.execute(
+                    "SELECT title FROM bot_groups WHERE platform=? AND chat_id=?",
+                    (platform, chat_id)).fetchone()
+                if not inv:
+                    continue
+                db.execute(
+                    "INSERT OR IGNORE INTO class_bot_groups(class_id,platform,chat_id,title,created_at) "
+                    "VALUES(?,?,?,?,?)",
+                    (cls["id"], platform, chat_id, inv["title"] or "", now_iso()))
+            return self.redirect("/recordings?msg=" + urllib.parse.quote("تخصیص گروه‌های کلاس ذخیره شد"))
+
         m = re.match(r"^/recordings/groups/(\d+)/delete$", path)
         if m:
             if user["role"] == "student":
@@ -2185,14 +2477,13 @@ class Handler(BaseHTTPRequestHandler):
             settings = db.get_settings()
             date_str = form.get("date") or None
             back = "/reports" if date_str else "/recordings"
-            sent, bridge_ok = send_attendance_report(db, cls, date_str, settings)
-            if not sent and not bridge_ok:
+            bridge_ok = send_attendance_report(db, cls, date_str, settings)
+            if not bridge_ok:
                 return self.redirect(back + "?err=" + urllib.parse.quote(
-                    "گروهی برای این کلاس ثبت نشده یا ارسال ناموفق بود"))
-            msg = f"گزارش حضور برای {sent} گروه ارسال شد"
-            if bridge_ok:
-                msg += " و به سایت مدرسه (بات‌های سایت) فرستاده شد"
-            return self.redirect(back + "?msg=" + urllib.parse.quote(msg))
+                    "ارسال از طریق بات اطلاع‌رسانی مدرسه ممکن نیست؛ ابتدا در تنظیمات، "
+                    "همگام‌سازی با سایت مدرسه (آدرس سایت و کلید bridge) را فعال کنید"))
+            return self.redirect(back + "?msg=" + urllib.parse.quote(
+                "گزارش حضور با بات اطلاع‌رسانی مدرسه ارسال شد"))
 
         # ---- APIs -------------------------------------------------------
         m = re.match(r"^/api/classes/(\d+)/galene-token$", path)
@@ -2200,6 +2491,10 @@ class Handler(BaseHTTPRequestHandler):
             cls = get_class(db, int(m.group(1)))
             if not cls or not can_enter_class(user, cls):
                 return self.send_json({"error": "forbidden"}, 403)
+            if user["role"] == "student":
+                cls = refresh_class_live(db, cls)
+                if not class_is_live(cls):
+                    return self.send_json({"error": "class_not_active"}, 403)
             self.read_body()
             settings = db.get_settings()
             secret = get_or_create_secret(db)
@@ -2214,6 +2509,32 @@ class Handler(BaseHTTPRequestHandler):
                 "base": (settings.get("galene_base_url") or "").rstrip("/"),
                 "username": user["username"],
             })
+
+        m = re.match(r"^/classes/(\d+)/(activate-class|end-class)$", path)
+        if m:
+            cls = get_class(db, int(m.group(1)))
+            if not cls or not can_manage_class(user, cls):
+                return self.forbidden()
+            self.read_body()
+            if m.group(2) == "activate-class":
+                activate_class(db, cls, user)
+                msg = "کلاس فعال شد؛ دانش‌آموزان می‌توانند وارد شوند"
+            else:
+                db.execute("UPDATE classes SET live_ends_at=? WHERE id=?", (now_iso(), cls["id"]))
+                msg = "کلاس برای همه پایان یافت"
+            return self.redirect(f"/classes/{cls['id']}?msg=" + urllib.parse.quote(msg))
+
+        m = re.match(r"^/api/classes/(\d+)/(activate|end)$", path)
+        if m:
+            cls = get_class(db, int(m.group(1)))
+            if not cls or not can_manage_class(user, cls):
+                return self.send_json({"error": "forbidden"}, 403)
+            self.read_body()
+            if m.group(2) == "activate":
+                activate_class(db, cls, user)
+            else:
+                db.execute("UPDATE classes SET live_ends_at=? WHERE id=?", (now_iso(), cls["id"]))
+            return self.send_json({"ok": True, "live": class_is_live(get_class(db, cls["id"]))})
 
         m = re.match(r"^/api/classes/(\d+)/heartbeat$", path)
         if m:
@@ -2232,7 +2553,10 @@ class Handler(BaseHTTPRequestHandler):
                 "WHEN attendance.last_seen='' THEN 0 "
                 "ELSE MIN(MAX((julianday(excluded.last_seen)-julianday(attendance.last_seen))*86400.0,0),120) END",
                 (cls["id"], user["id"], today_str(), stamp, stamp))
-            return self.send_json({"ok": True, "now": stamp})
+            cls = refresh_class_live(db, cls)
+            return self.send_json({"ok": True, "now": stamp,
+                                   "class_active": class_is_live(cls),
+                                   "can_manage": can_manage_class(user, cls)})
 
         m = re.match(r"^/api/classes/(\d+)/whiteboard/stroke$", path)
         if m:
@@ -2254,13 +2578,15 @@ class Handler(BaseHTTPRequestHandler):
                     clean_points.append([max(0, min(1000, int(p[0]))), max(0, min(1000, int(p[1])))])
                 except Exception:
                     continue
+            _maxw = 48 if stroke.get("erase") else 12
             clean = {"color": str(stroke.get("color", "#dc2626"))[:16],
-                     "width": max(1, min(12, int(stroke.get("width", 3)))),
+                     "width": max(1, min(_maxw, int(stroke.get("width", 3)))),
+                     "erase": 1 if stroke.get("erase") else 0,
                      "points": clean_points}
             ensure_whiteboard(db, cls["id"])
             cur = db.execute(
-                "INSERT INTO whiteboard_strokes(class_id,color,width,points_json) VALUES(?,?,?,?)",
-                (cls["id"], clean["color"], clean["width"], json.dumps(clean["points"])))
+                "INSERT INTO whiteboard_strokes(class_id,color,width,erase,points_json) VALUES(?,?,?,?,?)",
+                (cls["id"], clean["color"], clean["width"], clean["erase"], json.dumps(clean["points"])))
             seq = cur.lastrowid
             count = db.conn.execute(
                 "SELECT COUNT(*) c FROM whiteboard_strokes WHERE class_id=?",
