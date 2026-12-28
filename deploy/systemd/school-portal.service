@@ -1,0 +1,18 @@
+[Unit]
+Description=School portal for Galene
+After=network.target
+
+[Service]
+Type=simple
+User=galene
+Group=galene
+WorkingDirectory=/opt/school
+Environment=PORTAL_PUBLIC_URL=https://portal.example.org
+Environment=GALENE_BASE_URL=https://meet.example.org
+Environment=GALENE_RECORDINGS_DIR=/opt/school/galene/recordings
+ExecStart=/usr/bin/python3 -m portal.app --host 127.0.0.1 --port 8000 --db data/portal.db --uploads data/uploads
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
