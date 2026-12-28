@@ -41,8 +41,12 @@ from portal.db import (  # noqa: E402
 )
 from portal.excel_import import parse_spreadsheet, rows_to_dicts  # noqa: E402
 from portal.galene_sync import (  # noqa: E402
-    get_or_create_secret, make_jwt, permissions_for_role,
+    galene_slug_for, get_or_create_secret, make_jwt, permissions_for_role,
     sync_class_to_galene, group_url, sync_school_branding,
+)
+from portal.tenancy import (  # noqa: E402
+    TENANT_SCOPED_SETTING_KEYS, resolve_tenant, tenant_of,
+    is_platform_admin, effective_settings, user_settings,
 )
 from portal.recording_worker import queue_recording  # noqa: E402
 from portal.bot_sender import (  # noqa: E402
@@ -141,13 +145,17 @@ def unique_slug(db, base_text: str, fallback_prefix="class") -> str:
 # --------------------------------------------------------------------------
 
 def visible_classes(db, user):
-    if user["role"] == "admin":
+    if is_platform_admin(user):
         return db.conn.execute("SELECT * FROM classes ORDER BY title").fetchall()
+    if user["role"] == "admin":
+        return db.conn.execute(
+            "SELECT * FROM classes WHERE tenant_id=? ORDER BY title",
+            (tenant_of(user),)).fetchall()
     if user["role"] == "teacher":
         return db.conn.execute(
             "SELECT DISTINCT c.* FROM classes c LEFT JOIN class_members m ON m.class_id=c.id "
-            "WHERE c.teacher_id=? OR m.user_id=? ORDER BY c.title",
-            (user["id"], user["id"])).fetchall()
+            "WHERE (c.teacher_id=? OR m.user_id=?) AND c.tenant_id=? ORDER BY c.title",
+            (user["id"], user["id"], tenant_of(user))).fetchall()
     return db.conn.execute(
         "SELECT c.* FROM classes c JOIN class_members m ON m.class_id=c.id "
         "WHERE m.user_id=? ORDER BY c.title", (user["id"],)).fetchall()
@@ -164,11 +172,19 @@ def get_class(db, class_id):
 
 
 def can_manage_class(user, cls) -> bool:
+    if is_platform_admin(user):
+        return True
+    if cls is not None and tenant_of(cls) != tenant_of(user):
+        return False
     return user["role"] == "admin" or (cls is not None and cls["teacher_id"] == user["id"])
 
 
 def can_enter_class(user, cls) -> bool:
     if cls is None:
+        return False
+    if is_platform_admin(user):
+        return True
+    if tenant_of(cls) != tenant_of(user):
         return False
     if user["role"] == "admin" or cls["teacher_id"] == user["id"]:
         return True
@@ -179,6 +195,8 @@ def can_enter_class(user, cls) -> bool:
 
 
 def book_visible_to(book, user, db) -> bool:
+    if not is_platform_admin(user) and tenant_of(book) != tenant_of(user):
+        return False
     if user["role"] in ("admin", "teacher"):
         return True
     if book["class_id"] is None:
@@ -272,7 +290,7 @@ def kind_for_filename(filename: str) -> str | None:
     return "other"
 
 
-def import_student_records(db, records, default_class: str = "") -> dict:
+def import_student_records(db, records, default_class: str = "", tenant_id: int = 1) -> dict:
     stats = {"created": 0, "updated": 0, "classes_created": 0, "enrolled": 0, "skipped": 0}
     for rec in records:
         username = (rec.get("username") or "").strip()
@@ -298,7 +316,8 @@ def import_student_records(db, records, default_class: str = "") -> dict:
             password = (rec.get("password") or "").strip() or code or "123456"
             try:
                 user_id = db.create_user(username, password, role, full_name,
-                                         student_code=code, phone=phone, class_label=class_label)
+                                         student_code=code, phone=phone, class_label=class_label,
+                                         tenant_id=tenant_id)
                 stats["created"] += 1
             except Exception:
                 stats["skipped"] += 1
@@ -310,8 +329,8 @@ def import_student_records(db, records, default_class: str = "") -> dict:
             if cls is None:
                 slug = unique_slug(db, class_label)
                 cur = db.execute(
-                    "INSERT INTO classes(title,slug,galene_group,grade) VALUES(?,?,?,?)",
-                    (class_label, slug, slug, rec.get("grade", "")))
+                    "INSERT INTO classes(title,slug,galene_group,grade,tenant_id) VALUES(?,?,?,?,?)",
+                    (class_label, slug, slug, rec.get("grade", ""), int(tenant_id or 1)))
                 class_id = cur.lastrowid
                 stats["classes_created"] += 1
             else:
@@ -725,6 +744,8 @@ def activate_class(db, cls, user, period=None, now=None):
 
 def layout(db, user, title, content, settings=None, extra_head=""):
     settings = settings or db.get_settings()
+    if user and not is_platform_admin(user):
+        settings = {**settings, **db.get_tenant_settings(tenant_of(user))}
     primary = settings.get("primary_color") or "#2563eb"
     accent = settings.get("accent_color") or "#0ea5e9"
     school = esc(settings.get("school_name") or "مدرسه")
@@ -811,8 +832,8 @@ def flash(query) -> str:
 # Pages
 # --------------------------------------------------------------------------
 
-def landing_page(db):
-    s = db.get_settings()
+def landing_page(db, tenant_id=1):
+    s = effective_settings(db, tenant_id)
 
     def _ic(paths, size=26):
         return ('<svg width="%d" height="%d" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
@@ -856,8 +877,8 @@ def landing_page(db):
     return layout(db, None, "پورتال مدرسه", content, s)
 
 
-def login_page(db, query):
-    s = db.get_settings()
+def login_page(db, query, tenant_id=1):
+    s = effective_settings(db, tenant_id)
     nxt = esc(query.get("next", ["/dashboard"])[0])
     content = f"""<div class="login-wrap"><div class="card">
       <h1>ورود به پورتال {esc(s.get("school_name"))}</h1>{flash(query)}
@@ -872,15 +893,27 @@ def login_page(db, query):
 
 
 def dashboard_page(db, user):
-    s = db.get_settings()
+    s = user_settings(db, user)
     classes = visible_classes(db, user)
-    books = db.conn.execute("SELECT COUNT(*) c FROM books").fetchone()["c"]
-    recordings = db.conn.execute(
-        "SELECT COUNT(*) c FROM recordings WHERE status IN ('scheduled','rendering')"
-    ).fetchone()["c"]
-    today_att = db.conn.execute(
-        "SELECT COUNT(*) c FROM attendance WHERE date=? AND last_seen<>''", (today_str(),)
-    ).fetchone()["c"]
+    if is_platform_admin(user):
+        books = db.conn.execute("SELECT COUNT(*) c FROM books").fetchone()["c"]
+        recordings = db.conn.execute(
+            "SELECT COUNT(*) c FROM recordings WHERE status IN ('scheduled','rendering')"
+        ).fetchone()["c"]
+        today_att = db.conn.execute(
+            "SELECT COUNT(*) c FROM attendance WHERE date=? AND last_seen<>''", (today_str(),)
+        ).fetchone()["c"]
+    else:
+        _tid = tenant_of(user)
+        books = db.conn.execute(
+            "SELECT COUNT(*) c FROM books WHERE tenant_id=?", (_tid,)).fetchone()["c"]
+        recordings = db.conn.execute(
+            "SELECT COUNT(*) c FROM recordings WHERE status IN ('scheduled','rendering') AND tenant_id=?",
+            (_tid,)).fetchone()["c"]
+        today_att = db.conn.execute(
+            "SELECT COUNT(*) c FROM attendance a JOIN classes c ON c.id=a.class_id "
+            "WHERE a.date=? AND a.last_seen<>'' AND c.tenant_id=?",
+            (today_str(), _tid)).fetchone()["c"]
     role_titles = {"admin": "داشبورد مدیر مدرسه", "teacher": "داشبورد دبیر", "student": "داشبورد دانش‌آموز"}
     cards = ""
     for cls in classes[:6]:
@@ -905,7 +938,7 @@ def dashboard_page(db, user):
 
 
 def settings_page(db, user, query):
-    s = db.get_settings()
+    s = effective_settings(db, tenant_of(user))
     def field(key, label, **kw):
         attrs = "".join(f' {k}="{esc(v)}"' for k, v in kw.items())
         return (f'<div><label>{label}</label>'
@@ -1021,11 +1054,27 @@ def settings_page(db, user, query):
 
 
 def users_page(db, user, query):
-    rows = db.conn.execute("SELECT * FROM users ORDER BY role, full_name").fetchall()
+    _tenants = {}
+    try:
+        _tenants = {t["id"]: t["slug"] for t in db.conn.execute("SELECT id, slug FROM tenants")}
+    except Exception:
+        pass
+    if is_platform_admin(user):
+        rows = db.conn.execute("SELECT * FROM users ORDER BY tenant_id, role, full_name").fetchall()
+    else:
+        rows = db.conn.execute(
+            "SELECT * FROM users WHERE tenant_id=? ORDER BY role, full_name",
+            (tenant_of(user),)).fetchall()
+    _tenant_options = ""
+    if is_platform_admin(user):
+        _tenant_options = ('<div><label>مدرسه (tenant)</label><select name="tenant_id">'
+                           + "".join(f'<option value="{t["id"]}">{esc(t["slug"])}</option>'
+                                     for t in db.conn.execute("SELECT * FROM tenants ORDER BY id"))
+                           + "</select></div>")
     body_rows = "".join(
         f'<tr><td>{esc(r["username"])}</td><td>{esc(r["full_name"])}</td>'
         f'<td><span class="badge">{esc(ROLE_LABELS.get(r["role"], r["role"]))}</span></td>'
-        f'<td>{esc(r["student_code"])}</td><td>{esc(r["class_label"])}</td>'
+        f'<td>{esc(r["student_code"])}</td><td>{esc(r["class_label"])}</td><td>{esc(_tenants.get(tenant_of(r), ""))}</td>'
         f'<td>{"فعال" if r["is_active"] else "غیرفعال"}</td>'
         f'<td><form method="post" action="/admin/users/{r["id"]}/toggle">'
         f'<button class="btn small secondary">فعال/غیرفعال</button></form></td></tr>'
@@ -1044,11 +1093,12 @@ def users_page(db, user, query):
         <div><label>کد دانش‌آموزی/ملی</label><input name="student_code"></div>
         <div><label>موبایل</label><input name="phone"></div>
         <div><label>کلاس (برچسب)</label><input name="class_label"></div>
+        {_tenant_options}
       </div>
       <p><button class="btn">افزودن</button></p>
     </form>
     <div class="card"><table><tr><th>نام کاربری</th><th>نام</th><th>نقش</th><th>کد</th>
-    <th>کلاس</th><th>وضعیت</th><th></th></tr>{body_rows}</table></div>"""
+    <th>کلاس</th><th>مدرسه</th><th>وضعیت</th><th></th></tr>{body_rows}</table></div>"""
     return layout(db, user, "کاربران", content)
 
 
@@ -1222,7 +1272,7 @@ def classroom_page(db, user, cls):
     cards. Participants + chat live in one tabbed side panel, and the
     live attendance count appears as a pill in the stage head.
     """
-    s = db.get_settings()
+    s = user_settings(db, user)
     cls = refresh_class_live(db, cls)
     lesson_now = current_lesson(db, cls)
     live_now = class_is_live(cls)
@@ -1279,7 +1329,7 @@ def classroom_page(db, user, cls):
             {toolbar_html}
           </div>
         </div>"""
-    slug = cls["galene_group"] or cls["slug"]
+    slug = galene_slug_for(cls)
     record_btn = ('<button class="tbtn" id="btnRecord" type="button" hidden title="شروع ضبط" aria-label="ضبط کلاس">شروع ضبط</button>'
                   if user["role"] in ("admin", "teacher") else "")
     extra = (f'<meta name="class-id" content="{cls["id"]}">'
@@ -1554,11 +1604,17 @@ def reports_page(db, user, query):
         except Exception:
             return 0
 
-    if user["role"] == "admin":
+    if user["role"] == "admin" and is_platform_admin(user):
         sessions = db.conn.execute(
             "SELECT a.class_id, a.date, MIN(a.first_seen) first_seen, MAX(a.last_seen) last_seen "
             "FROM attendance a GROUP BY a.class_id, a.date "
             "ORDER BY a.date DESC, a.class_id LIMIT 200").fetchall()
+    elif user["role"] == "admin":
+        sessions = db.conn.execute(
+            "SELECT a.class_id, a.date, MIN(a.first_seen) first_seen, MAX(a.last_seen) last_seen "
+            "FROM attendance a JOIN classes c ON c.id=a.class_id "
+            "WHERE c.tenant_id=? GROUP BY a.class_id, a.date "
+            "ORDER BY a.date DESC, a.class_id LIMIT 200", (tenant_of(user),)).fetchall()
     else:
         sessions = db.conn.execute(
             "SELECT a.class_id, a.date, MIN(a.first_seen) first_seen, MAX(a.last_seen) last_seen "
@@ -1635,9 +1691,15 @@ def reports_page(db, user, query):
 
 
 def recordings_page(db, user, query):
-    rows = db.conn.execute(
-        "SELECT r.*, c.title class_title FROM recordings r LEFT JOIN classes c ON c.id=r.class_id "
-        "ORDER BY r.scheduled_at DESC, r.id DESC").fetchall()
+    if is_platform_admin(user):
+        rows = db.conn.execute(
+            "SELECT r.*, c.title class_title FROM recordings r LEFT JOIN classes c ON c.id=r.class_id "
+            "ORDER BY r.scheduled_at DESC, r.id DESC").fetchall()
+    else:
+        rows = db.conn.execute(
+            "SELECT r.*, c.title class_title FROM recordings r LEFT JOIN classes c ON c.id=r.class_id "
+            "WHERE r.tenant_id=? ORDER BY r.scheduled_at DESC, r.id DESC",
+            (tenant_of(user),)).fetchall()
     status_label = {"scheduled": "در صف (زمان‌بندی‌شده)", "rendering": "در حال رندر",
                     "done": "آماده", "failed": "ناموفق", "cancelled": "لغوشده"}
     s = db.get_settings()
@@ -1979,6 +2041,9 @@ def tenants_page(db, user, query):
         <div><label>شناسه یکتا (slug)</label><input name="slug" dir="ltr" placeholder="school-a"></div>
         <div><label>دامنه پورتال این مدرسه</label><input name="domain" dir="ltr" placeholder="class-a.example.ir"></div>
         <div><label>آدرس سایت مدرسه (پلاگین)</label><input name="sync_site_url" dir="ltr" placeholder="https://school-a.ir"></div>
+        <div><label>نام کاربری مدیر این مدرسه (اختیاری)</label><input name="admin_username" dir="ltr"></div>
+        <div><label>رمز مدیر مدرسه (اختیاری)</label><input name="admin_password" type="password"></div>
+        <div><label>نام مدیر مدرسه</label><input name="admin_name"></div>
       </div>
       <p class="muted">کلید bridge این مدرسه خودکار ساخته می‌شود و در کارت مدرسه (فقط مدیر سرور) قابل مشاهده است.</p>
       <p><button class="btn">ثبت مدرسه</button></p>
@@ -2253,6 +2318,18 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(chunk)
                 remaining -= len(chunk)
 
+    @property
+    def tenant(self) -> dict:
+        """School (tenant) resolved from the Host header for this request."""
+        cached = getattr(self, "_tenant_cache", None)
+        if cached is None:
+            try:
+                cached = resolve_tenant(self.db, self.headers.get("Host", ""))
+            except Exception:
+                cached = {"id": 1}
+            self._tenant_cache = cached
+        return cached
+
     def _is_https(self):
         """True when the request arrived over HTTPS (directly or via the
         Caddy proxy's X-Forwarded-Proto). Used for the Secure cookie flag:
@@ -2294,14 +2371,25 @@ class Handler(BaseHTTPRequestHandler):
         {action, nonce, at, data} with the X-Baci HMAC header; the reply
         is {body, mac} signed over nonce+body. Replay-protected through
         bridge_nonces. Unknown actions get a signed harmless refusal."""
-        settings = db.get_settings()
-        key = (settings.get("sync_bridge_key") or "").strip()
-        if len(key) != 64:
+        _keys = []
+        try:
+            _tkey = (db.get_tenant_settings(self.tenant["id"])
+                     .get("sync_bridge_key") or "").strip()
+            if len(_tkey) == 64:
+                _keys.append(_tkey)
+        except Exception:
+            pass
+        _gkey = (db.get_settings().get("sync_bridge_key") or "").strip()
+        if len(_gkey) == 64 and _gkey not in _keys:
+            _keys.append(_gkey)
+        if not _keys:
             return self.send_json({"ok": False}, 403)
         raw = self.read_body()
         if not raw or len(raw) > 2097152:
             return self.send_json({"ok": False}, 400)
-        if not hmac.compare_digest(bridge_mac(key, raw), self.headers.get("X-Baci", "")):
+        _mac = self.headers.get("X-Baci", "")
+        key = next((k for k in _keys if hmac.compare_digest(bridge_mac(k, raw), _mac)), "")
+        if not key:
             return self.send_json({"ok": False}, 403)
         try:
             req = json.loads(raw.decode("utf-8"))
@@ -2443,13 +2531,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             if self.current_user():
                 return self.redirect("/dashboard")
-            return self.send_html(landing_page(db))
+            return self.send_html(landing_page(db, self.tenant["id"]))
 
         if path == "/login":
             if self.current_user():
                 nxt = query.get("next", ["/dashboard"])[0]
                 return self.redirect(nxt if nxt.startswith("/") else "/dashboard")
-            return self.send_html(login_page(db, query))
+            return self.send_html(login_page(db, query, self.tenant["id"]))
 
         if path == "/logout":
             cookie = self.headers.get("Cookie", "")
@@ -2483,6 +2571,9 @@ class Handler(BaseHTTPRequestHandler):
             if not user:
                 return
             if user["role"] != "admin":
+                return self.forbidden()
+            if path in ("/admin/monitoring", "/admin/logs", "/admin/tenants") \
+                    and not is_platform_admin(user):
                 return self.forbidden()
             if path == "/admin/settings":
                 return self.send_html(settings_page(db, user, query))
@@ -2597,7 +2688,7 @@ class Handler(BaseHTTPRequestHandler):
             user = self.require(path)
             if not user:
                 return
-            if not feature_enabled(db.get_settings(), QUIZ_SETTING):
+            if not feature_enabled(user_settings(db, user), QUIZ_SETTING):
                 return self.send_html(feature_disabled_page(db, user, "آزمون‌ها"))
             return self.send_html(quizzes_page(db, user, query))
 
@@ -2606,7 +2697,7 @@ class Handler(BaseHTTPRequestHandler):
             user = self.require(path)
             if not user:
                 return
-            if not feature_enabled(db.get_settings(), QUIZ_SETTING):
+            if not feature_enabled(user_settings(db, user), QUIZ_SETTING):
                 return self.send_html(feature_disabled_page(db, user, "آزمون‌ها"))
             quiz = get_quiz(db, int(m.group(1)))
             if not quiz or not quiz_visible_to(db, quiz, user):
@@ -2617,7 +2708,7 @@ class Handler(BaseHTTPRequestHandler):
             user = self.require(path)
             if not user:
                 return
-            if not feature_enabled(db.get_settings(), HOMEWORK_SETTING):
+            if not feature_enabled(user_settings(db, user), HOMEWORK_SETTING):
                 return self.send_html(feature_disabled_page(db, user, "تکالیف"))
             return self.send_html(homework_page(db, user, query))
 
@@ -2626,7 +2717,7 @@ class Handler(BaseHTTPRequestHandler):
             user = self.require(path)
             if not user:
                 return
-            if not feature_enabled(db.get_settings(), HOMEWORK_SETTING):
+            if not feature_enabled(user_settings(db, user), HOMEWORK_SETTING):
                 return self.send_html(feature_disabled_page(db, user, "تکالیف"))
             hw = get_homework(db, int(m.group(1)))
             if not hw or not homework_visible_to(db, hw, user):
@@ -2933,10 +3024,21 @@ class Handler(BaseHTTPRequestHandler):
             if not ok and user and user["is_active"] and user["role"] == "student" \
                     and user["serial_proofs"]:
                 sid = (user["site_id"] or "").split(":")[-1]
-                if sid.isdigit() and verify_serial_proof(
-                        db.get_settings().get("sync_bridge_key", ""), int(sid),
-                        password, user["serial_proofs"]):
-                    ok = True
+                if sid.isdigit():
+                    _skeys = []
+                    try:
+                        _tk = db.get_tenant_settings(
+                            tenant_of(user)).get("sync_bridge_key", "")
+                        if _tk:
+                            _skeys.append(_tk)
+                    except Exception:
+                        pass
+                    _gk = db.get_settings().get("sync_bridge_key", "")
+                    if _gk and _gk not in _skeys:
+                        _skeys.append(_gk)
+                    if any(verify_serial_proof(k, int(sid), password,
+                                               user["serial_proofs"]) for k in _skeys):
+                        ok = True
             _record_login(db, form.get("username", ""), _ip, ok)
             if ok:
                 db.log_event("info", "auth", f"ورود موفق: {user['username']}", user["id"])
@@ -2976,7 +3078,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.forbidden()
             self.read_body()
             try:
-                summary = run_site_sync(db)
+                _tid = self.tenant["id"] if is_platform_admin(user) else tenant_of(user)
+                summary = run_site_sync(db, tenant_id=int(_tid or 1))
                 msg = (f"همگام‌سازی انجام شد: {summary['classes']} کلاس، "
                        f"{summary['students']} دانش‌آموز، {summary['teachers']} دبیر، "
                        f"{summary['management']} مدیر، {summary['bot_tokens']} توکن بات، {summary['bot_groups']} گروه بات")
@@ -2995,8 +3098,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.forbidden()
             form = self.form_fields()
             # colour fields come back as #rrggbb; keep them sane
-            db.set_settings(form)
-            db.log_event("info", "settings", "تنظیمات پورتال ذخیره شد", user["id"])
+            _scoped = {k: v for k, v in form.items() if k in TENANT_SCOPED_SETTING_KEYS}
+            _infra = {k: v for k, v in form.items() if k not in TENANT_SCOPED_SETTING_KEYS}
+            if _infra:
+                db.set_settings(_infra)
+            for _k, _v in _scoped.items():
+                db.set_tenant_setting(tenant_of(user), _k, _v)
+            db.log_event("info", "settings",
+                         "تنظیمات پورتال ذخیره شد (مدرسه جاری)", user["id"])
             try:
                 sync_school_branding(db, BASE_DIR)
                 for row in db.conn.execute("SELECT * FROM classes").fetchall():
@@ -3009,11 +3118,14 @@ class Handler(BaseHTTPRequestHandler):
             if user["role"] != "admin":
                 return self.forbidden()
             form = self.form_fields()
+            _tid = tenant_of(user)
+            if is_platform_admin(user) and (form.get("tenant_id") or "").isdigit():
+                _tid = int(form["tenant_id"])
             try:
                 db.create_user(form.get("username", ""), form.get("password", ""),
                                form.get("role", "student"), form.get("full_name", ""),
                                form.get("student_code", ""), form.get("phone", ""),
-                               form.get("class_label", ""))
+                               form.get("class_label", ""), tenant_id=_tid)
                 return self.redirect("/admin/users?msg=" + urllib.parse.quote("کاربر افزوده شد"))
             except Exception as exc:
                 return self.redirect("/admin/users?err=" + urllib.parse.quote(f"خطا: {exc}"))
@@ -3022,6 +3134,10 @@ class Handler(BaseHTTPRequestHandler):
         if m:
             if user["role"] != "admin":
                 return self.forbidden()
+            if not is_platform_admin(user):
+                _target = db.get_user(int(m.group(1)))
+                if not _target or tenant_of(_target) != tenant_of(user):
+                    return self.forbidden()
             db.execute("UPDATE users SET is_active=1-is_active WHERE id=?", (int(m.group(1)),))
             return self.redirect("/admin/users")
 
@@ -3038,7 +3154,9 @@ class Handler(BaseHTTPRequestHandler):
                 records, _mapping = rows_to_dicts(rows)
                 if not records:
                     return self.redirect("/admin/import?err=" + urllib.parse.quote("فایل ردیفی ندارد یا ستون‌ها شناخته نشدند"))
-                stats = import_student_records(db, records, fields.get("default_class", ""))
+                _tid = self.tenant["id"] if is_platform_admin(user) else tenant_of(user)
+                stats = import_student_records(db, records, fields.get("default_class", ""),
+                                               tenant_id=int(_tid or 1))
                 return self.redirect("/admin/import?msg=" + urllib.parse.quote(
                     f"ایمپورت انجام شد: ایجاد {stats['created']}، به‌روزرسانی {stats['updated']}، "
                     f"کلاس جدید {stats['classes_created']}، عضویت {stats['enrolled']}"))
@@ -3059,11 +3177,12 @@ class Handler(BaseHTTPRequestHandler):
             slug = unique_slug(db, galene_group or f"{title} {form.get('subject','')} {form.get('grade','')}")
             if not galene_group:
                 galene_group = slug
+            _tid = self.tenant["id"] if is_platform_admin(user) else tenant_of(user)
             cur = db.execute(
-                "INSERT INTO classes(title,slug,subject,grade,teacher_id,schedule_text,description,galene_group,created_at) "
-                "VALUES(?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO classes(title,slug,subject,grade,teacher_id,schedule_text,description,galene_group,created_at,tenant_id) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?)",
                 (title, slug, form.get("subject", ""), form.get("grade", ""), teacher_id,
-                 form.get("schedule_text", ""), form.get("description", ""), galene_group, now_iso()))
+                 form.get("schedule_text", ""), form.get("description", ""), galene_group, now_iso(), int(_tid or 1)))
             class_id = cur.lastrowid
             ensure_whiteboard(db, class_id)
             cls = get_class(db, class_id)
@@ -3107,7 +3226,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.redirect(f"/classes/{cls['id']}")
 
         if path == "/admin/monitoring":
-            if user["role"] != "admin":
+            if not is_platform_admin(user):
                 return self.forbidden()
             form = self.form_fields()
             keep = {k: form[k] for k in
@@ -3120,7 +3239,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.redirect("/admin/monitoring?msg=" + urllib.parse.quote("فرضیات ظرفیت ذخیره شد"))
 
         if path == "/admin/tenants":
-            if user["role"] != "admin":
+            if not is_platform_admin(user):
                 return self.forbidden()
             form = self.form_fields()
             name = (form.get("name") or "").strip()
@@ -3137,11 +3256,17 @@ class Handler(BaseHTTPRequestHandler):
             tid = cur.lastrowid
             db.set_tenant_setting(tid, "sync_site_url", (form.get("sync_site_url") or "").strip())
             db.set_tenant_setting(tid, "sync_bridge_key", secrets.token_hex(32))
+            _sa_user = (form.get("admin_username") or "").strip()
+            _sa_pass = form.get("admin_password") or ""
+            if _sa_user and _sa_pass and not db.get_user_by_username(_sa_user):
+                db.create_user(_sa_user, _sa_pass, "admin",
+                               form.get("admin_name", "") or "مدیر مدرسه",
+                               tenant_id=tid)
             db.log_event("info", "tenant", f"مدرسه جدید ثبت شد: {name} ({slug})", user["id"])
             return self.redirect("/admin/tenants?msg=" + urllib.parse.quote("مدرسه جدید ثبت شد؛ کلید bridge آن در کارت مدرسه قابل مشاهده است"))
 
         if path == "/quizzes/create":
-            if not feature_enabled(db.get_settings(), QUIZ_SETTING):
+            if not feature_enabled(user_settings(db, user), QUIZ_SETTING):
                 return self.forbidden()
             if user["role"] not in ("admin", "teacher"):
                 return self.forbidden()
@@ -3150,13 +3275,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.redirect("/quizzes?err=" + urllib.parse.quote("عنوان آزمون الزامی است"))
             cid = form.get("class_id") or None
             qid = create_quiz(db, title=form["title"], class_id=int(cid) if cid else None,
-                              description=form.get("description", ""), created_by=user["id"])
+                              description=form.get("description", ""), created_by=user["id"],
+                              tenant_id=tenant_of(user))
             db.log_event("info", "quiz", f"آزمون ساخته شد: {form['title']}", user["id"])
             return self.redirect(f"/quizzes/{qid}")
 
         m = re.match(r"^/quizzes/(\d+)/questions$", path)
         if m:
-            if not feature_enabled(db.get_settings(), QUIZ_SETTING):
+            if not feature_enabled(user_settings(db, user), QUIZ_SETTING):
                 return self.forbidden()
             quiz = get_quiz(db, int(m.group(1)))
             if not quiz or not quiz_visible_to(db, quiz, user):
@@ -3181,7 +3307,7 @@ class Handler(BaseHTTPRequestHandler):
 
         m = re.match(r"^/quizzes/(\d+)/attempt$", path)
         if m:
-            if not feature_enabled(db.get_settings(), QUIZ_SETTING):
+            if not feature_enabled(user_settings(db, user), QUIZ_SETTING):
                 return self.forbidden()
             quiz = get_quiz(db, int(m.group(1)))
             if not quiz or not quiz_visible_to(db, quiz, user):
@@ -3203,7 +3329,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.redirect(f"/quizzes/{quiz['id']}?msg=" + urllib.parse.quote(msg))
 
         if path == "/homework/create":
-            if not feature_enabled(db.get_settings(), HOMEWORK_SETTING):
+            if not feature_enabled(user_settings(db, user), HOMEWORK_SETTING):
                 return self.forbidden()
             if user["role"] not in ("admin", "teacher"):
                 return self.forbidden()
@@ -3213,13 +3339,14 @@ class Handler(BaseHTTPRequestHandler):
             cid = form.get("class_id") or None
             hid = create_homework(db, title=form["title"], class_id=int(cid) if cid else None,
                                   description=form.get("description", ""),
-                                  due_date=form.get("due_date", ""), created_by=user["id"])
+                                  due_date=form.get("due_date", ""), created_by=user["id"],
+                                  tenant_id=tenant_of(user))
             db.log_event("info", "homework", f"تکلیف تعریف شد: {form['title']}", user["id"])
             return self.redirect(f"/homework/{hid}")
 
         m = re.match(r"^/homework/(\d+)/submit$", path)
         if m:
-            if not feature_enabled(db.get_settings(), HOMEWORK_SETTING):
+            if not feature_enabled(user_settings(db, user), HOMEWORK_SETTING):
                 return self.forbidden()
             hw = get_homework(db, int(m.group(1)))
             if not hw or not homework_visible_to(db, hw, user):
@@ -3247,7 +3374,7 @@ class Handler(BaseHTTPRequestHandler):
 
         m = re.match(r"^/homework/(\d+)/grade/(\d+)$", path)
         if m:
-            if not feature_enabled(db.get_settings(), HOMEWORK_SETTING):
+            if not feature_enabled(user_settings(db, user), HOMEWORK_SETTING):
                 return self.forbidden()
             hw = get_homework(db, int(m.group(1)))
             if not hw:
@@ -3281,11 +3408,11 @@ class Handler(BaseHTTPRequestHandler):
                 fh.write(f["data"])
             class_id = fields.get("class_id") or None
             db.execute(
-                "INSERT INTO books(title,subject,grade,author,description,kind,original_name,stored_name,size,class_id,uploaded_by,created_at) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO books(title,subject,grade,author,description,kind,original_name,stored_name,size,class_id,uploaded_by,created_at,tenant_id) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (fields.get("title") or f["filename"], fields.get("subject", ""), fields.get("grade", ""),
                  fields.get("author", ""), fields.get("description", ""), kind, f["filename"],
-                 stored, len(f["data"]), int(class_id) if class_id else None, user["id"], now_iso()))
+                 stored, len(f["data"]), int(class_id) if class_id else None, user["id"], now_iso(), tenant_of(user)))
             return self.redirect("/books?msg=" + urllib.parse.quote("کتاب به بانک کتاب افزوده شد"))
 
         if path == "/recordings/queue":
@@ -3424,7 +3551,7 @@ class Handler(BaseHTTPRequestHandler):
             settings = db.get_settings()
             date_str = form.get("date") or None
             back = "/reports" if date_str else "/recordings"
-            bridge_ok = send_attendance_report(db, cls, date_str, settings)
+            bridge_ok = send_attendance_report(db, cls, date_str, user_settings(db, user))
             if not bridge_ok:
                 return self.redirect(back + "?err=" + urllib.parse.quote(
                     "ارسال از طریق بات اطلاع‌رسانی مدرسه ممکن نیست؛ ابتدا در تنظیمات، "
@@ -3452,7 +3579,7 @@ class Handler(BaseHTTPRequestHandler):
                              issuer=settings.get("portal_public_url") or "school-portal")
             return self.send_json({
                 "token": token,
-                "group": cls["galene_group"] or cls["slug"],
+                "group": galene_slug_for(cls),
                 "base": (settings.get("galene_base_url") or "").rstrip("/"),
                 "username": user["username"],
             })
@@ -3640,10 +3767,10 @@ class Handler(BaseHTTPRequestHandler):
             with open(os.path.join(UPLOADS_DIR, stored), "wb") as fh:
                 fh.write(f["data"])
             cur = db.execute(
-                "INSERT INTO books(title,subject,grade,author,description,kind,original_name,stored_name,size,class_id,uploaded_by,created_at) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO books(title,subject,grade,author,description,kind,original_name,stored_name,size,class_id,uploaded_by,created_at,tenant_id) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (f["filename"], cls["subject"], cls["grade"], "", "", kind, f["filename"],
-                 stored, len(f["data"]), cls["id"], user["id"], now_iso()))
+                 stored, len(f["data"]), cls["id"], user["id"], now_iso(), tenant_of(cls)))
             book_id = cur.lastrowid
             ensure_whiteboard(db, cls["id"])
             db.execute("UPDATE whiteboards SET background_book_id=?, background_version=background_version+1, "

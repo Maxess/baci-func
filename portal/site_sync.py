@@ -173,7 +173,7 @@ def _unique_username(db, base, exclude_id=None):
         i += 1
 
 
-def _upsert_person(db, role, row, site_prefix, username, full_name, active):
+def _upsert_person(db, role, row, site_prefix, username, full_name, active, tenant_id=1):
     site_id = f"{site_prefix}:{row.get('id')}" if row.get("id") else ""
     existing = _find_user(db, site_id, username, username)
     serial_proofs = json.dumps(row.get("serial_proofs") or [], ensure_ascii=False) \
@@ -190,9 +190,10 @@ def _upsert_person(db, role, row, site_prefix, username, full_name, active):
     uname = _unique_username(db, username or role)
     db.execute(
         "INSERT INTO users(username,password_hash,role,full_name,national_id,site_id,"
-        "serial_proofs,is_active,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+        "serial_proofs,is_active,created_at,tenant_id) VALUES(?,?,?,?,?,?,?,?,?,?)",
         (uname, _portal_password(row.get("login_hash", "")), role, full_name,
-         username if role != "admin" else "", site_id, serial_proofs, active, now_iso()))
+         username if role != "admin" else "", site_id, serial_proofs, active, now_iso(),
+         int(tenant_id or 1)))
     return db.conn.execute("SELECT * FROM users WHERE username=?", (uname,)).fetchone()
 
 
@@ -212,16 +213,22 @@ def _summary_text(s):
             f"مدیر: {s['management']}، توکن بات: {s['bot_tokens']}، گروه بات: {s['bot_groups']}")
 
 
-def run_site_sync(db) -> dict:
-    """Pull a snapshot from the site bridge and upsert everything."""
-    settings = db.get_settings()
+def run_site_sync(db, tenant_id=1) -> dict:
+    """Pull a snapshot from the site bridge and upsert everything.
+
+    ``tenant_id`` scopes the whole sync: this school's bridge key/site
+    URL come from its tenant settings, and every upserted user/class is
+    stamped with the tenant — schools never leak into each other.
+    """
+    settings = db.get_settings(int(tenant_id or 1))
     data = {"groupSync": 1} if settings.get("sync_bot_from_site") == "1" else {}
     snap = bridge_call(settings, "snapshot", data, timeout=120)
     if not isinstance(snap, dict):
         raise SiteSyncError("پاسخ snapshot سایت ساختار مورد انتظار را ندارد")
     if snap.get("bells"):
         try:
-            db.set_setting("sync_bells", json.dumps(snap["bells"], ensure_ascii=False))
+            db.set_tenant_setting(int(tenant_id or 1), "sync_bells",
+                                  json.dumps(snap["bells"], ensure_ascii=False))
         except Exception:
             pass
     summary = {"teachers": 0, "management": 0, "classes": 0, "students": 0,
@@ -237,7 +244,7 @@ def run_site_sync(db) -> dict:
                 full = f"{full} {last}".strip()
             u = _upsert_person(db, "teacher", row, "teachers",
                                (row.get("login_name") or "").strip(), full,
-                               1 if int(row.get("status") or 0) == 1 else 0)
+                               1 if int(row.get("status") or 0) == 1 else 0, tenant_id=tenant_id)
             if u:
                 summary["teachers"] += 1
                 if row.get("id"):
@@ -249,7 +256,7 @@ def run_site_sync(db) -> dict:
         try:
             u = _upsert_person(db, "admin", row, "admins",
                                (row.get("login_name") or "").strip(),
-                               row.get("name") or "", 1 if int(row.get("status") or 0) == 1 else 0)
+                               row.get("name") or "", 1 if int(row.get("status") or 0) == 1 else 0, tenant_id=tenant_id)
             if u:
                 summary["management"] += 1
         except Exception as exc:  # noqa: BLE001
@@ -265,9 +272,16 @@ def run_site_sync(db) -> dict:
                 continue
             cls = None
             if site_id:
-                cls = db.conn.execute("SELECT * FROM classes WHERE site_id=?", (site_id,)).fetchone()
-            if not cls:
+                cls = db.conn.execute(
+                    "SELECT * FROM classes WHERE site_id=? AND tenant_id=?",
+                    (site_id, int(tenant_id or 1))).fetchone()
+            if not cls and int(tenant_id or 1) == 1:
+                # legacy: pre-tenancy imports may exist under tenant 1
                 cls = db.conn.execute("SELECT * FROM classes WHERE title=?", (name,)).fetchone()
+            if not cls:
+                cls = db.conn.execute(
+                    "SELECT * FROM classes WHERE title=? AND tenant_id=?",
+                    (name, int(tenant_id or 1))).fetchone()
             if cls:
                 db.execute("UPDATE classes SET title=?, site_id=CASE WHEN ?!=0 THEN ? ELSE site_id END WHERE id=?",
                            (name, site_id, site_id, cls["id"]))
@@ -279,9 +293,9 @@ def run_site_sync(db) -> dict:
                     slug = f"{slug_base}-{i}"
                     i += 1
                 cur = db.execute(
-                    "INSERT INTO classes(title,slug,subject,grade,galene_group,site_id,created_at) "
-                    "VALUES(?,?,?,?,?,?,?)",
-                    (name, slug, "", "", slug, site_id, now_iso()))
+                    "INSERT INTO classes(title,slug,subject,grade,galene_group,site_id,created_at,tenant_id) "
+                    "VALUES(?,?,?,?,?,?,?,?)",
+                    (name, slug, "", "", slug, site_id, now_iso(), int(tenant_id or 1)))
                 cid = cur.lastrowid
             fresh = db.conn.execute("SELECT * FROM classes WHERE id=?", (cid,)).fetchone()
             try:
@@ -340,7 +354,8 @@ def run_site_sync(db) -> dict:
         try:
             full = _full_name(row.get("first_name"), row.get("last_name"))
             u = _upsert_person(db, "student", row, "students",
-                               (row.get("login_name") or "").strip(), full, 1)
+                               (row.get("login_name") or "").strip(), full, 1,
+                               tenant_id=tenant_id)
             if not u:
                 continue
             summary["students"] += 1

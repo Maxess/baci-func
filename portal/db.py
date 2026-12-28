@@ -91,7 +91,8 @@ CREATE TABLE IF NOT EXISTS users (
     serial_proofs TEXT NOT NULL DEFAULT '',
     is_active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT '',
-    tenant_id INTEGER NOT NULL DEFAULT 1
+    tenant_id INTEGER NOT NULL DEFAULT 1,
+    is_platform_admin INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS classes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -476,6 +477,16 @@ class DB:
             if _tbl in _tables and "tenant_id" not in cols(_tbl):
                 self._main_conn.execute(
                     f"ALTER TABLE {_tbl} ADD COLUMN tenant_id INTEGER NOT NULL DEFAULT 1")
+        if "is_platform_admin" not in cols("users"):
+            self._main_conn.execute(
+                "ALTER TABLE users ADD COLUMN is_platform_admin INTEGER NOT NULL DEFAULT 0")
+            # Legacy single-school installs: their admins operated the
+            # whole server, so they become platform admins of tenant 1.
+            try:
+                self._main_conn.execute(
+                    "UPDATE users SET is_platform_admin=1 WHERE role='admin'")
+            except Exception:
+                pass
         if "recordings" in _tables and "tracks_json" not in cols("recordings"):
             self._main_conn.execute(
                 "ALTER TABLE recordings ADD COLUMN tracks_json TEXT NOT NULL DEFAULT ''")
@@ -539,10 +550,15 @@ class DB:
             self._local.conn = None
 
     # -- settings ---------------------------------------------------------
-    def get_settings(self) -> dict:
+    def get_settings(self, tenant_id=None) -> dict:
         out = dict(DEFAULT_SETTINGS)
         for row in self.conn.execute("SELECT key, value FROM settings"):
             out[row["key"]] = row["value"]
+        if tenant_id is not None:
+            try:
+                out.update(self.get_tenant_settings(int(tenant_id)))
+            except Exception:
+                pass
         return out
 
     def set_setting(self, key: str, value: str):
@@ -619,9 +635,10 @@ class DB:
         ]
         for username, password, role, name in seed:
             self.conn.execute(
-                "INSERT OR IGNORE INTO users(username,password_hash,role,full_name,created_at) "
-                "VALUES(?,?,?,?,?)",
-                (username, hash_password(password), role, name, stamp),
+                "INSERT OR IGNORE INTO users(username,password_hash,role,full_name,created_at,is_platform_admin) "
+                "VALUES(?,?,?,?,?,?)",
+                (username, hash_password(password), role, name, stamp,
+                 1 if role == "admin" else 0),
             )
         self.conn.commit()
 
@@ -635,12 +652,14 @@ class DB:
         ).fetchone()
 
     def create_user(self, username, password, role, full_name="",
-                    student_code="", phone="", class_label=""):
+                    student_code="", phone="", class_label="",
+                    tenant_id=1, is_platform_admin=0):
         cur = self.conn.execute(
-            "INSERT INTO users(username,password_hash,role,full_name,student_code,phone,class_label,created_at) "
-            "VALUES(?,?,?,?,?,?,?,?)",
+            "INSERT INTO users(username,password_hash,role,full_name,student_code,phone,class_label,created_at,tenant_id,is_platform_admin) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?)",
             (username.strip(), hash_password(password), role, full_name.strip(),
-             student_code.strip(), phone.strip(), class_label.strip(), now_iso()),
+             student_code.strip(), phone.strip(), class_label.strip(), now_iso(),
+             int(tenant_id or 1), 1 if is_platform_admin else 0),
         )
         self.conn.commit()
         return cur.lastrowid

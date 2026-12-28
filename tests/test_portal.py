@@ -1483,5 +1483,153 @@ class PortalTest(unittest.TestCase):
         self.assertIn("بازگشت به تبدیل ترک اصلی", done2["log"])
 
 
+    # ---- Phase 2: full tenant scope + platform/school admin roles ----
+
+    def _make_tenant(self, slug="school-b", domain="class-b.example.ir"):
+        from portal.db import now_iso
+        cur = self.db.execute(
+            "INSERT INTO tenants(name,slug,domain,created_at) VALUES(?,?,?,?)",
+            ("مدرسه دوم", slug, domain, now_iso()))
+        return cur.lastrowid
+
+    def _make_tenant_class(self, tenant_id, title, slug):
+        from portal.db import now_iso
+        cur = self.db.execute(
+            "INSERT INTO classes(title,slug,galene_group,created_at,tenant_id) "
+            "VALUES(?,?,?,?,?)", (title, slug, slug, now_iso(), tenant_id))
+        return self.db.conn.execute(
+            "SELECT * FROM classes WHERE id=?", (cur.lastrowid,)).fetchone()
+
+    def test_tenant_isolation_classes_and_classroom(self):
+        t1cls = self.create_class("کلاس مدرسه اول")
+        tid2 = self._make_tenant()
+        principal_id = self.db.create_user(
+            "principal2", "principal123", "admin", "مدیر دوم", tenant_id=tid2)
+        t2cls = self._make_tenant_class(tid2, "کلاس مدرسه دوم", "math-b")
+        from portal.tenancy import is_platform_admin
+        self.assertFalse(is_platform_admin(self.db.get_user(principal_id)))
+        self.assertTrue(is_platform_admin(self.db.get_user_by_username("admin")))
+        principal = Client(self.port)
+        principal.login("principal2", "principal123")
+        status, _h, body = principal.request("GET", "/classes")
+        self.assertEqual(status, 200)
+        self.assertIn("کلاس مدرسه دوم".encode("utf-8"), body)
+        self.assertNotIn("کلاس مدرسه اول".encode("utf-8"), body)
+        # cannot enter the other school's classroom
+        status, _h, _b = principal.request("GET", f"/classroom/{t1cls['id']}")
+        self.assertEqual(status, 403)
+        # platform admin sees both schools
+        status, _h, body = self.admin.request("GET", "/classes")
+        self.assertIn("کلاس مدرسه اول".encode("utf-8"), body)
+        self.assertIn("کلاس مدرسه دوم".encode("utf-8"), body)
+
+    def test_platform_only_pages_vs_school_admin(self):
+        tid2 = self._make_tenant()
+        self.db.create_user("principal2", "principal123", "admin", "مدیر دوم",
+                            tenant_id=tid2)
+        self.db.create_user("t2student", "t2student123", "student", "شاگرد دوم",
+                            tenant_id=tid2)
+        principal = Client(self.port)
+        principal.login("principal2", "principal123")
+        for path in ("/admin/monitoring", "/admin/logs", "/admin/tenants"):
+            status, _h, _b = principal.request("GET", path)
+            self.assertEqual(status, 403, path)
+        status, _h, body = principal.request("GET", "/admin/users")
+        self.assertEqual(status, 200)
+        self.assertIn(b"t2student", body)
+        self.assertNotIn(b"<td>student</td>", body)
+        status, _h, _b = principal.request("GET", "/admin/settings")
+        self.assertEqual(status, 200)
+        # platform admin still reaches the server-level pages
+        status, _h, _b = self.admin.request("GET", "/admin/monitoring")
+        self.assertEqual(status, 200)
+
+    def test_per_tenant_feature_toggle_and_settings(self):
+        tid2 = self._make_tenant()
+        self.db.create_user("principal2", "principal123", "admin", "مدیر دوم",
+                            tenant_id=tid2)
+        self.db.set_tenant_setting(tid2, "feature_quiz_enabled", "1")
+        principal = Client(self.port)
+        principal.login("principal2", "principal123")
+        status, _h, body = principal.request("GET", "/quizzes")
+        self.assertEqual(status, 200)
+        self.assertIn("ساخت آزمون جدید".encode("utf-8"), body)
+        student = Client(self.port)
+        student.login("student", "student123")
+        status, _h, body = student.request("GET", "/quizzes")
+        self.assertIn("فعال نشده".encode("utf-8"), body)
+        # school admin saves branding into tenant_settings only
+        global_name = self.db.get_settings()["school_name"]
+        status, _h, _b = principal.form("/admin/settings", {
+            "school_name": "دبیرستان دوم نمونه",
+            "galene_base_url": "https://media2.example.org"})
+        self.assertEqual(status, 302)
+        self.assertEqual(self.db.get_tenant_settings(tid2)["school_name"],
+                         "دبیرستان دوم نمونه")
+        self.assertEqual(self.db.get_settings()["school_name"], global_name)
+        self.assertEqual(self.db.get_settings()["galene_base_url"],
+                         "https://media2.example.org")
+
+    def test_galene_group_slug_per_tenant(self):
+        from portal.galene_sync import sync_class_to_galene, galene_slug_for
+        tid2 = self._make_tenant()
+        c1 = self._make_tenant_class(1, "ریاضی اول", "math-a")
+        c2 = self._make_tenant_class(tid2, "ریاضی دوم", "math-b")
+        self.db.execute("UPDATE classes SET galene_group='math' WHERE id IN (?,?)",
+                        (c1["id"], c2["id"]))
+        c1 = self.db.conn.execute("SELECT * FROM classes WHERE id=?", (c1["id"],)).fetchone()
+        c2 = self.db.conn.execute("SELECT * FROM classes WHERE id=?", (c2["id"],)).fetchone()
+        self.assertEqual(galene_slug_for(c1), "math")
+        self.assertEqual(galene_slug_for(c2), f"t{tid2}-math")
+        self.assertTrue(sync_class_to_galene(self.db, c1)["ok"])
+        self.assertTrue(sync_class_to_galene(self.db, c2)["ok"])
+        self.assertTrue(os.path.isfile(os.path.join(self.groups, "math.json")))
+        self.assertTrue(os.path.isfile(os.path.join(self.groups, f"t{tid2}-math.json")))
+
+    def test_tenant_creation_with_school_admin_account(self):
+        status, _h, _b = self.admin.form("/admin/tenants", {
+            "name": "مدرسه سوم", "slug": "school-c",
+            "domain": "class-c.example.ir",
+            "sync_site_url": "https://school-c.example.ir",
+            "admin_username": "chief3", "admin_password": "chief12345",
+            "admin_name": "مدیر سوم"})
+        self.assertEqual(status, 302)
+        chief = self.db.get_user_by_username("chief3")
+        self.assertIsNotNone(chief)
+        self.assertEqual(chief["role"], "admin")
+        self.assertNotEqual(int(chief["tenant_id"]), 1)
+        self.assertEqual(int(chief["is_platform_admin"]), 0)
+        client = Client(self.port)
+        client.login("chief3", "chief12345")
+        status, _h, _b = client.request("GET", "/admin/tenants")
+        self.assertEqual(status, 403)
+        status, _h, _b = client.request("GET", "/admin/users")
+        self.assertEqual(status, 200)
+
+    def test_bridge_server_accepts_per_tenant_key(self):
+        import hashlib as _hl
+        import hmac as _hm
+        import json as _js
+        import time as _t
+        tid2 = self._make_tenant()
+        tenant_key = "ab" * 32
+        self.db.set_tenant_setting(tid2, "sync_bridge_key", tenant_key)
+        self.db.set_setting("sync_bridge_key", "cd" * 32)
+        nonce = "e" * 48
+        body = _js.dumps({"action": "ping", "nonce": nonce,
+                          "at": int(_t.time()), "data": {}}).encode("utf-8")
+        mac = _hm.new(tenant_key.encode(), body, _hl.sha256).hexdigest()
+        anon = Client(self.port)
+        status, _h, resp = anon.request(
+            "POST", "/api/classroom-bridge", body,
+            {"Content-Type": "application/json", "X-Baci": mac,
+             "Host": "class-b.example.ir"})
+        self.assertEqual(status, 200)
+        data = _js.loads(resp.decode("utf-8"))
+        expect = _hm.new(tenant_key.encode(),
+                         (nonce + data["body"]).encode("utf-8"), _hl.sha256).hexdigest()
+        self.assertTrue(_hm.compare_digest(expect, data["mac"]))
+
+
 if __name__ == "__main__":
     unittest.main()

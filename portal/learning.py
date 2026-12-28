@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 
 from portal.db import now_iso
+from portal.tenancy import is_platform_admin, tenant_of
 
 QUIZ_SETTING = "feature_quiz_enabled"
 HOMEWORK_SETTING = "feature_homework_enabled"
@@ -111,10 +112,17 @@ def _visible_class_ids(db, user):
 
 
 def list_quizzes(db, user):
-    rows = db.conn.execute(
-        "SELECT q.*, c.title AS class_title FROM quizzes q "
-        "LEFT JOIN classes c ON c.id=q.class_id "
-        "WHERE q.is_active=1 ORDER BY q.created_at DESC, q.id DESC").fetchall()
+    if is_platform_admin(user):
+        rows = db.conn.execute(
+            "SELECT q.*, c.title AS class_title FROM quizzes q "
+            "LEFT JOIN classes c ON c.id=q.class_id "
+            "WHERE q.is_active=1 ORDER BY q.created_at DESC, q.id DESC").fetchall()
+    else:
+        rows = db.conn.execute(
+            "SELECT q.*, c.title AS class_title FROM quizzes q "
+            "LEFT JOIN classes c ON c.id=q.class_id "
+            "WHERE q.is_active=1 AND q.tenant_id=? "
+            "ORDER BY q.created_at DESC, q.id DESC", (tenant_of(user),)).fetchall()
     allowed = _visible_class_ids(db, user)
     if allowed is None:
         return rows
@@ -130,6 +138,8 @@ def get_quiz(db, quiz_id):
 
 def quiz_visible_to(db, quiz, user) -> bool:
     if quiz is None:
+        return False
+    if not is_platform_admin(user) and tenant_of(quiz) != tenant_of(user):
         return False
     if user["role"] == "admin" or quiz["created_by"] == user["id"]:
         return True
@@ -149,10 +159,17 @@ def create_homework(db, *, title, class_id=None, description="", due_date="",
 
 
 def list_homeworks(db, user):
-    rows = db.conn.execute(
-        "SELECT h.*, c.title AS class_title FROM homeworks h "
-        "LEFT JOIN classes c ON c.id=h.class_id "
-        "ORDER BY h.created_at DESC, h.id DESC").fetchall()
+    if is_platform_admin(user):
+        rows = db.conn.execute(
+            "SELECT h.*, c.title AS class_title FROM homeworks h "
+            "LEFT JOIN classes c ON c.id=h.class_id "
+            "ORDER BY h.created_at DESC, h.id DESC").fetchall()
+    else:
+        rows = db.conn.execute(
+            "SELECT h.*, c.title AS class_title FROM homeworks h "
+            "LEFT JOIN classes c ON c.id=h.class_id "
+            "WHERE h.tenant_id=? ORDER BY h.created_at DESC, h.id DESC",
+            (tenant_of(user),)).fetchall()
     allowed = _visible_class_ids(db, user)
     if allowed is None:
         return rows
@@ -168,6 +185,8 @@ def get_homework(db, homework_id):
 
 def homework_visible_to(db, hw, user) -> bool:
     if hw is None:
+        return False
+    if not is_platform_admin(user) and tenant_of(hw) != tenant_of(user):
         return False
     if user["role"] == "admin" or hw["created_by"] == user["id"]:
         return True

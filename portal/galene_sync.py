@@ -120,6 +120,21 @@ def permissions_for_role(role: str):
     return ["present", "message"]
 
 
+def galene_slug_for(cls) -> str:
+    """Galene group name for a class. Tenant 1 keeps the bare slug;
+    other tenants are prefixed (t<id>-<slug>) so two schools can have
+    classes with identical slugs without their groups colliding."""
+    try:
+        base = cls["galene_group"] or cls["slug"]
+    except Exception:
+        return ""
+    try:
+        tid = int(cls["tenant_id"] or 1) if "tenant_id" in cls.keys() else 1
+    except Exception:
+        tid = 1
+    return base if tid == 1 else f"t{tid}-{base}"
+
+
 def build_group_definition(db, cls) -> dict:
     settings = db.get_settings()
     secret = get_or_create_secret(db)
@@ -139,7 +154,7 @@ def build_group_definition(db, cls) -> dict:
 
 def group_url(settings, cls) -> str:
     base = (settings.get("galene_base_url") or "").rstrip("/")
-    return f"{base}/group/{cls['galene_group'] or cls['slug']}/"
+    return f"{base}/group/{galene_slug_for(cls)}/"
 
 
 def _api_request(settings, method, path, body=None, extra_headers=None):
@@ -167,7 +182,7 @@ def sync_class_to_galene(db, cls) -> dict:
     """
     settings = db.get_settings()
     mode = settings.get("galene_sync_mode", "groups-dir")
-    slug = cls["galene_group"] or cls["slug"]
+    slug = galene_slug_for(cls)
     url = group_url(settings, cls)
     if mode == "off":
         return {"ok": True, "message": "همگام‌سازی با گالنه خاموش است (galene_sync_mode=off).", "url": url}
