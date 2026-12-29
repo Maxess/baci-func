@@ -66,6 +66,16 @@ SERVICE_USER="${SERVICE_USER:-galene}"
 GO_VERSION="${GO_VERSION:-1.24.0}"
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
 SRC_DIR="$(dirname "$SCRIPT_DIR")"
+# Safety guard: SRC_DIR comes from this script's own path. If a standalone
+# copy is run from /tmp, dirname-of-dirname is "/" and the copy step below
+# would archive the ENTIRE filesystem into APP_DIR. Refuse unless this is
+# really the extracted app tree (use the top-level install.sh wrapper).
+if [ ! -f "$SRC_DIR/portal/app.py" ] || [ ! -d "$SRC_DIR/galene" ]; then
+    echo "!! Cannot find the app tree at $SRC_DIR (portal/app.py missing)." >&2
+    echo "!! Run the top-level install.sh wrapper instead, or extract" >&2
+    echo "!! school-portal.tar.gz and run deploy/install.sh from inside it." >&2
+    exit 1
+fi
 
 log()  { printf '\n==> %s\n' "$*"; }
 warn() { printf '!! %s\n' "$*" >&2; }
