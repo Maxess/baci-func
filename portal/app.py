@@ -285,6 +285,24 @@ def purge_expired_books(db):
     return removed
 
 
+def _delete_book(db, book):
+    """Remove a book row + stored file; clear it from any board (v15)."""
+    if not book:
+        return False
+    try:
+        fp = os.path.join(UPLOADS_DIR, os.path.basename(book["stored_name"] or ""))
+        if fp and os.path.isfile(fp):
+            os.remove(fp)
+    except OSError:
+        pass
+    db.execute(
+        "UPDATE whiteboards SET background_book_id=NULL, bg_page=1, "
+        "background_version=COALESCE(background_version,0)+1 "
+        "WHERE background_book_id=?", (book["id"],))
+    db.execute("DELETE FROM books WHERE id=?", (book["id"],))
+    return True
+
+
 ACC_KEYS = ("mic", "camera", "chat", "raise")
 ACC_COLS = {"mic": "mic", "camera": "camera", "chat": "chat", "raise": "raisehand"}
 ACC_LABELS = {"mic": "میکروفون کاربران", "camera": "دوربین کاربران",
@@ -335,6 +353,7 @@ def _svg_icon(name, size=19):
         "plus": '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
         "minus": '<line x1="5" y1="12" x2="19" y2="12"/>',
         "frame": '<path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>',
+        "expand": '<path d="M8 3H4a1 1 0 0 0-1 1v4M16 3h4a1 1 0 0 1 1 1v4M8 21H4a1 1 0 0 1-1-1v-4M16 21h4a1 1 0 0 0 1-1v-4"/>',
         "upload": '<path d="M12 16V4m-5 5 5-5 5 5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>',
         "board": '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21l4-4 4 4M7 12l3-3 3 2 3-4"/>',
         "trash": '<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
@@ -352,8 +371,12 @@ def book_background_html(db, book, page: int = 1) -> str:
         return '<div class="board-empty"></div>'
     url = f"/files/books/{book['id']}"
     if book["kind"] == "pdf":
-        return (f'<iframe src="{url}#page={max(1, int(page or 1))}&view=Fit" '
-                f'title="{esc(book["title"])}"></iframe>')
+        # v15: rendered page-by-page with PDF.js (vendored) — the iframe
+        # PDF viewer is missing/broken on many browsers and devices.
+        return (f'<div class="pdf-view" data-book="{int(book["id"])}" '
+                f'data-page="{max(1, int(page or 1))}">'
+                f'<canvas class="pdf-canvas"></canvas>'
+                f'<div class="pdf-msg">در حال بارگذاری صفحه…</div></div>')
     if book["kind"] == "image":
         return f'<img src="{url}" alt="{esc(book["title"])}">'
     if book["kind"] == "video":
@@ -930,7 +953,7 @@ def layout(db, user, title, content, settings=None, extra_head=""):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)} | {school}</title>
-<link rel="stylesheet" href="/static/style.css?v=14">
+<link rel="stylesheet" href="/static/style.css?v=15">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
 <style>:root{{--primary:{esc(primary)};--accent:{esc(accent)}}}</style>
 {extra_head}
@@ -1450,6 +1473,7 @@ def classroom_page(db, user, cls):
             <div class="board-book-row board-files" id="boardFilesPanel" hidden>
               <label>نمایش از فایل‌های این زنگ <select id="backgroundBook" style="max-width:320px">{book_opts}</select></label>
               <button class="btn small" id="setBackground" type="button">قرار دادن روی تخته</button>
+              <button class="btn small danger" id="deleteBoardFileBtn" type="button">حذف فایل انتخاب‌شده</button>
               <label>تصویر یا PDF <input type="file" id="boardUpload" accept=".pdf,image/*,video/*" style="max-width:220px"></label>
               <button class="btn small secondary" id="boardUploadBtn" type="button">بارگذاری فایل روی تخته</button>
             </div>"""
@@ -1474,7 +1498,6 @@ def classroom_page(db, user, cls):
               <button class="wbtn active" id="wbToolPen" type="button" title="قلم" aria-label="قلم">{_svg_icon('pen', 19)}</button>
               <button class="wbtn" id="wbToolErase" type="button" title="پاک‌کن" aria-label="پاک‌کن">{_svg_icon('eraser', 19)}</button>
               <button class="wbtn" id="wbToolLaser" type="button" title="اشاره‌گر لیزری" aria-label="اشاره‌گر لیزری">{_svg_icon('laser', 19)}</button>
-              <button class="wbtn" id="wbToolHand" type="button" title="تعامل با فایل (اسکرول و کنترل فیلم)" aria-label="تعامل با فایل">{_svg_icon('mouse', 19)}</button>
               <input type="color" id="brushColor" value="#facc15" title="رنگ قلم" aria-label="رنگ قلم">
               <input type="range" id="brushSize" min="1" max="14" value="4" title="ضخامت قلم" aria-label="ضخامت قلم">
               <button class="wbtn danger" id="clearBoard" type="button" title="پاک کردن همه نوشته‌ها" aria-label="پاک کردن همه">{_svg_icon('trash', 18)}</button>
@@ -1486,24 +1509,35 @@ def classroom_page(db, user, cls):
                         + tools_inner + '</div>')
         present_btn = ('<button type="button" class="present-file-btn" id="presentFileBtn" aria-expanded="false" aria-controls="boardFilesPanel">'
                        + _svg_icon('upload', 18) + '<span>ارائه فایل</span></button>') if manage_cls else ""
+        fs_btn = ('<button type="button" class="wbtn board-fs-btn" id="wbFullscreen" title="تمام‌صفحه" aria-label="تمام‌صفحه">'
+                  + _svg_icon('expand', 18) + '</button>')
         board_tools = f"""
         <div class="board-section"><h2>تخته تعاملی</h2>
           <p class="muted">با قلم روی فایل بنویسید؛ پاک‌کن، اشاره‌گر لیزری و بزرگ‌نمایی در نوار ابزار شناور تخته است.
           روی موبایل با دو انگشت می‌توانید بزرگ‌نمایی کنید.</p>
           {toolbar_html}
           {book_row}
-          <div class="present-preview" id="presentPreview" hidden></div>
           <div class="board-wrap" id="boardWrap" data-class-id="{cls['id']}" data-can-draw="{1 if can_draw else 0}" data-can-manage="{1 if can_manage_class(user, cls) else 0}">
             <div class="board-inner" id="boardInner">
               <div class="board-bg" id="boardBg">{book_background_html(db, bg_book, int(wb["bg_page"] or 1) if wb and "bg_page" in wb.keys() else 1)}</div>
+              <div class="board-video-layer" id="boardVideoLayer" hidden></div>
               <canvas id="boardCanvas" style="pointer-events:{'auto' if can_draw else 'none'}"></canvas>
+              <canvas id="wbLaserCanvas" class="wb-laser-canvas" hidden></canvas>
               <div class="wb-laser" id="wbLaser" hidden></div>
+
+            </div>
+              <div class="board-video-controls" id="boardVideoControls" hidden>
+              <button type="button" id="bvPlay" aria-label="پخش/توقف">▶</button>
+              <input type="range" id="bvSeek" min="0" max="1000" value="0" aria-label="نوار پیمایش فیلم">
+              <span class="bv-time" id="bvTime" dir="ltr">0:00 / 0:00</span>
+              <button type="button" id="bvStop" aria-label="توقف ارائه فیلم">■</button>
             </div>
           </div>
           <div class="board-footer board-controls">
             {tools_bottom_inner}
             <bdi class="board-page" id="boardPageLabel" dir="ltr"{"" if (bg_book and bg_book["kind"] == "pdf") else " hidden"}>{int(wb["bg_page"] or 1) if wb and "bg_page" in wb.keys() else 1}</bdi>
             {present_btn}
+            {fs_btn}
           </div>
         </div>"""
     slug = galene_slug_for(cls)
@@ -1567,7 +1601,7 @@ def classroom_page(db, user, cls):
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="10">
 <title>{esc(cls["title"])} | در انتظار شروع کلاس</title>
-<link rel="stylesheet" href="/static/style.css?v=14">
+<link rel="stylesheet" href="/static/style.css?v=15">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1613,7 +1647,7 @@ def classroom_page(db, user, cls):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>انتخاب زنگ | {esc(cls["title"])}</title>
-<link rel="stylesheet" href="/static/style.css?v=14">
+<link rel="stylesheet" href="/static/style.css?v=15">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1697,7 +1731,6 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
           <div class="toolbar" id="liveControls">
             <button class="tbtn" id="btnCamera" type="button" disabled title="دوربین" aria-label="دوربین">دوربین</button>
             <button class="tbtn" id="btnMic" type="button" disabled title="میکروفون" aria-label="میکروفون">میکروفون</button>
-            <button class="tbtn" id="btnScreen" type="button" disabled title="اشتراک صفحه" aria-label="اشتراک صفحه">اشتراک صفحه</button>
             {record_btn}
             <button class="tbtn" id="btnRaise" type="button" disabled title="دست بلند" aria-label="دست بلند">دست بلند</button>
             <a class="tbtn leave" id="btnLeave" href="{leave_href}" data-manage="{1 if can_manage_class(user, cls) else 0}" title="ترک کلاس">ترک کلاس</a>
@@ -1705,7 +1738,6 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
             <div class="room-indicators">
               <div class="room-signal">
                 <span class="status-pill wait"><span class="status-dot"></span><span id="liveStatus">در حال اتصال به کلاس…</span></span>
-                <span class="session-timer" id="sessionTimer" hidden>00:00</span>
               </div>
               <span class="presence-pill" id="presencePill" hidden>{users_svg}<span id="presencePillText"></span></span>
               <span class="platform-clock stage-clock" id="platformClock" title="ساعت ایران (تهران)"></span>
@@ -1750,15 +1782,31 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
         </div>
       </div>
     </div>"""
-    scripts = (access_script + '<script src="/static/galene-protocol.js?v=1"></script>'
-               '<script src="/static/classroom.js?v=17" defer></script>'
+    _names_map = {}
+    try:
+        for _m in class_members(db, cls["id"]):
+            if _m["full_name"]:
+                _names_map[_m["username"]] = _m["full_name"]
+        _t = db.conn.execute(
+            "SELECT username, full_name FROM users WHERE id=?",
+            (cls["teacher_id"],)).fetchone()
+        if _t and _t["full_name"]:
+            _names_map[_t["username"]] = _t["full_name"]
+        if user["full_name"]:
+            _names_map[user["username"]] = user["full_name"]
+    except Exception:
+        pass
+    names_script = ('<script>window.__names=' + json.dumps(
+        _names_map, ensure_ascii=False) + ';</script>')
+    scripts = (access_script + names_script + '<script src="/static/galene-protocol.js?v=1"></script>' + '<script src="/static/pdfjs/pdf.min.js?v=1"></script>'
+               '<script src="/static/classroom.js?v=18" defer></script>'
                '<script src="/static/app.js?v=6" defer></script>')
     return f"""<!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(cls["title"])} | کلاس زنده — {esc(s.get("school_name") or "مدرسه")}</title>
-<link rel="stylesheet" href="/static/style.css?v=14">
+<link rel="stylesheet" href="/static/style.css?v=15">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Vazirmatn-FD-Regular.woff2">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 {extra}
@@ -1779,13 +1827,20 @@ def books_page(db, user, query):
         if "expires_at" in b.keys() and b["expires_at"]:
             _exp_note = (f' <span class="muted">(حذف خودکار در {esc(fa_date_str(b["expires_at"]))}'
                          f' — نگه‌داری ۱۴ روزه)</span>')
+        _del_form = ""
+        if user["role"] in ("admin", "teacher"):
+            _del_form = ('<form method="post" action="/books/delete" '
+                         'onsubmit="return confirm(\'این فایل حذف شود؟\')">'
+                         f'<input type="hidden" name="book_id" value="{b["id"]}">'
+                         '<button class="btn small danger">حذف</button></form>')
         _rows.append(
             f'<tr><td><a href="/files/books/{b["id"]}">{esc(b["title"])}</a>{_exp_note}</td>'
             f'<td>{esc(b["subject"])}</td><td>{esc(b["grade"])}</td><td>{esc(b["author"])}</td>'
             f'<td><span class="badge">{esc(b["kind"])}</span></td>'
             f'<td>{("زنگ " + str(_per)) if _per else "همه زنگ‌ها"}</td>'
             f'<td>{esc(fa_date_str(b["created_at"]))}</td>'
-            f'<td>{esc(b["class_title"] or "بانک عمومی")}</td></tr>')
+            f'<td>{esc(b["class_title"] or "بانک عمومی")}</td>'
+            f'<td>{_del_form}</td></tr>')
     rows = "".join(_rows)
     upload_form = ""
     if user["role"] in ("admin", "teacher"):
@@ -1807,7 +1862,7 @@ def books_page(db, user, query):
           <p><button class="btn">آپلود در بانک کتاب</button></p>
         </form>"""
     content = f"""<h1>بانک کتاب و منابع تدریس</h1>{flash(query)}{upload_form}
-    <div class="card"><table><tr><th>عنوان</th><th>درس</th><th>پایه</th><th>پدیدآورنده</th><th>نوع</th><th>زنگ</th><th>تاریخ افزودن</th><th>کلاس</th></tr>
+    <div class="card"><table><tr><th>عنوان</th><th>درس</th><th>پایه</th><th>پدیدآورنده</th><th>نوع</th><th>زنگ</th><th>تاریخ افزودن</th><th>کلاس</th><th>حذف</th></tr>
     {rows or '<tr><td colspan="8" class="muted">هنوز کتابی ثبت نشده است.</td></tr>'}</table></div>
     <p class="muted">از صفحه کلاس زنده می‌توانید هر کتابی را روی تخته تعاملی قرار دهید تا دانش‌آموزان همان صفحه را ببینند و دبیر روی آن تدریس کند.</p>"""
     return layout(db, user, "بانک کتاب", content)
@@ -3673,6 +3728,20 @@ class Handler(BaseHTTPRequestHandler):
                  _period, _exp))
             return self.redirect("/books?msg=" + urllib.parse.quote("کتاب به بانک کتاب افزوده شد"))
 
+        if path == "/books/delete":
+            if user["role"] not in ("admin", "teacher"):
+                return self.forbidden()
+            form = self.form_fields()
+            try:
+                _bid = int(form.get("book_id") or 0)
+            except (TypeError, ValueError):
+                _bid = 0
+            book = db.conn.execute("SELECT * FROM books WHERE id=?", (_bid,)).fetchone()
+            if book and _delete_book(db, book):
+                db.log_event("info", "books", f"فایل «{book['title']}» توسط {user['username']} حذف شد")
+                return self.redirect("/books?msg=" + urllib.parse.quote("فایل حذف شد"))
+            return self.redirect("/books?err=" + urllib.parse.quote("حذف فایل انجام نشد"))
+
         if path == "/recordings/queue":
             if user["role"] == "student":
                 return self.forbidden()
@@ -4075,6 +4144,20 @@ class Handler(BaseHTTPRequestHandler):
                 (cls["id"],)).fetchone()
             return self.send_json({"ok": True, "view": view,
                                    "view_version": int(_vv["view_version"] or 0) if _vv else 0})
+
+        m = re.match(r"^/api/classes/(\d+)/books/(\d+)/delete$", path)
+        if m:
+            # v15: managers can delete files uploaded to this class period
+            # (bank books stay deletable from the books admin page only).
+            cls = get_class(db, int(m.group(1)))
+            if not cls or not can_manage_class(user, cls):
+                return self.send_json({"error": "forbidden"}, 403)
+            book = db.conn.execute(
+                "SELECT * FROM books WHERE id=?", (int(m.group(2)),)).fetchone()
+            if not book or book["class_id"] != cls["id"]:
+                return self.send_json({"error": "notfound"}, 404)
+            _delete_book(db, book)
+            return self.send_json({"ok": True})
 
         m = re.match(r"^/api/classes/(\d+)/access$", path)
         if m:

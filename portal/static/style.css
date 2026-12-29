@@ -972,3 +972,65 @@ body.classroom-page .chat-send input:disabled{opacity:.5}
   body.classroom-page .stage-burger{min-width:1.7rem;min-height:1.7rem}
   body.classroom-page .present-file-btn{min-height:2.2rem}
 }
+
+/* ============================================================
+   v15 — compact stage buttons (box ~50% smaller, minimal
+   padding), mobile portrait side-by-side panels, portal burger
+   to the far side, connection antenna, on-board video layer +
+   control bar, PDF.js surface, laser trail canvas, board
+   fullscreen. Framing tokens from v13/v14 kept.
+   ============================================================ */
+/* 1) stage buttons: the whole box shrinks, not just the icon */
+body.classroom-page .stage-head{padding:.34rem .5rem;gap:.4rem}
+body.classroom-page .toolbar{gap:.22rem}
+body.classroom-page .tbtn{min-width:1.5rem;min-height:1.5rem;padding:.14rem .2rem;border-radius:.42rem}
+body.classroom-page .tbtn svg{width:.95rem;height:.95rem}
+body.classroom-page .tbtn.leave{padding:.14rem .38rem;font-size:.72rem}
+body.classroom-page .stage-burger{min-width:1.5rem;min-height:1.5rem;padding:.14rem .2rem}
+body.classroom-page .stage-burger svg{width:.95rem;height:.95rem}
+/* 7) portal burger to the opposite side of the header */
+.topbar .nav-burger{margin-inline-start:auto}
+/* 6) connection-quality antenna (4 bars, level in data-lvl) */
+body.classroom-page .antenna{display:inline-flex;align-items:flex-end;gap:1.5px;height:11px;margin-inline-start:.3rem;vertical-align:middle}
+body.classroom-page .antenna i{display:block;width:3px;border-radius:1px;background:var(--edge,#2a3a50)}
+body.classroom-page .antenna i:nth-child(1){height:3px}
+body.classroom-page .antenna i:nth-child(2){height:5.5px}
+body.classroom-page .antenna i:nth-child(3){height:8px}
+body.classroom-page .antenna i:nth-child(4){height:10.5px}
+body.classroom-page .antenna[data-lvl="1"] i:nth-child(-n+1){background:var(--danger,#ffadb7)}
+body.classroom-page .antenna[data-lvl="2"] i:nth-child(-n+2){background:#fbbf24}
+body.classroom-page .antenna[data-lvl="3"] i:nth-child(-n+3){background:#a3e635}
+body.classroom-page .antenna[data-lvl="4"] i{background:var(--accent,#b5ec63)}
+/* 8) streamed video on the board + pinned control bar */
+body.classroom-page .board-video-layer{position:absolute;inset:0;z-index:1;background:#000}
+body.classroom-page .board-video-el{display:block;width:100%;height:100%;object-fit:contain;background:#000}
+body.classroom-page .board-video-controls{position:absolute;left:50%;transform:translateX(-50%);bottom:.55rem;z-index:6;display:flex;align-items:center;gap:.45rem;background:rgba(8,14,24,.88);border:1px solid var(--edge);border-radius:999px;padding:.3rem .6rem;max-width:94%}
+body.classroom-page .board-video-controls button{flex:none;width:1.9rem;height:1.9rem;border-radius:50%;border:1px solid var(--edge);background:var(--well);color:var(--accent);font-size:.8rem;cursor:pointer;display:grid;place-items:center}
+body.classroom-page .board-video-controls input[type=range]{flex:1 1 auto;width:min(300px,42vw);accent-color:var(--accent)}
+body.classroom-page .board-video-controls .bv-time{flex:none;color:var(--muted);font-size:.72rem}
+/* 9) PDF.js surface */
+body.classroom-page .pdf-view{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#fff}
+body.classroom-page .pdf-canvas{max-width:100%;max-height:100%;display:block}
+body.classroom-page .pdf-msg{position:absolute;color:#64748b;font-size:.85rem}
+body.classroom-page .pdf-frame{width:100%;height:100%;border:0}
+/* 10) laser trail canvas */
+body.classroom-page .wb-laser-canvas{position:absolute;inset:0;z-index:3;pointer-events:none}
+/* 11) board fullscreen */
+body.classroom-page .board-section:fullscreen{background:var(--surface,#131e2e);display:flex;flex-direction:column;padding:.6rem;overflow:hidden}
+body.classroom-page .board-section:fullscreen .board-wrap{flex:1;min-height:0}
+body.classroom-page .board-section:fullscreen .board-toolbar{position:static;transform:none;left:auto;bottom:auto;margin:.35rem auto}
+/* 2) mobile / portrait: participants + chat side by side under the board */
+@media(max-width:59.99rem){
+  body.classroom-page .side-card{display:flex;flex-direction:row;gap:.5rem}
+  body.classroom-page .side-card .room-panel{flex:1 1 0;min-width:0}
+  body.classroom-page #participants{max-height:230px}
+  body.classroom-page .chat-box{max-height:150px}
+  body.classroom-page .chat-send input{min-width:0}
+  body.classroom-page .user-row{flex-wrap:wrap}
+}
+@media(max-width:47rem){
+  body.classroom-page .tbtn{min-width:1.45rem;min-height:1.45rem;padding:.12rem .18rem}
+  body.classroom-page .tbtn svg{width:.9rem;height:.9rem}
+  body.classroom-page .stage-burger{min-width:1.45rem;min-height:1.45rem;padding:.12rem .18rem}
+  body.classroom-page .stage-burger svg{width:.9rem;height:.9rem}
+}

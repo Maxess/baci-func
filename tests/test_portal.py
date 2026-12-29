@@ -261,7 +261,8 @@ class PortalTest(unittest.TestCase):
         status, _h, body = student_c.request("GET", f"/api/classes/{cls['id']}/whiteboard")
         data = json.loads(body)
         self.assertEqual(len(data["strokes"]), 1)
-        self.assertIn(f"/files/books/{book['id']}", data["background_html"])
+        self.assertIn(f'data-book="{book["id"]}"', data["background_html"])
+        self.assertIn("pdf-view", data["background_html"])
 
         # --- delta sync: unchanged -> changed:false; new stroke -> only it
         delta_url = (f"/api/classes/{cls['id']}/whiteboard?since_seq={data['last_seq']}"
@@ -1671,7 +1672,7 @@ class PortalTest(unittest.TestCase):
             self.assertIn(token, css)
         status, _h, body = self.admin.request("GET", "/dashboard")
         self.assertEqual(status, 200)
-        self.assertIn(b"style.css?v=14", body)
+        self.assertIn(b"style.css?v=15", body)
         self.assertIn(b"stat-ic", body)
 
 
@@ -1683,8 +1684,8 @@ class PortalTest(unittest.TestCase):
         self.assertIn(b'id="navBurger"', body)
         self.assertIn(b'id="navModal"', body)
         self.assertIn(b'nav-modal-links', body)
-        self.assertIn(b"style.css?v=14", body)
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=14")
+        self.assertIn(b"style.css?v=15", body)
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=15")
         self.assertEqual(status, 200)
         self.assertIn(b".nav-modal-backdrop", css)
         self.assertIn(b".nav-burger{display:grid", css)
@@ -1692,12 +1693,12 @@ class PortalTest(unittest.TestCase):
     def test_no_video_mirroring(self):
         # Regression: .tile.local-tile video{transform:scaleX(-1)} mirrored
         # the teacher's own webcam AND screen-share preview.
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=14")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=15")
         self.assertEqual(status, 200)
         self.assertNotIn(b".tile.local-tile video{transform:scaleX(-1)}", css)
         self.assertIn(b".tile.tile-screen video{transform:none!important}", css)
         self.assertIn(b"videos are never mirrored", css)
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=17")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=18")
         self.assertEqual(status, 200)
         # the local-tile class (self preview marker) is camera-only now
         self.assertIn(b"if (kind === 'camera') entry.tile.classList.add('local-tile')", js)
@@ -1719,7 +1720,7 @@ class PortalTest(unittest.TestCase):
         self.assertLess(i_ctrl, i_grid)
         # board section exists after the video strip and the filmstrip CSS
         # keeps tiles compact while the board flexes to fill the stage
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=14")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=15")
         self.assertIn(b"body.classroom-page .board-wrap{flex:1 1 auto", css)
         self.assertIn(b"body.classroom-page .video-grid{flex:none;display:flex", css)
 
@@ -1869,8 +1870,8 @@ class PortalTest(unittest.TestCase):
 
     def test_v12_design_and_mobile_classroom_css(self):
         status, _h, body = self.admin.request("GET", "/dashboard")
-        self.assertIn(b"style.css?v=14", body)
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=14")
+        self.assertIn(b"style.css?v=15", body)
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=15")
         self.assertEqual(status, 200)
         for marker in (b"Modern skeuomorphism", b".board-empty",
                        b"ClassroomVazir", b"--accent:#b5ec63",
@@ -1878,7 +1879,7 @@ class PortalTest(unittest.TestCase):
                        b".stage-burger{display:inline-flex", b".platform-clock",
                        b"backdrop-filter:blur(16px)"):
             self.assertIn(marker, css)
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=17")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=18")
         self.assertEqual(status, 200)
         self.assertIn(b"wbApplyView", js)
         self.assertIn(b"whiteboard/view", js)
@@ -1905,8 +1906,8 @@ class PortalTest(unittest.TestCase):
         for marker in (b'class="video-grid camera-strip"', b"room-indicators",
                        b"room-panel-head", b'id="boardPageLabel"',
                        b'id="tabParticipants"', b'id="partCount"',
-                       b"Vazirmatn-FD-Regular.woff2", b"style.css?v=14",
-                       b"classroom.js?v=17", b"board-heading"):
+                       b"Vazirmatn-FD-Regular.woff2", b"style.css?v=15",
+                       b"classroom.js?v=18", b"board-heading"):
             self.assertIn(marker, body)
         # toolbar bar sits above the board wrap, footer pill below it
         self.assertLess(body.index(b"board-heading"), body.index(b'id="boardWrap"'))
@@ -1917,7 +1918,7 @@ class PortalTest(unittest.TestCase):
                      b'id="stageBurger"', b'id="navModal"', b'id="chatBox"',
                      b'id="chatSend"', b'id="participants"'):
             self.assertIn(hook, body)
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=14")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=15")
         self.assertEqual(status, 200)
         for marker in (b"--accent:#b5ec63", b"ClassroomVazir", b".board-page{",
                        b"camera strip", b".room-panel{", b"tactile"):
@@ -1960,16 +1961,31 @@ class PortalTest(unittest.TestCase):
         self.assertLess(body.index(b'id="boardWrap"'), body.index(b'id="presentFileBtn"'))
         pg = body[body.index(b'id="wbPageGroup"'):body.index(b'id="wbPageGroup"') + 40]
         self.assertIn(b"hidden", pg)
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=17")
+        # v15: screen-share stage button, session timer and the separate
+        # hand tool are gone; video layer + controls, fullscreen button,
+        # full-name map and PDF.js ship with the page.
+        for gone in (b'id="btnScreen"', b'id="sessionTimer"', b'id="wbToolHand"',
+                     b'id="presentPreview"'):
+            self.assertNotIn(gone, body)
+        for here in (b'id="boardVideoLayer"', b'id="boardVideoControls"',
+                     b'id="wbFullscreen"', b'window.__names',
+                     b'/static/pdfjs/pdf.min.js', b'id="deleteBoardFileBtn"'):
+            self.assertIn(here, body)
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=18")
         self.assertEqual(status, 200)
         for marker_ in (b"accessall", b"accessForUser", b"acc-toggle",
                         b"presentVideoFile", b"captureStream", b"opts.stream",
-                        b"setGlobalAccess"):
+                        b"setGlobalAccess", b"wbLaserAddLocal", b"wbRenderPdfs",
+                        b"computeQualityLevel", b"data-quality-for", b"panDrag",
+                        b"board-video-el", b"'cancel'", b"getCoalescedEvents"):
             self.assertIn(marker_, js)
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=14")
+        self.assertNotIn("ارسال اخطار".encode("utf-8"), js)
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=15")
         self.assertEqual(status, 200)
         for marker_ in (b"width:95%", b".acc-switch", b".acc-toggle.on",
-                        b".present-file-btn", b"grid-template-columns:320px"):
+                        b".present-file-btn", b"grid-template-columns:320px",
+                        b".antenna", b".board-video-layer", b".pdf-view",
+                        b".wb-laser-canvas", b":fullscreen", b"min-width:1.5rem"):
             self.assertIn(marker_, css)
 
     def test_v14_access_api_and_helpers(self):
@@ -2016,6 +2032,56 @@ class PortalTest(unittest.TestCase):
             "POST", f"/api/classes/{cls['id']}/access", payload,
             {"Content-Type": "application/json"})
         self.assertEqual(status, 403)
+
+
+    def test_v15_book_delete_and_pdf_surface(self):
+        # v15: PDF board background is a PDF.js surface (no iframe), and
+        # class files can be deleted both in-class and from /books.
+        cls = self.create_class()
+        os.makedirs(self.uploads, exist_ok=True)
+        stored = "v15testbook.pdf"
+        with open(os.path.join(self.uploads, stored), "wb") as fh:
+            fh.write(b"%PDF-fake")
+        self.db.execute(
+            "INSERT INTO books(title,subject,grade,author,description,kind,"
+            "original_name,stored_name,size,class_id,uploaded_by,created_at,"
+            "tenant_id,period,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("کتاب تست", "ریاضی", "هفتم", "", "", "pdf", "t.pdf", stored, 8,
+             cls["id"], 1, app.now_iso(), 1, 1, ""))
+        book = self.db.conn.execute(
+            "SELECT * FROM books WHERE stored_name=?", (stored,)).fetchone()
+        html = app.book_background_html(self.db, book, 2)
+        self.assertIn("pdf-view", html)
+        self.assertIn(f'data-book="{book["id"]}"', html)
+        self.assertNotIn("<iframe", html)
+        # in-class delete (manager)
+        status, _h, body = self.admin.request(
+            "POST", f"/api/classes/{cls['id']}/books/{book['id']}/delete", b"", {})
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)["ok"])
+        self.assertIsNone(self.db.conn.execute(
+            "SELECT id FROM books WHERE id=?", (book["id"],)).fetchone())
+        self.assertFalse(os.path.isfile(os.path.join(self.uploads, stored)))
+        # admin books page delete (bank book)
+        stored2 = "v15bank.pdf"
+        with open(os.path.join(self.uploads, stored2), "wb") as fh:
+            fh.write(b"%PDF-bank")
+        self.db.execute(
+            "INSERT INTO books(title,subject,grade,author,description,kind,"
+            "original_name,stored_name,size,class_id,uploaded_by,created_at,"
+            "tenant_id,period,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("کتاب بانک", "", "", "", "", "pdf", "b.pdf", stored2, 9,
+             None, 1, app.now_iso(), 1, 0, ""))
+        book2 = self.db.conn.execute(
+            "SELECT * FROM books WHERE stored_name=?", (stored2,)).fetchone()
+        form = urllib.parse.urlencode({"book_id": str(book2["id"])}).encode()
+        status, _h, _b = self.admin.request(
+            "POST", "/books/delete", form,
+            {"Content-Type": "application/x-www-form-urlencoded"})
+        self.assertIn(status, (200, 302))
+        self.assertIsNone(self.db.conn.execute(
+            "SELECT id FROM books WHERE id=?", (book2["id"],)).fetchone())
+        self.assertFalse(os.path.isfile(os.path.join(self.uploads, stored2)))
 
 
 if __name__ == "__main__":

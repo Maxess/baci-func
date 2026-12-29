@@ -68,6 +68,8 @@ function presenceMinutes(username) {
     return mins > 0 ? (mins + ' دقیقه حضور') : '';
 }
 function fullNameFor(username) {
+    var n = (window.__names || {})[username];
+    if (n) return n;
     var m = presenceMap[username];
     return (m && m.name) ? m.name : (username || '');
 }
@@ -221,26 +223,6 @@ function bumpUnread() {
     }
 }
 
-/* session timer (starts at first successful join) */
-var sessionStart = null;
-var sessionTimerIv = null;
-
-function startSessionTimer() {
-    if (sessionStart) return;
-    sessionStart = Date.now();
-    var el = $('sessionTimer');
-    if (el) el.hidden = false;
-    var tick = function () {
-        if (!el) return;
-        var s = Math.floor((Date.now() - sessionStart) / 1000);
-        var hh = String(Math.floor(s / 3600)).padStart(2, '0');
-        var mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
-        var ss = String(s % 60).padStart(2, '0');
-        el.textContent = hh === '00' ? (mm + ':' + ss) : (hh + ':' + mm + ':' + ss);
-    };
-    tick();
-    sessionTimerIv = setInterval(tick, 1000);
-}
 
 
 function setStatus(text, kind) {
@@ -516,7 +498,7 @@ function onJoined(kind, group, perms, status, data, error, message) {
         diagStage = 'joined';
         joined = true;
         reconnectAttempts = 0;
-        startSessionTimer();
+        startQualityLoop();
         hideError();
         setStatus('متصل هستید', 'on');
         try { conn.request({'': ['audio', 'video']}); } catch (e) { }
@@ -633,11 +615,7 @@ function applyAccess() {
         if (!ACC.camera) myCamera.stream.getVideoTracks().forEach(function (t) { t.enabled = false; });
     }
     refreshControlStates();
-    if (!mgr) {
-        if (elCamera && !ACC.camera && !myCamera) elCamera.disabled = true;
-        if (elMic && !ACC.mic && !(myCamera && myCamera.stream.getAudioTracks().length)) elMic.disabled = true;
-        if (elRaise && !ACC.raise && !raised) elRaise.disabled = true;
-    }
+
 }
 recomputeEffective();
 applyAccess();
@@ -660,6 +638,67 @@ function setGlobalAccess(key, value) {
         patch[key] = !!value;
         try { sc.userMessage('accessall', '', patch); } catch (e) { }
     });
+}
+
+/* Connection quality (v15): measured on this device from RTC stats of
+   the downstream peer connections; only the 0-4 level is shared with
+   the class through Galene — no work or storage on the portal server. */
+var USER_Q = {};
+var qualityPcs = {};
+var myQualityLevel = -1;
+var qualityTimerStarted = false;
+
+function updateAntenna(username) {
+    if (!username) return;
+    var lvl = USER_Q[username] || 0;
+    document.querySelectorAll('.antenna[data-quality-for]').forEach(function (el) {
+        if (el.getAttribute('data-quality-for') === username) {
+            el.setAttribute('data-lvl', String(lvl));
+        }
+    });
+}
+
+async function computeQualityLevel() {
+    var keys = Object.keys(qualityPcs);
+    if (!keys.length) return 0;
+    var loss = 0, rtt = 0, jit = 0, seen = false;
+    for (var i = 0; i < keys.length; i++) {
+        var pc = qualityPcs[keys[i]];
+        if (!pc || typeof pc.getStats !== 'function') continue;
+        try {
+            var stats = await pc.getStats();
+            stats.forEach(function (r) {
+                if (r.type === 'inbound-rtp' && (r.kind === 'audio' || r.kind === 'video')) {
+                    var tot = (r.packetsReceived || 0) + (r.packetsLost || 0);
+                    if (tot > 20) { seen = true; loss = Math.max(loss, (r.packetsLost || 0) / tot * 100); }
+                    if (r.jitter != null) jit = Math.max(jit, r.jitter * 1000);
+                }
+                if (r.type === 'candidate-pair' && r.nominated && r.currentRoundTripTime != null) {
+                    rtt = Math.max(rtt, r.currentRoundTripTime * 1000);
+                }
+            });
+        } catch (e) { }
+    }
+    if (!seen && !rtt) return 0;
+    if (loss < 1 && rtt < 200 && jit < 50) return 4;
+    if (loss < 3 && rtt < 400) return 3;
+    if (loss < 8 && rtt < 800) return 2;
+    return 1;
+}
+
+function startQualityLoop() {
+    if (qualityTimerStarted) return;
+    qualityTimerStarted = true;
+    setInterval(async function () {
+        if (!joined || !sc) return;
+        var lvl = await computeQualityLevel();
+        if (lvl !== myQualityLevel) {
+            myQualityLevel = lvl;
+            var me = sc.username || '';
+            if (me) { USER_Q[me] = lvl; updateAntenna(me); }
+            try { sc.userMessage('quality', '', lvl); } catch (e) { }
+        }
+    }, 10000);
 }
 
 function sendChat() {
@@ -721,6 +760,14 @@ function onUserMessage(sourceId, dest, username, time, privileged, kind, error, 
     case 'wb':
         wbHandle(message, privileged, sourceId);
         break;
+    case 'quality':
+        if (message == null) break;
+        var _qun = (sc.users && sc.users[sourceId]) ? sc.users[sourceId].username : '';
+        if (_qun) {
+            USER_Q[_qun] = Math.max(0, Math.min(4, parseInt(message, 10) || 0));
+            updateAntenna(_qun);
+        }
+        break;
     case 'accessall':
         if ((privileged || sourceId === sc.id) && message && typeof message === 'object') {
             __accRoot.global = Object.assign({}, __accRoot.global || {}, message);
@@ -777,9 +824,10 @@ function renderParticipants() {
         var row = document.createElement('div');
         row.className = 'user-row';
 
+        var dispName = fullNameFor(u.username);
         var av = document.createElement('span');
         av.className = 'uavatar';
-        av.textContent = (u.username || '؟').trim().charAt(0) || '؟';
+        av.textContent = (dispName || '؟').trim().charAt(0) || '؟';
         row.appendChild(av);
 
         var info = document.createElement('div');
@@ -787,7 +835,7 @@ function renderParticipants() {
         var nameLine = document.createElement('div');
         nameLine.className = 'uname-line';
         var name = document.createElement('b');
-        name.textContent = u.username || '—';
+        name.textContent = dispName || u.username || '—';
         nameLine.appendChild(name);
         function badge(text, cls) {
             var s = document.createElement('span');
@@ -804,6 +852,14 @@ function renderParticipants() {
         dur.textContent = presenceMinutes(u.username);
         dur.hidden = !dur.textContent;
         nameLine.appendChild(dur);
+        var ant = document.createElement('span');
+        ant.className = 'antenna';
+        ant.setAttribute('data-quality-for', u.username || '');
+        ant.setAttribute('data-lvl', String(USER_Q[u.username] || 0));
+        ant.title = 'کیفیت اتصال اینترنت';
+        ant.setAttribute('aria-label', 'کیفیت اتصال');
+        ant.innerHTML = '<i></i><i></i><i></i><i></i>';
+        nameLine.appendChild(ant);
         info.appendChild(nameLine);
         var sub = document.createElement('div');
         sub.className = 'muted usub';
@@ -818,11 +874,6 @@ function renderParticipants() {
             actions.appendChild(mkIconBtn('chat', 'پیام خصوصی', function () {
                 setPrivateDest(id, u.username);
                 switchTab('chat');
-            }));
-            actions.appendChild(mkIconBtn('file', 'ارسال فایل', function () {
-                pendingFileDest = id;
-                elFileInput.value = '';
-                elFileInput.click();
             }));
         }
         if (amOp && !isMe) {
@@ -848,21 +899,8 @@ function renderParticipants() {
                 tb.setAttribute('aria-pressed', granted ? 'true' : 'false');
                 actions.appendChild(tb);
             });
-            var canPresent = (u.permissions || []).indexOf('present') >= 0;
-            actions.appendChild(mkIconBtn('screen', canPresent ? 'قطع ارائه' : 'اجازه ارائه', function () {
-                try { sc.userAction(canPresent ? 'unpresent' : 'present', id); } catch (e) { }
-            }));
-            actions.appendChild(mkIconBtn('warn', 'ارسال اخطار', function () {
-                var text = window.prompt('متن اخطار برای ' + u.username + ':');
-                if (text) {
-                    try { sc.userMessage('warning', id, text); } catch (e) { }
-                }
-            }));
-            actions.appendChild(mkIconBtn('micoff', 'بی‌صدا کردن', function () {
-                try { sc.userMessage('mute', id); } catch (e) { }
-            }));
             actions.appendChild(mkIconBtn('kick', 'اخراج از کلاس', function () {
-                if (window.confirm('«' + u.username + '» از کلاس اخراج شود؟')) {
+                if (window.confirm('«' + dispName + '» از کلاس اخراج شود؟')) {
                     try { sc.userAction('kick', id); } catch (e) { }
                 }
             }, true));
@@ -878,6 +916,7 @@ function renderParticipants() {
 /* ------------------------------------------------------------------ */
 
 function onDownStream(s) {
+    if (s.pc && s.username) qualityPcs[s.username] = s.pc;
     var key = 'down:' + s.localId;
     var entry = tiles[key];
     if (!entry) {
@@ -889,6 +928,7 @@ function onDownStream(s) {
         entry.speaker.textContent = fullNameFor(s.username);
     }
     s.onclose = function (replace) {
+        if (s.username) delete qualityPcs[s.username];
         if (!replace) removeTile(key);
     };
     s.onerror = function (e) { console.error(e); };
@@ -980,14 +1020,58 @@ function stopUpstream(kind) {
    file is never uploaded to or stored on the server. */
 var presentVideoEl = null;
 
+function wbBgVideo() {
+    var bg = $('boardBg');
+    return bg ? bg.querySelector('video') : null;
+}
+
+function bvTarget() {
+    return presentVideoEl || wbBgVideo();
+}
+
+function bvFmt(sec) {
+    if (!isFinite(sec) || sec < 0) sec = 0;
+    var m = Math.floor(sec / 60), ss = Math.floor(sec % 60);
+    return m + ':' + (ss < 10 ? '0' : '') + ss;
+}
+
+function bvSync() {
+    var v = bvTarget(), ctr = $('boardVideoControls');
+    if (!v || !ctr) return;
+    var seek = $('bvSeek'), time = $('bvTime'), play = $('bvPlay');
+    if (seek && v.duration) seek.value = String(Math.round(v.currentTime / v.duration * 1000));
+    if (time) time.textContent = bvFmt(v.currentTime) + ' / ' + bvFmt(v.duration || 0);
+    if (play) play.textContent = v.paused ? '\u25B6' : '\u275A\u275A';
+}
+
+function bvShowControls() {
+    var ctr = $('boardVideoControls');
+    if (ctr) ctr.hidden = false;
+}
+
+function bvWire(v) {
+    if (!v) return;
+    if (!v.__bvWired) {
+        v.__bvWired = true;
+        v.addEventListener('timeupdate', bvSync);
+        v.addEventListener('play', bvSync);
+        v.addEventListener('pause', bvSync);
+        v.addEventListener('loadedmetadata', bvSync);
+    }
+    bvShowControls();
+    bvSync();
+}
+
 function clearPresentPreview() {
     if (presentVideoEl) {
         try { presentVideoEl.pause(); } catch (e) { }
         try { URL.revokeObjectURL(presentVideoEl.src); } catch (e) { }
         presentVideoEl = null;
     }
-    var box = $('presentPreview');
-    if (box) { box.hidden = true; box.innerHTML = ''; }
+    var layer = $('boardVideoLayer');
+    if (layer) { layer.hidden = true; layer.innerHTML = ''; }
+    var ctr = $('boardVideoControls');
+    if (ctr && !wbBgVideo()) ctr.hidden = true;
 }
 
 function stopPresentVideo() {
@@ -998,13 +1082,12 @@ function stopPresentVideo() {
 
 async function presentVideoFile(file) {
     if (!joined || !sc) { addSystem('ابتدا وارد کلاس شوید.'); return false; }
-    var box = $('presentPreview');
+    var layer = $('boardVideoLayer');
     var pv = document.createElement('video');
     pv.src = URL.createObjectURL(file);
-    pv.controls = true;
     pv.playsInline = true;
-    pv.className = 'present-video';
-    if (box) { box.hidden = false; box.innerHTML = ''; box.appendChild(pv); }
+    pv.className = 'board-video-el';
+    if (layer) { layer.hidden = false; layer.innerHTML = ''; layer.appendChild(pv); }
     try { await pv.play(); } catch (e) { }
     if (!pv.captureStream) {
         addSystem('استریم محلی فایل در این مرورگر پشتیبانی نمی‌شود؛ فایل روی سرور بارگذاری می‌شود.');
@@ -1012,23 +1095,21 @@ async function presentVideoFile(file) {
         return false;
     }
     var ms = pv.captureStream();
-    if (!ms.getVideoTracks().length) {
-        clearPresentPreview();
-        return false;
-    }
+    if (!ms.getVideoTracks().length) { clearPresentPreview(); return false; }
     if (myScreen) stopUpstream('screenshare');
     var up = await startUpstream('screenshare', {stream: ms});
     if (!up) { clearPresentPreview(); return false; }
     presentVideoEl = pv;
     pv.onended = function () { stopPresentVideo(); };
-    addSystem('فایل ویدیویی در حال ارائهٔ جریانی به کلاس است (مستقیم از دستگاه شما، بدون ذخیره روی سرور).');
+    bvWire(pv);
+    addSystem('فایل ویدیویی روی تخته در حال ارائهٔ جریانی است (مستقیم از دستگاه شما، بدون ذخیره روی سرور).');
     return true;
 }
-
 async function toggleCamera() {
     if (!joined || !sc) return;
-    if (!wbIsManager() && !ACC.camera && !myCamera) {
-        addSystem('دوربین شما در این کلاس غیرفعال است.'); return;
+    if (!wbIsManager() && !ACC.camera) {
+        var _cvOn = !!(myCamera && myCamera.stream.getVideoTracks().some(function (t) { return t.enabled; }));
+        if (!_cvOn) { addSystem('دوربین شما در این کلاس غیرفعال است.'); return; }
     }
     if (myCamera) {
         var hasVideo = myCamera.stream.getVideoTracks().length > 0;
@@ -1135,6 +1216,11 @@ function refreshControlStates() {
         elRecord.innerHTML = icon(recording ? 'stop' : 'record', 20);
         elRecord.setAttribute('data-label', recording ? 'در حال ضبط' : 'ضبط');
         elRecord.title = recording ? 'توقف ضبط' : 'شروع ضبط';
+    }
+    if (!wbIsManager()) {
+        if (elCamera && !ACC.camera && !camVideo) elCamera.disabled = true;
+        if (elMic && !ACC.mic && !micOn) elMic.disabled = true;
+        if (elRaise && !ACC.raise && !raised) elRaise.disabled = true;
     }
     if (elRaise) {
         elRaise.classList.toggle('active', raised);
@@ -1251,6 +1337,9 @@ function wbHandle(msg, privileged, sourceId) {
     if (!msg || typeof msg !== 'object') return;
     var own = !!(sc && sourceId === sc.id);
     switch (msg.t) {
+    case 'cancel':
+        if (msg.id) { delete wbLive[msg.id]; wbRender(); }
+        break;
     case 'part': {
         if (own || !msg.id || wbDead[msg.id] ||
             !Array.isArray(msg.pts) || !msg.pts.length) return;
@@ -1287,7 +1376,7 @@ function wbHandle(msg, privileged, sourceId) {
     }
     case 'laser':
         if (!own && typeof msg.x === 'number' && typeof msg.y === 'number') {
-            wbLaserShow([msg.x, msg.y]);
+            wbLaserAddLocal(msg.id || 'x', [msg.x, msg.y]); wbLaserRender(); wbLaserShow([msg.x, msg.y]);
         }
         break;
     case 'clear':
@@ -1332,7 +1421,13 @@ function wbApplySnapshot(d) {
         });
         wbLive = {};
         var bg = $('boardBg');
-        if (bg && d.background_html !== undefined) bg.innerHTML = d.background_html;
+        if (bg && d.background_html !== undefined) {
+            bg.innerHTML = d.background_html;
+            wbRenderPdfs();
+            var _bv = bg.querySelector('video');
+            if (_bv) { _bv.removeAttribute('controls'); bvWire(_bv); }
+            else if (!presentVideoEl) { var _ctr = $('boardVideoControls'); if (_ctr) _ctr.hidden = true; }
+        }
         if (d.background_book_id !== undefined) wbBgId = d.background_book_id || null;
         if (typeof d.bg_page === 'number') { wbPage = d.bg_page; wbPageLabelUpdate(); }
         var _isPdf = (d.background_kind === 'pdf');
@@ -1382,7 +1477,7 @@ function wbDrawStroke(s) {
     var ctx = wbCtx;
     ctx.globalCompositeOperation = s.erase ? 'destination-out' : 'source-over';
     ctx.strokeStyle = s.color || '#dc2626';
-    ctx.lineWidth = s.width || 3;
+    ctx.lineWidth = (s.width || 3) * Math.max(1, wbCanvas.width / 1000);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     var pts = s.points.map(function (p) {
@@ -1407,16 +1502,26 @@ function wbDrawStroke(s) {
 function wbRender() {
     if (!wbCanvas || !wbCtx) return;
     var r = wbHost.getBoundingClientRect();
-    var w = Math.max(300, Math.round(r.width));
-    var h = Math.max(300, Math.round(r.height));
+    var w = Math.max(600, Math.round(r.width * 2));
+    var h = Math.max(600, Math.round(r.height * 2));
     if (wbCanvas.width !== w || wbCanvas.height !== h) {
         wbCanvas.width = w;
         wbCanvas.height = h;
+        var inner = $('boardInner');
+        if (inner) {
+            inner.style.width = w + 'px';
+            inner.style.height = h + 'px';
+            inner.style.left = '0px'; inner.style.right = 'auto';
+            inner.style.top = '0px'; inner.style.bottom = 'auto';
+        }
+        wbZoomClamp();
+        wbApplyZoom();
     }
     wbCtx.clearRect(0, 0, w, h);
     wbStrokes.forEach(wbDrawStroke);
     Object.keys(wbLive).forEach(function (id) { wbDrawStroke(wbLive[id]); });
     if (wbDrawing) wbDrawStroke(wbDrawing);
+    wbLaserRender();
 }
 
 function wbPos(e) {
@@ -1435,7 +1540,7 @@ function wbPersist(stroke) {
 }
 
 var wbTool = 'pen';
-var wbZoom = {s: 1, tx: 0, ty: 0};
+var wbZoom = {s: 0.5, tx: 0, ty: 0};
 var wbLaserTimer = null, wbLastLaserSend = 0;
 
 function faDigits(n) {
@@ -1457,12 +1562,56 @@ function wbLaserHide() {
     if (el) el.hidden = true;
 }
 
+var wbLaserStrokes = [], wbLaserCur = null;
+
 function wbLaserSend(p) {
     var now = Date.now();
-    if (now - wbLastLaserSend < 70) return;
+    if (now - wbLastLaserSend < 50) return;
     wbLastLaserSend = now;
-    wbSend({t: 'laser', x: p[0], y: p[1]});
+    wbSend({t: 'laser', id: wbLaserCur ? wbLaserCur.id : '', x: p[0], y: p[1]});
 }
+
+function wbLaserAddLocal(id, p) {
+    var now = Date.now();
+    var st = null;
+    for (var i = 0; i < wbLaserStrokes.length; i++) {
+        if (wbLaserStrokes[i].id === id) { st = wbLaserStrokes[i]; break; }
+    }
+    if (!st) { st = {id: id, pts: [], exp: now + 60000}; wbLaserStrokes.push(st); }
+    st.pts.push(p);
+    if (st.pts.length > 500) st.pts.shift();
+    st.exp = now + 60000;
+    return st;
+}
+
+function wbLaserRender() {
+    var lc = $('wbLaserCanvas');
+    if (!lc || !wbCanvas || !wbCanvas.width) return;
+    if (lc.width !== wbCanvas.width || lc.height !== wbCanvas.height) {
+        lc.width = wbCanvas.width; lc.height = wbCanvas.height;
+    }
+    var now = Date.now();
+    wbLaserStrokes = wbLaserStrokes.filter(function (st) { return st.exp > now; });
+    lc.hidden = !wbLaserStrokes.length;
+    if (lc.hidden) return;
+    var ctx = lc.getContext('2d');
+    ctx.clearRect(0, 0, lc.width, lc.height);
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = Math.max(2, 4 * (lc.width / 1000));
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.shadowColor = 'rgba(239,68,68,.8)';
+    ctx.shadowBlur = Math.max(2, lc.width / 200);
+    wbLaserStrokes.forEach(function (st) {
+        if (st.pts.length < 2) return;
+        ctx.beginPath();
+        ctx.moveTo(st.pts[0][0] / 1000 * lc.width, st.pts[0][1] / 1000 * lc.height);
+        for (var i = 1; i < st.pts.length; i++) {
+            ctx.lineTo(st.pts[i][0] / 1000 * lc.width, st.pts[i][1] / 1000 * lc.height);
+        }
+        ctx.stroke();
+    });
+}
+setInterval(function () { if (wbLaserStrokes.length) wbLaserRender(); }, 4000);
 
 function wbApplyZoom() {
     var inner = $('boardInner');
@@ -1489,9 +1638,57 @@ function wbPageLabelUpdate() {
     if (f) f.textContent = wbPage;
 }
 
+var pdfDocs = {};
+
+function wbRenderPdfs() {
+    document.querySelectorAll('.pdf-view').forEach(function (box) {
+        var bid = box.getAttribute('data-book');
+        var page = parseInt(box.getAttribute('data-page') || '1', 10) || 1;
+        var canvas = box.querySelector('canvas');
+        var msg = box.querySelector('.pdf-msg');
+        if (!canvas || !bid) return;
+        if (!window.pdfjsLib) {
+            if (!box.querySelector('iframe')) {
+                var f = document.createElement('iframe');
+                f.src = '/files/books/' + bid + '#page=' + page + '&view=Fit';
+                f.className = 'pdf-frame';
+                box.appendChild(f);
+                if (msg) msg.hidden = true;
+            }
+            return;
+        }
+        try { pdfjsLib.GlobalWorkerOptions.workerSrc = '/static/pdfjs/pdf.worker.min.js'; } catch (e) { }
+        var render = function (doc) {
+            doc.getPage(page).then(function (pg) {
+                var cw = box.clientWidth || 800, ch = box.clientHeight || 600;
+                var vp0 = pg.getViewport({scale: 1});
+                var scale = Math.min(cw / vp0.width, ch / vp0.height);
+                var dpr = Math.min(2, window.devicePixelRatio || 1);
+                var vp = pg.getViewport({scale: scale * dpr});
+                canvas.width = Math.max(1, Math.floor(vp.width));
+                canvas.height = Math.max(1, Math.floor(vp.height));
+                canvas.style.width = (vp.width / dpr) + 'px';
+                canvas.style.height = (vp.height / dpr) + 'px';
+                return pg.render({canvasContext: canvas.getContext('2d'), viewport: vp}).promise;
+            }).then(function () { if (msg) msg.hidden = true; })
+              .catch(function () { if (msg) { msg.hidden = false; msg.textContent = 'خطا در نمایش صفحهٔ PDF'; } });
+        };
+        if (pdfDocs[bid]) render(pdfDocs[bid]);
+        else pdfjsLib.getDocument({url: '/files/books/' + bid}).promise.then(function (d) {
+            pdfDocs[bid] = d; render(d);
+        }).catch(function () { if (msg) msg.textContent = 'خطا در بارگذاری PDF'; });
+    });
+}
+
 function wbReloadBgForPage() {
     var bg = $('boardBg');
-    if (!bg || !wbBgId) return;
+    if (!bg) return;
+    var box = bg.querySelector('.pdf-view');
+    if (box) {
+        box.setAttribute('data-page', String(wbPage));
+        wbRenderPdfs();
+        return;
+    }
     var ifr = bg.querySelector('iframe');
     if (!ifr) return;
     var src = (ifr.getAttribute('src') || '').split('#')[0];
@@ -1553,13 +1750,14 @@ function wbZoomClamp() {
     var host = wbHost;
     if (!host) return;
     var r = host.getBoundingClientRect();
-    if (wbZoom.s >= 1) {
-        wbZoom.tx = Math.min(0, Math.max(r.width * (1 - wbZoom.s), wbZoom.tx));
-        wbZoom.ty = Math.min(0, Math.max(r.height * (1 - wbZoom.s), wbZoom.ty));
-    } else {
-        wbZoom.tx = (r.width * (1 - wbZoom.s)) / 2;
-        wbZoom.ty = (r.height * (1 - wbZoom.s)) / 2;
-    }
+    if (!r.width || !r.height) return;
+    var iw = (wbCanvas && wbCanvas.width) || r.width * 2;
+    var ih = (wbCanvas && wbCanvas.height) || r.height * 2;
+    var dw = iw * wbZoom.s, dh = ih * wbZoom.s;
+    wbZoom.tx = dw >= r.width ? Math.min(0, Math.max(r.width - dw, wbZoom.tx))
+                              : (r.width - dw) / 2;
+    wbZoom.ty = dh >= r.height ? Math.min(0, Math.max(r.height - dh, wbZoom.ty))
+                               : (r.height - dh) / 2;
 }
 
 function wbZoomStep(factor, cx, cy) {
@@ -1577,7 +1775,7 @@ function wbZoomStep(factor, cx, cy) {
 }
 
 function wbZoomReset() {
-    wbZoom = {s: 1, tx: 0, ty: 0};
+    wbZoom = {s: 0.5, tx: 0, ty: 0};
     wbApplyZoom();
 }
 
@@ -1655,21 +1853,15 @@ function wbInit() {
 
         function setTool(t) {
             wbTool = t;
-            [[penBtn, 'pen'], [eraseBtn, 'erase'], [laserBtn, 'laser'], [handBtn, 'hand']].forEach(function (pair) {
+            [[penBtn, 'pen'], [eraseBtn, 'erase'], [laserBtn, 'laser']].forEach(function (pair) {
                 if (pair[0]) pair[0].classList.toggle('active', t === pair[1]);
             });
-            if (t === 'hand') {
-                wbCanvas.style.pointerEvents = 'none';
-                wbLaserHide();
-            } else {
-                wbCanvas.style.pointerEvents = 'auto';
-                wbCanvas.style.cursor = t === 'laser' ? 'none' : (t === 'erase' ? 'cell' : 'crosshair');
-            }
+            wbCanvas.style.pointerEvents = 'auto';
+            wbCanvas.style.cursor = t === 'laser' ? 'none' : (t === 'erase' ? 'cell' : 'crosshair');
         }
         if (penBtn) penBtn.addEventListener('click', function () { setTool('pen'); });
         if (eraseBtn) eraseBtn.addEventListener('click', function () { setTool('erase'); });
         if (laserBtn) laserBtn.addEventListener('click', function () { setTool('laser'); });
-        if (handBtn) handBtn.addEventListener('click', function () { setTool('hand'); });
         if (zi) zi.addEventListener('click', function () { wbZoomStep(1.25); });
         if (zo) zo.addEventListener('click', function () { wbZoomStep(1 / 1.25); });
         if (zr) zr.addEventListener('click', function () { wbZoomReset(); });
@@ -1678,15 +1870,30 @@ function wbInit() {
         if (pgNext) pgNext.addEventListener('click', function () { wbPageStep(1); });
         wbPageLabelUpdate();
         setTool('pen');
+        wbApplyZoom();
+        wbRenderPdfs();
 
         var ptrs = {}, pinch = null;
 
+        var panDrag = null, spaceDown = false;
+        document.addEventListener('keydown', function (e) {
+            if (e.code === 'Space' && !/INPUT|TEXTAREA|SELECT/.test(((e.target || {}).tagName) || '')) spaceDown = true;
+        });
+        document.addEventListener('keyup', function (e) { if (e.code === 'Space') spaceDown = false; });
+
         wbCanvas.addEventListener('pointerdown', function (e) {
             try { wbCanvas.setPointerCapture(e.pointerId); } catch (err) { }
+            if ((e.pointerType === 'mouse' && e.button === 1) || spaceDown) {
+                panDrag = {id: e.pointerId, x: e.clientX, y: e.clientY};
+                wbCanvas.style.cursor = 'grabbing';
+                e.preventDefault();
+                return;
+            }
             ptrs[e.pointerId] = {x: e.clientX, y: e.clientY};
             var ids = Object.keys(ptrs);
             if (ids.length === 2) {
-                wbDrawing = null;
+                if (wbDrawing) { wbSend({t: 'cancel', id: wbDrawing.id}); wbDrawing = null; }
+                wbLaserCur = null;
                 var a = ptrs[ids[0]], b = ptrs[ids[1]];
                 pinch = {d: Math.hypot(a.x - b.x, a.y - b.y), cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2};
                 wbRender();
@@ -1694,20 +1901,30 @@ function wbInit() {
             }
             if (ids.length > 1) return;
             var p = wbPos(e);
-            if (wbTool === 'laser') { wbLaserShow(p); wbLaserSend(p); return; }
+            if (wbTool === 'laser') {
+                wbLaserCur = wbLaserAddLocal(wbUid(), [p[0], p[1]]);
+                wbLaserShow(p); wbLaserSend(p); wbLaserRender();
+                return;
+            }
             if (wbTool === 'erase') { wbEraseAt(e); return; }
             if (wbTool !== 'pen') return;
-            var isErase = false;
             var width = parseInt(($('brushSize') || {}).value || '4', 10);
             wbDrawing = {id: wbUid(),
-                         color: isErase ? '#000000' : (($('brushColor') || {}).value || '#facc15'),
-                         width: isErase ? Math.max(14, width * 6) : width,
-                         erase: isErase ? 1 : 0,
+                         color: (($('brushColor') || {}).value || '#facc15'),
+                         width: width,
+                         erase: 0,
                          points: [p], _sent: 0, _lastPart: 0};
             wbRender();
         });
 
         wbCanvas.addEventListener('pointermove', function (e) {
+            if (panDrag && e.pointerId === panDrag.id) {
+                wbZoom.tx += e.clientX - panDrag.x;
+                wbZoom.ty += e.clientY - panDrag.y;
+                panDrag.x = e.clientX; panDrag.y = e.clientY;
+                wbZoomClamp(); wbApplyZoom();
+                return;
+            }
             if (ptrs[e.pointerId]) ptrs[e.pointerId] = {x: e.clientX, y: e.clientY};
             var ids = Object.keys(ptrs);
             if (pinch && ids.length >= 2) {
@@ -1722,10 +1939,14 @@ function wbInit() {
                 pinch = {d: d, cx: cx, cy: cy};
                 return;
             }
-            var p = wbPos(e);
             if (wbTool === 'laser') {
-                wbLaserShow(p);
-                if (e.buttons) wbLaserSend(p);
+                var lp = wbPos(e);
+                wbLaserShow(lp);
+                if (e.buttons && wbLaserCur) {
+                    wbLaserAddLocal(wbLaserCur.id, lp);
+                    wbLaserSend(lp);
+                    wbLaserRender();
+                }
                 return;
             }
             if (wbTool === 'erase') {
@@ -1733,10 +1954,17 @@ function wbInit() {
                 return;
             }
             if (!wbDrawing) return;
-            var last = wbDrawing.points[wbDrawing.points.length - 1];
-            if (last && last[0] === p[0] && last[1] === p[1]) return;
-            wbDrawing.points.push(p);
-            if (wbDrawing.points.length > 900) wbDrawing.points.shift();
+            var evts = (e.getCoalescedEvents ? e.getCoalescedEvents() : [e]);
+            var changed = false;
+            for (var ei = 0; ei < evts.length; ei++) {
+                var pp = wbPos(evts[ei]);
+                var last = wbDrawing.points[wbDrawing.points.length - 1];
+                if (last && last[0] === pp[0] && last[1] === pp[1]) continue;
+                wbDrawing.points.push(pp);
+                if (wbDrawing.points.length > 900) wbDrawing.points.shift();
+                changed = true;
+            }
+            if (!changed) return;
             wbRender();
             var now = Date.now();
             if (joined && now - wbDrawing._lastPart >= 60) {
@@ -1751,6 +1979,11 @@ function wbInit() {
         });
 
         function wbPointerEnd(e) {
+            if (panDrag && e.pointerId === panDrag.id) {
+                panDrag = null;
+                wbCanvas.style.cursor = wbTool === 'laser' ? 'none' : (wbTool === 'erase' ? 'cell' : 'crosshair');
+            }
+            wbLaserCur = null;
             delete ptrs[e.pointerId];
             if (Object.keys(ptrs).length < 2) pinch = null;
             if (!wbDrawing) { wbRender(); return; }
@@ -1796,6 +2029,15 @@ function wbInit() {
         }, {passive: false});
         wbCanvas.addEventListener('dblclick', function () { wbZoomReset(); });
 
+        var fsBtn = $('wbFullscreen');
+        if (fsBtn) fsBtn.addEventListener('click', function () {
+            var sec = document.querySelector('.board-section') || wbHost;
+            if (document.fullscreenElement) { document.exitFullscreen(); }
+            else if (sec && sec.requestFullscreen) { sec.requestFullscreen().catch(function () { }); }
+        });
+        document.addEventListener('fullscreenchange', function () {
+            setTimeout(function () { wbRender(); wbRenderPdfs(); }, 80);
+        });
         var clearBtn = $('clearBoard');
         if (clearBtn) {
             clearBtn.addEventListener('click', function () {
@@ -1832,6 +2074,39 @@ function wbInit() {
                 pfBtn.setAttribute('aria-expanded', pfPanel.hidden ? 'false' : 'true');
             });
         }
+
+        var bvPlay = $('bvPlay'), bvSeek = $('bvSeek'), bvStop = $('bvStop');
+        if (bvPlay) bvPlay.addEventListener('click', function () {
+            var v = bvTarget(); if (!v) return;
+            if (v.paused) { v.play().catch(function () { }); } else v.pause();
+            setTimeout(bvSync, 30);
+        });
+        if (bvSeek) bvSeek.addEventListener('input', function () {
+            var v = bvTarget(); if (!v || !v.duration) return;
+            v.currentTime = v.duration * (parseInt(bvSeek.value || '0', 10) / 1000);
+            bvSync();
+        });
+        if (bvStop) bvStop.addEventListener('click', function () {
+            if (presentVideoEl) stopPresentVideo();
+            else { var v = bvTarget(); if (v) v.pause(); }
+        });
+
+        var delFileBtn = $('deleteBoardFileBtn');
+        if (delFileBtn && bgSel) delFileBtn.addEventListener('click', function () {
+            var bid = bgSel.value;
+            if (!bid) { window.alert('ابتدا فایلی را از فهرست انتخاب کنید'); return; }
+            if (!window.confirm('فایل انتخاب‌شده از روی سرور حذف شود؟')) return;
+            fetch('/api/classes/' + CLASS_ID + '/books/' + bid + '/delete', {
+                method: 'POST', credentials: 'same-origin',
+            }).then(function (r) { return r.json(); }).then(function (d) {
+                if (!d || !d.ok) { window.alert('حذف فایل انجام نشد'); return; }
+                var opt = bgSel.querySelector('option[value="' + bid + '"]');
+                if (opt) opt.remove();
+                bgSel.value = '';
+                wbBgVersion = -1;
+                wbLoadSnapshot().then(function () { wbSend({t: 'bg'}); });
+            }).catch(function () { window.alert('خطا در حذف فایل'); });
+        });
 
         var upInput = $('boardUpload'), upBtn = $('boardUploadBtn');
         function uploadBoardFile(file) {
@@ -1874,7 +2149,7 @@ function wbInit() {
         }
     }
 
-    window.addEventListener('resize', wbRender);
+    window.addEventListener('resize', function () { wbRender(); wbRenderPdfs(); });
     document.addEventListener('visibilitychange', function () {
         if (!document.hidden && !joined) wbReconcile();
     });
@@ -1915,7 +2190,7 @@ function wbInit() {
 
 elCamera.addEventListener('click', function () { toggleCamera(); });
 elMic.addEventListener('click', function () { toggleMic(); });
-elScreen.addEventListener('click', function () { toggleScreen(); });
+if (elScreen) elScreen.addEventListener('click', function () { toggleScreen(); });
 elRaise.addEventListener('click', toggleRaise);
 if (elRecord) elRecord.addEventListener('click', toggleRecord);
 
