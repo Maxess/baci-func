@@ -420,6 +420,33 @@ def _render_pdf_page(book, page):
         return None
 
 
+_PDF_PAGE_COUNTS = {}
+
+
+def _pdf_page_count(book):
+    """Total pages of a PDF book (cached by stored name + size)."""
+    if not book or book["kind"] != "pdf":
+        return None
+    fitz = _import_fitz()
+    if not fitz:
+        return None
+    src = os.path.join(UPLOADS_DIR, os.path.basename(book["stored_name"] or ""))
+    try:
+        key = (int(book["id"]), book["stored_name"] or "", int(os.path.getsize(src)))
+    except OSError:
+        return None
+    if key in _PDF_PAGE_COUNTS:
+        return _PDF_PAGE_COUNTS[key]
+    try:
+        doc = fitz.open(src)
+        n = int(doc.page_count) or None
+        doc.close()
+    except Exception:
+        n = None
+    _PDF_PAGE_COUNTS[key] = n
+    return n
+
+
 def book_background_html(db, book, page: int = 1) -> str:
     if book is None:
         # v12: no centre-board placeholder text (it blocked the writing
@@ -1008,7 +1035,7 @@ def layout(db, user, title, content, settings=None, extra_head=""):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)} | {school}</title>
-<link rel="stylesheet" href="/static/style.css?v=16">
+<link rel="stylesheet" href="/static/style.css?v=17">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
 <style>:root{{--primary:{esc(primary)};--accent:{esc(accent)}}}</style>
 {extra_head}
@@ -1656,7 +1683,7 @@ def classroom_page(db, user, cls):
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="10">
 <title>{esc(cls["title"])} | در انتظار شروع کلاس</title>
-<link rel="stylesheet" href="/static/style.css?v=16">
+<link rel="stylesheet" href="/static/style.css?v=17">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1702,7 +1729,7 @@ def classroom_page(db, user, cls):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>انتخاب زنگ | {esc(cls["title"])}</title>
-<link rel="stylesheet" href="/static/style.css?v=16">
+<link rel="stylesheet" href="/static/style.css?v=17">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1854,14 +1881,14 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
     names_script = ('<script>window.__names=' + json.dumps(
         _names_map, ensure_ascii=False) + ';</script>')
     scripts = (access_script + names_script + '<script src="/static/galene-protocol.js?v=1"></script>'
-               '<script src="/static/classroom.js?v=19" defer></script>'
+               '<script src="/static/classroom.js?v=20" defer></script>'
                '<script src="/static/app.js?v=6" defer></script>')
     return f"""<!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(cls["title"])} | کلاس زنده — {esc(s.get("school_name") or "مدرسه")}</title>
-<link rel="stylesheet" href="/static/style.css?v=16">
+<link rel="stylesheet" href="/static/style.css?v=17">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Vazirmatn-FD-Regular.woff2">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 {extra}
@@ -3355,6 +3382,7 @@ class Handler(BaseHTTPRequestHandler):
                 "background_book_id": wb["background_book_id"],
                 "background_html": book_background_html(db, book, _bg_page),
                 "background_kind": (book["kind"] if book else None),
+                "bg_pages": _pdf_page_count(book),
                 "view": view, "view_version": view_version, "bg_page": _bg_page,
                 "version": f"{bg_version}:{stroke_gen}:{max_seq}",
             })
@@ -4200,11 +4228,26 @@ class Handler(BaseHTTPRequestHandler):
                     return default
                 return max(lo, min(hi, v))
 
+            _wbrow = db.conn.execute(
+                "SELECT background_book_id FROM whiteboards WHERE class_id=?",
+                (cls["id"],)).fetchone()
+            _pages = None
+            if _wbrow and _wbrow["background_book_id"]:
+                _bk = db.conn.execute(
+                    "SELECT * FROM books WHERE id=?",
+                    (_wbrow["background_book_id"],)).fetchone()
+                _pages = _pdf_page_count(_bk)
+            try:
+                _page = max(1, min(10000, int(payload.get("page") or 1)))
+            except (TypeError, ValueError):
+                _page = 1
+            if _pages:
+                _page = max(1, min(_pages, _page))
             view = {
                 "s": _f("s", 0.5, 4.0, 1.0),
                 "txr": _f("txr", -3.0, 3.0, 0.0),
                 "tyr": _f("tyr", -3.0, 3.0, 0.0),
-                "page": max(1, min(10000, int(payload.get("page") or 1))),
+                "page": _page,
                 "ts": int(time.time()),
             }
             ensure_whiteboard(db, cls["id"])

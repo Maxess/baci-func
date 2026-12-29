@@ -80,7 +80,7 @@ document.addEventListener('portal-presence', function (e) {
     (d.members || []).forEach(function (m) {
         presenceMap[m.username] = m;
         var tile = document.querySelector('.tile[data-username="' + m.username + '"] .tile-speaker');
-        if (tile) tile.textContent = m.name || m.username;
+        if (tile) tile.textContent = m.name || fullNameFor(m.username);
     });
     document.querySelectorAll('[data-dur-for]').forEach(function (el) {
         var t = presenceMinutes(el.getAttribute('data-dur-for'));
@@ -327,7 +327,7 @@ function makeTile(key, label, kind) {
 
     var lab = document.createElement('span');
     lab.className = 'tile-label';
-    lab.textContent = label;
+    lab.textContent = fullNameFor(label);
     tile.appendChild(lab);
 
     var spk = document.createElement('span');
@@ -350,6 +350,23 @@ function removeTile(key) {
     delete tiles[key];
 }
 
+function trackLive(t) {
+    return !!t && t.readyState === 'live' && !t.muted && t.enabled !== false;
+}
+
+function updateTileVis(entry) {
+    if (!entry || !entry.tile) return;
+    var ms = entry.video ? entry.video.srcObject : null;
+    if (!ms) return;
+    if (entry.tile.classList.contains('tile-screen')) {
+        entry.tile.classList.remove('tile-hidden');
+        return;
+    }
+    var vids = ms.getVideoTracks(), auds = ms.getAudioTracks();
+    var visible = vids.length ? vids.some(trackLive) : auds.some(trackLive);
+    entry.tile.classList.toggle('tile-hidden', !visible);
+}
+
 function attach(entry, stream) {
     if (!stream) return;
     if (entry.video.srcObject !== stream) entry.video.srcObject = stream;
@@ -357,6 +374,7 @@ function attach(entry, stream) {
     if (p && p.catch) p.catch(function () { });
     var audioOnly = stream.getVideoTracks().length === 0;
     entry.tile.classList.toggle('audio-only', audioOnly);
+    updateTileVis(entry);
     if (entry._src !== stream) {
         entry._src = stream;
         watchSpeaking(entry, stream);
@@ -554,7 +572,7 @@ function onChat(msgId, sourceId, dest, username, time, privileged, history, kind
     var tag = '';
     if (dest) tag = mine ? ('خصوصی ← ' + dest) : 'پیام خصوصی';
     addBubble({
-        who: username || '—',
+        who: fullNameFor(username) || '—',
         text: String(message),
         mine: mine,
         priv: !!dest,
@@ -613,6 +631,8 @@ function applyAccess() {
     if (myCamera && !mgr) {
         if (!ACC.mic) myCamera.stream.getAudioTracks().forEach(function (t) { t.enabled = false; });
         if (!ACC.camera) myCamera.stream.getVideoTracks().forEach(function (t) { t.enabled = false; });
+        var _ownTile = tiles['up:camera'];
+        if (_ownTile) updateTileVis(_ownTile);
     }
     refreshControlStates();
 
@@ -872,7 +892,7 @@ function renderParticipants() {
 
         if (!isMe) {
             actions.appendChild(mkIconBtn('chat', 'پیام خصوصی', function () {
-                setPrivateDest(id, u.username);
+                setPrivateDest(id, dispName);
                 switchTab('chat');
             }));
         }
@@ -923,22 +943,33 @@ function onDownStream(s) {
         entry = makeTile(key, s.username || 'شرکت‌کننده',
                          s.label === 'screenshare' ? 'screenshare' : '');
     } else if (s.username) {
-        entry.label.textContent = s.username;
+        entry.label.textContent = fullNameFor(s.username);
         entry.tile.setAttribute('data-username', s.username);
         entry.speaker.textContent = fullNameFor(s.username);
     }
     s.onclose = function (replace) {
+        if (s.label === 'screenshare') { remoteScreenStream = null; syncBoardVideoRemote(); }
         if (s.username) delete qualityPcs[s.username];
         if (!replace) removeTile(key);
     };
     s.onerror = function (e) { console.error(e); };
     s.ondowntrack = function (track, transceiver, stream) {
         attach(entry, stream);
+        if (track) {
+            var _up = function () { updateTileVis(entry); };
+            track.onmute = _up;
+            track.onunmute = _up;
+            setTimeout(_up, 300);
+        }
     };
     s.onstatus = function (state) {
         entry.tile.classList.toggle('media-failed', state === 'failed');
     };
     if (s.stream) attach(entry, s.stream);
+    if (s.label === 'screenshare') {
+        remoteScreenStream = s.stream || null;
+        syncBoardVideoRemote();
+    }
     if (s.label === 'screenshare' && !entry.__fsWired) {
         entry.__fsWired = true;
         entry.tile.classList.add('tile-screen');
@@ -985,7 +1016,7 @@ async function startUpstream(kind, opts) {
     s.label = kind;
     s.setStream(ms);
 
-    var label = kind === 'camera' ? USERNAME : USERNAME + ' (اشتراک صفحه)';
+    var label = kind === 'camera' ? fullNameFor(USERNAME) : fullNameFor(USERNAME) + ' (اشتراک صفحه)';
     var entry = null;
     if (!opts.noTile) {
         entry = makeTile('up:' + kind, label, kind);
@@ -1031,6 +1062,36 @@ function stopUpstream(kind) {
    device and its frames are published as a screenshare stream — the
    file is never uploaded to or stored on the server. */
 var presentVideoEl = null;
+var boardVideoRemote = false, remoteScreenStream = null, remoteMirrorEl = null;
+
+function syncBoardVideoRemote() {
+    var layer = $('boardVideoLayer');
+    if (!layer) return;
+    if (presentVideoEl) return;   // the presenter's own board video wins
+    if (boardVideoRemote && remoteScreenStream) {
+        if (!remoteMirrorEl || remoteMirrorEl.parentNode !== layer) {
+            remoteMirrorEl = document.createElement('video');
+            remoteMirrorEl.className = 'board-video-el';
+            remoteMirrorEl.muted = true;
+            remoteMirrorEl.playsInline = true;
+            remoteMirrorEl.autoplay = true;
+            layer.innerHTML = '';
+            layer.appendChild(remoteMirrorEl);
+        }
+        if (remoteMirrorEl.srcObject !== remoteScreenStream) {
+            remoteMirrorEl.srcObject = remoteScreenStream;
+            remoteMirrorEl.play().catch(function () { });
+        }
+        layer.hidden = false;
+    } else {
+        if (remoteMirrorEl) {
+            try { remoteMirrorEl.pause(); } catch (e) { }
+            remoteMirrorEl = null;
+        }
+        layer.innerHTML = '';
+        layer.hidden = true;
+    }
+}
 
 function wbBgVideo() {
     var bg = $('boardBg');
@@ -1088,6 +1149,7 @@ function clearPresentPreview() {
 
 function stopPresentVideo() {
     clearPresentPreview();
+    wbSend({t: 'vid', on: 0});
     if (myScreen) stopUpstream('screenshare');
     refreshControlStates();
 }
@@ -1114,6 +1176,7 @@ async function presentVideoFile(file) {
     presentVideoEl = pv;
     pv.onended = function () { stopPresentVideo(); };
     bvWire(pv);
+    wbSend({t: 'vid', on: 1});
     addSystem('فایل ویدیویی روی تخته در حال ارائهٔ جریانی است (مستقیم از دستگاه شما، بدون ذخیره روی سرور).');
     return true;
 }
@@ -1141,7 +1204,16 @@ async function toggleMic() {
     if (myCamera) {
         var tracks = myCamera.stream.getAudioTracks();
         if (tracks.length) {
-            tracks.forEach(function (t) { t.enabled = !t.enabled; });
+            var turningOn = !tracks[0].enabled;
+            var videoLive = myCamera.stream.getVideoTracks().some(function (t) { return t.enabled; });
+            if (!turningOn && !videoLive) {
+                // the mic was the only thing publishing: close the
+                // stream so this user's frame disappears for everyone
+                stopUpstream('camera');
+                refreshControlStates();
+                return;
+            }
+            tracks.forEach(function (t) { t.enabled = turningOn; });
             refreshControlStates();
             return;
         }
@@ -1253,8 +1325,8 @@ function onFileTransfer(f) {
 
     var line = document.createElement('div');
     line.textContent = f.up
-        ? ('ارسال فایل «' + f.name + '» به ' + f.username)
-        : ('فایل از ' + f.username + ' : «' + f.name + '»');
+        ? ('ارسال فایل «' + f.name + '» به ' + fullNameFor(f.username))
+        : ('فایل از ' + fullNameFor(f.username) + ' : «' + f.name + '»');
     node.appendChild(line);
 
     var status = document.createElement('div');
@@ -1305,7 +1377,7 @@ function onFileTransfer(f) {
         }
     };
 
-    addBubble({who: f.username || 'فایل', mine: !!f.up, node: node, time: new Date()});
+    addBubble({who: fullNameFor(f.username) || 'فایل', mine: !!f.up, node: node, time: new Date()});
 }
 
 /* ------------------------------------------------------------------ */
@@ -1349,6 +1421,10 @@ function wbHandle(msg, privileged, sourceId) {
     if (!msg || typeof msg !== 'object') return;
     var own = !!(sc && sourceId === sc.id);
     switch (msg.t) {
+    case 'vid':
+        boardVideoRemote = !!msg.on;
+        syncBoardVideoRemote();
+        break;
     case 'cancel':
         if (msg.id) { delete wbLive[msg.id]; wbRender(); }
         break;
@@ -1442,6 +1518,11 @@ function wbApplySnapshot(d) {
         }
         if (d.background_book_id !== undefined) wbBgId = d.background_book_id || null;
         if (typeof d.bg_page === 'number') { wbPage = d.bg_page; wbPageLabelUpdate(); }
+        if (typeof d.bg_pages === 'number' && d.bg_pages > 0) {
+            wbBgPages = d.bg_pages;
+            if (wbPage > wbBgPages) wbPage = wbBgPages;
+            wbPageLabelUpdate();
+        } else if (d.background_kind !== 'pdf') { wbBgPages = null; }
         var _isPdf = (d.background_kind === 'pdf');
         var _pg = $('wbPageGroup'); if (_pg) _pg.hidden = !_isPdf;
         var _pill = $('boardPageLabel'); if (_pill) _pill.hidden = !_isPdf;
@@ -1637,6 +1718,7 @@ function wbApplyZoom() {
 /* Shared board view (v12): the teacher's zoom/pan/PDF page is posted to
    the server and broadcast, so students see exactly the teacher's board. */
 var wbViewVersion = -1, wbViewTimer = null, wbViewMine = 0, wbPage = 1, wbBgId = null;
+var wbBgPages = null;
 
 function wbIsManager() {
     var w = $('boardWrap');
@@ -1644,10 +1726,14 @@ function wbIsManager() {
 }
 
 function wbPageLabelUpdate() {
+    var txt = wbBgPages ? (faDigits(wbPage) + ' / ' + faDigits(wbBgPages)) : String(wbPage);
     var l = $('wbPageLabel');
-    if (l) l.textContent = faDigits(wbPage);
+    if (l) l.textContent = txt;
     var f = $('boardPageLabel');
-    if (f) f.textContent = wbPage;
+    if (f) f.textContent = wbBgPages ? (wbPage + ' / ' + wbBgPages) : String(wbPage);
+    var pn = $('wbPageNext'), pp = $('wbPagePrev');
+    if (pn) pn.disabled = !!(wbBgPages && wbPage >= wbBgPages);
+    if (pp) pp.disabled = wbPage <= 1;
 }
 
 var pdfDocs = {};
@@ -1726,6 +1812,7 @@ function wbApplyView(view, version) {
 
 function wbPageStep(d) {
     wbPage = Math.max(1, wbPage + d);
+    if (wbBgPages) wbPage = Math.min(wbBgPages, wbPage);
     wbPageLabelUpdate();
     wbReloadBgForPage();
     wbPostView();

@@ -1672,7 +1672,7 @@ class PortalTest(unittest.TestCase):
             self.assertIn(token, css)
         status, _h, body = self.admin.request("GET", "/dashboard")
         self.assertEqual(status, 200)
-        self.assertIn(b"style.css?v=16", body)
+        self.assertIn(b"style.css?v=17", body)
         self.assertIn(b"stat-ic", body)
 
 
@@ -1684,8 +1684,8 @@ class PortalTest(unittest.TestCase):
         self.assertIn(b'id="navBurger"', body)
         self.assertIn(b'id="navModal"', body)
         self.assertIn(b'nav-modal-links', body)
-        self.assertIn(b"style.css?v=16", body)
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=16")
+        self.assertIn(b"style.css?v=17", body)
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=17")
         self.assertEqual(status, 200)
         self.assertIn(b".nav-modal-backdrop", css)
         self.assertIn(b".nav-burger{display:grid", css)
@@ -1693,12 +1693,12 @@ class PortalTest(unittest.TestCase):
     def test_no_video_mirroring(self):
         # Regression: .tile.local-tile video{transform:scaleX(-1)} mirrored
         # the teacher's own webcam AND screen-share preview.
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=16")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=17")
         self.assertEqual(status, 200)
         self.assertNotIn(b".tile.local-tile video{transform:scaleX(-1)}", css)
         self.assertIn(b".tile.tile-screen video{transform:none!important}", css)
         self.assertIn(b"videos are never mirrored", css)
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=19")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=20")
         self.assertEqual(status, 200)
         # the local-tile class (self preview marker) is camera-only now
         self.assertIn(b"if (kind === 'camera') entry.tile.classList.add('local-tile')", js)
@@ -1720,7 +1720,7 @@ class PortalTest(unittest.TestCase):
         self.assertLess(i_ctrl, i_grid)
         # board section exists after the video strip and the filmstrip CSS
         # keeps tiles compact while the board flexes to fill the stage
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=16")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=17")
         self.assertIn(b"body.classroom-page .board-wrap{flex:1 1 auto", css)
         self.assertIn(b"body.classroom-page .video-grid{flex:none;display:flex", css)
 
@@ -1870,8 +1870,8 @@ class PortalTest(unittest.TestCase):
 
     def test_v12_design_and_mobile_classroom_css(self):
         status, _h, body = self.admin.request("GET", "/dashboard")
-        self.assertIn(b"style.css?v=16", body)
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=16")
+        self.assertIn(b"style.css?v=17", body)
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=17")
         self.assertEqual(status, 200)
         for marker in (b"Modern skeuomorphism", b".board-empty",
                        b"ClassroomVazir", b"--accent:#b5ec63",
@@ -1879,7 +1879,7 @@ class PortalTest(unittest.TestCase):
                        b".stage-burger{display:inline-flex", b".platform-clock",
                        b"backdrop-filter:blur(16px)"):
             self.assertIn(marker, css)
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=19")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=20")
         self.assertEqual(status, 200)
         self.assertIn(b"wbApplyView", js)
         self.assertIn(b"whiteboard/view", js)
@@ -1906,8 +1906,8 @@ class PortalTest(unittest.TestCase):
         for marker in (b'class="video-grid camera-strip"', b"room-indicators",
                        b"room-panel-head", b'id="boardPageLabel"',
                        b'id="tabParticipants"', b'id="partCount"',
-                       b"Vazirmatn-FD-Regular.woff2", b"style.css?v=16",
-                       b"classroom.js?v=19", b"board-heading"):
+                       b"Vazirmatn-FD-Regular.woff2", b"style.css?v=17",
+                       b"classroom.js?v=20", b"board-heading"):
             self.assertIn(marker, body)
         # toolbar bar sits above the board wrap, footer pill below it
         self.assertLess(body.index(b"board-heading"), body.index(b'id="boardWrap"'))
@@ -1918,7 +1918,7 @@ class PortalTest(unittest.TestCase):
                      b'id="stageBurger"', b'id="navModal"', b'id="chatBox"',
                      b'id="chatSend"', b'id="participants"'):
             self.assertIn(hook, body)
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=16")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=17")
         self.assertEqual(status, 200)
         for marker in (b"--accent:#b5ec63", b"ClassroomVazir", b".board-page{",
                        b"camera strip", b".room-panel{", b"tactile"):
@@ -1971,25 +1971,27 @@ class PortalTest(unittest.TestCase):
                      b'id="wbFullscreen"', b'window.__names',
                      b'id="deleteBoardFileBtn"'):
             self.assertIn(here, body)
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=19")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=20")
         self.assertEqual(status, 200)
         for marker_ in (b"accessall", b"accessForUser", b"acc-toggle",
                         b"presentVideoFile", b"captureStream", b"opts.stream",
                         b"setGlobalAccess", b"wbLaserAddLocal", b"wbRenderPdfs",
                         b"computeQualityLevel", b"data-quality-for", b"panDrag",
                         b"board-video-el", b"'cancel'", b"getCoalescedEvents",
-                        b"now + 2000", b"noTile", b"tile-screen"):
+                        b"now + 2000", b"noTile", b"tile-screen",
+                        b"updateTileVis", b"tile-hidden", b"syncBoardVideoRemote",
+                        b"wbBgPages", b"'vid'"):
             self.assertIn(marker_, js)
         self.assertNotIn("ارسال اخطار".encode("utf-8"), js)
         self.assertNotIn(b"pdfjsLib", js)
         self.assertNotIn(b"60000", js)
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=16")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=17")
         self.assertEqual(status, 200)
         for marker_ in (b"width:95%", b".acc-switch", b".acc-toggle.on",
                         b".present-file-btn", b"grid-template-columns:320px",
                         b".antenna", b".board-video-layer", b".pdf-page-img",
-                        b".wb-laser-canvas", b":fullscreen", b"min-width:1.15rem",
-                        b".tile-screen"):
+                        b".wb-laser-canvas", b":fullscreen",
+                        b".tile-screen", b".tile-hidden", b"min-width:2.15rem"):
             self.assertIn(marker_, css)
 
     def test_v14_access_api_and_helpers(self):
@@ -2074,6 +2076,21 @@ class PortalTest(unittest.TestCase):
                 "GET", f"/files/books/{book['id']}/page/1")
             self.assertEqual(status, 200)
             self.assertTrue(body.startswith(b"\x89PNG"), body[:20])
+        # total page count is exposed and the view page is clamped
+        self.assertEqual(app._pdf_page_count(book), 1)
+        app.ensure_whiteboard(self.db, cls["id"])
+        self.db.execute(
+            "UPDATE whiteboards SET background_book_id=? WHERE class_id=?",
+            (book["id"], cls["id"]))
+        status, _h, body = self.admin.request(
+            "POST", f"/api/classes/{cls['id']}/whiteboard/view",
+            json.dumps({"s": 0.5, "page": 99}).encode(),
+            {"Content-Type": "application/json"})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["view"]["page"], 1)
+        status, _h, body = self.admin.request(
+            "GET", f"/api/classes/{cls['id']}/whiteboard")
+        self.assertEqual(json.loads(body).get("bg_pages"), 1)
         # in-class delete (manager)
         status, _h, body = self.admin.request(
             "POST", f"/api/classes/{cls['id']}/books/{book['id']}/delete", b"", {})
