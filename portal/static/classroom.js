@@ -1303,6 +1303,8 @@ function wbIsManager() {
 function wbPageLabelUpdate() {
     var l = $('wbPageLabel');
     if (l) l.textContent = faDigits(wbPage);
+    var f = $('boardPageLabel');
+    if (f) f.textContent = wbPage;
 }
 
 function wbReloadBgForPage() {

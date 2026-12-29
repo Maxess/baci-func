@@ -706,3 +706,200 @@ body.classroom-page .stage-clock{color:#bcd7f5;background:linear-gradient(180deg
   body.classroom-page .session-timer{display:none}
   body.classroom-page .board-toolbar .wbtn{width:42px;height:42px;min-width:42px}
 }
+
+/* ============================================================
+   v13 — Classroom reskin: framing/typography ported from
+   bacirat-function (school-addon online-classroom room-view.php
+   + assets/classroom.css). Presentation only: same DOM ids,
+   same JS hooks, same engine underneath.
+   ============================================================ */
+@font-face{font-family:ClassroomVazir;src:url("fonts/Vazirmatn-FD-Regular.woff2") format("woff2");font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:ClassroomVazir;src:url("fonts/Vazirmatn-FD-Bold.woff2") format("woff2");font-weight:700;font-style:normal;font-display:swap}
+body.classroom-page{
+  --page:#0b1320;--surface:#131e2e;--panel:#172436;--well:#101b2b;--edge:#2a3a50;
+  --ink:#eff4fc;--muted:#a7b6cb;--accent:#b5ec63;--accent-well:#253a29;
+  --danger:#ffadb7;--focus:#c6f785;--board:#192639;
+  font-family:ClassroomVazir,Vazirmatn,Tahoma,Arial,sans-serif;line-height:1.65;
+  color:var(--ink);background:var(--page);height:auto;min-height:100dvh;overflow:visible;
+}
+body.classroom-page .classroom-shell{width:min(calc(100% - 1.2rem),100rem);margin:.6rem auto 1.25rem}
+body.classroom-page .classroom-main{display:block;padding:0;min-height:0}
+body.classroom-page .live-card{background:transparent;border:0;box-shadow:none;padding:0;overflow:visible;display:block;min-height:0}
+body.classroom-page .side-card{background:transparent;border:0;box-shadow:none;padding:0}
+/* reference-style controls inside the room */
+body.classroom-page .btn{background:var(--accent);color:#101c14;border:1px solid transparent;border-radius:.6rem;font-weight:700;box-shadow:none;min-height:2.65rem}
+body.classroom-page .btn:hover{filter:brightness(1.09);color:#101c14}
+body.classroom-page .btn:active:not(:disabled){transform:none;box-shadow:none}
+body.classroom-page .btn.secondary{background:var(--well);color:var(--ink);border-color:var(--edge)}
+body.classroom-page .btn.danger{background:#2a2030;color:var(--danger);border-color:#593644}
+body.classroom-page input,body.classroom-page select,body.classroom-page textarea{background:var(--well);border:1px solid var(--edge);border-radius:.6rem;color:var(--ink);box-shadow:none}
+body.classroom-page :focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+body.classroom-page .muted{color:var(--muted)}
+/* ---- room top bar ---- */
+body.classroom-page .stage-head{position:sticky;top:.6rem;z-index:30;display:flex;align-items:center;gap:.65rem;min-height:3.8rem;padding:.54rem .8rem;margin:0 0 .55rem;background:var(--surface);border:1px solid var(--edge);border-radius:.8rem;box-shadow:0 3px 14px #070c156b;flex-wrap:nowrap}
+body.classroom-page .stage-title{font-size:clamp(1rem,2.5vw,1.35rem);font-weight:700;line-height:1.35;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.classroom-page #liveControls{display:flex;align-items:center;gap:.45rem;margin:0;overflow:visible}
+body.classroom-page .tbtn{width:auto;height:auto;min-width:2.65rem;min-height:2.65rem;padding:.35rem .55rem;border-radius:.56rem;border:1px solid var(--edge);background:var(--well);color:var(--muted);box-shadow:none;font-size:.82rem;gap:.38rem}
+body.classroom-page .tbtn::after{display:none}
+body.classroom-page .tbtn svg{width:1.17rem;height:1.17rem;stroke-width:1.7;pointer-events:none}
+body.classroom-page .tbtn:hover:not(:disabled){color:var(--ink);border-color:#52667f;background:var(--well);transform:none;filter:none}
+body.classroom-page .tbtn:active:not(:disabled){transform:none;box-shadow:none}
+body.classroom-page .tbtn.active{color:var(--accent);background:var(--accent-well);border-color:#48613b;box-shadow:none}
+body.classroom-page .tbtn.is-off{color:var(--danger);background:#2a2030;border-color:#593644}
+body.classroom-page .tbtn.rec-on{color:#ff8b99;background:#2a2030;border-color:#593644}
+body.classroom-page .tbtn.leave{width:auto;height:auto;padding:.35rem .55rem;border-radius:.56rem;background:#2a2030;border:1px solid #593644;color:var(--danger);font-size:.82rem;font-weight:400;box-shadow:none}
+body.classroom-page .tbtn.leave:hover{background:#2a2030;color:var(--danger)}
+body.classroom-page .room-indicators{display:flex;align-items:center;gap:.45rem;margin-inline-start:auto;flex:none}
+body.classroom-page .room-signal{display:grid;justify-items:center;gap:.03rem}
+body.classroom-page .status-pill{display:inline-flex;align-items:center;background:none;border:0;box-shadow:none;padding:0}
+body.classroom-page .status-pill .status-dot{display:inline-grid;place-items:center;flex:0 0 1.5rem;min-height:1.65rem;width:auto;height:auto;background:none}
+body.classroom-page .status-pill .status-dot::before{content:'';width:.53rem;height:.53rem;border-radius:50%;background:#e7ba64;box-shadow:0 0 0 4px #e7ba642b}
+body.classroom-page .status-pill.live .status-dot::before{background:var(--accent);box-shadow:0 0 0 4px #b5ec6329}
+body.classroom-page .room-signal #liveStatus{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+body.classroom-page .session-timer{white-space:nowrap;color:var(--muted);font-size:.67rem;line-height:1.35;font-variant-numeric:tabular-nums}
+body.classroom-page .presence-pill,body.classroom-page .stage-clock{display:none}
+body.classroom-page .stage-burger{display:inline-flex;align-items:center;justify-content:center;min-width:2.65rem;min-height:2.65rem;padding:.35rem .55rem;border-radius:.56rem;border:1px solid var(--edge);background:var(--well);color:var(--muted)}
+body.classroom-page .stage-burger:hover{color:var(--ink);border-color:#52667f}
+body.classroom-page .stage-burger svg{width:1.17rem;height:1.17rem}
+/* lesson bar (manager period picker) */
+body.classroom-page .lesson-bar{background:var(--well);border:1px solid var(--edge);border-radius:.6rem;padding:.4rem .6rem;margin:0 0 .55rem;color:var(--muted);font-size:.85rem}
+body.classroom-page .lesson-chip{color:var(--accent)}
+body.classroom-page .period-pick select{min-height:2.4rem}
+/* ---- camera strip + screen share ---- */
+body.classroom-page .video-grid{display:flex;flex-wrap:wrap;gap:.4rem;padding:.34rem;margin:0 0 .42rem;overflow-x:auto;border:1px solid var(--edge);border-radius:.6rem;background:var(--surface)}
+body.classroom-page .video-grid:empty{display:none}
+body.classroom-page .video-grid .tile{flex:none;width:clamp(4.5rem,20vw,6.5rem);aspect-ratio:auto;background:var(--well);border:0;border-radius:.4rem;box-shadow:none;display:flex;flex-direction:column;overflow:hidden}
+body.classroom-page .video-grid .tile video{width:100%;aspect-ratio:1;object-fit:contain;background:#080d16;pointer-events:none;display:block}
+body.classroom-page .video-grid .tile-label{position:static;background:none;border:0;border-radius:0;backdrop-filter:none;box-shadow:none;padding:.12rem .35rem;color:var(--muted);font-size:.76rem;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+body.classroom-page .video-grid .tile-speaker{display:none}
+body.classroom-page .video-grid .tile.speaking{box-shadow:0 0 0 2px var(--accent)}
+body.classroom-page .video-grid .tile.audio-only .tile-label{display:none}
+body.classroom-page .video-grid .tile.audio-only video{display:none}
+body.classroom-page .video-grid .tile.audio-only .tile-speaker{display:block;order:-1;color:var(--ink);font-size:.85rem;font-weight:700;text-align:center;padding:.6rem .3rem .2rem;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+body.classroom-page .video-grid .tile.audio-only{aspect-ratio:1;justify-content:center}
+body.classroom-page .video-grid .tile-screen{flex:1 1 100%;width:auto;background:var(--surface)}
+body.classroom-page .video-grid .tile-screen video{aspect-ratio:auto;width:100%;max-height:46vh;object-fit:contain;background:#090f17}
+body.classroom-page .video-grid .tile-screen .tile-label{order:-1;color:var(--accent);font-size:.88rem;font-weight:700;padding:.35rem .7rem}
+body.classroom-page .caption-bar{background:#192739;border:1px solid #586c83;border-radius:.68rem;color:var(--ink);padding:.5rem .8rem;margin:0 0 .5rem;text-align:center}
+body.classroom-page .stage-hint{display:none}
+body.classroom-page .alert.err{background:#302617;color:#ffe0a4;border:1px solid #a4824d;border-radius:.65rem;margin:0 0 .5rem}
+/* ---- board card ---- */
+body.classroom-page .board-section{background:var(--surface);border:1px solid var(--edge);border-radius:.8rem;min-width:0;overflow:hidden}
+body.classroom-page .board-section>h2,body.classroom-page .board-section>.muted{display:none}
+body.classroom-page .board-toolbar{position:static;transform:none;left:auto;bottom:auto;top:auto;right:auto;max-width:none;overflow:visible;display:flex;align-items:center;gap:.35rem .75rem;flex-wrap:wrap;padding:.33rem .66rem;background:transparent;border:0;border-bottom:1px solid var(--edge);border-radius:0;box-shadow:none;backdrop-filter:none}
+body.classroom-page .board-primary{flex:1 0 auto;display:flex;align-items:center;gap:.55rem;justify-content:space-between;min-width:0}
+body.classroom-page .board-heading{display:flex;align-items:center;gap:.42rem;color:var(--accent);min-width:0}
+body.classroom-page .board-heading h2{color:var(--ink);font-size:.92rem;margin:0}
+body.classroom-page .board-heading svg{width:1.17rem;height:1.17rem;flex:0 0 auto}
+body.classroom-page .ink-tools,body.classroom-page .view-tools,body.classroom-page .wb-page-group{display:flex;align-items:center;gap:.25rem;min-width:0}
+body.classroom-page .ink-tools{flex-wrap:wrap}
+body.classroom-page .view-tools{margin-inline-start:auto}
+body.classroom-page .page-tools{border-inline-start:1px solid var(--edge);padding-inline-start:.55rem}
+body.classroom-page .wbtn{width:auto;height:auto;min-width:2.45rem;min-height:2.4rem;padding:.28rem .43rem;border-radius:.56rem;border:1px solid var(--edge);background:var(--well);color:var(--muted);box-shadow:none;font-size:.82rem;font-weight:400}
+body.classroom-page .wbtn svg{width:1.12rem;height:1.12rem}
+body.classroom-page .wbtn:hover{background:var(--well);color:var(--ink);border-color:#52667f}
+body.classroom-page .wbtn:active{transform:none;box-shadow:none}
+body.classroom-page .wbtn.active{color:var(--accent);background:var(--accent-well);border-color:#48613b;box-shadow:none}
+body.classroom-page .wbtn.danger:hover{background:#2a2030;color:var(--danger);border-color:#593644}
+body.classroom-page #brushColor{display:block;width:2rem;height:1.9rem;min-width:2rem;padding:.12rem;border:1px solid var(--edge);border-radius:.42rem;background:var(--well)}
+body.classroom-page #brushSize{width:4.15rem;margin:0 .2rem;accent-color:var(--accent)}
+body.classroom-page .zoom-label{min-width:3.25rem;text-align:center;color:var(--ink);font-size:.85rem;font-variant-numeric:tabular-nums}
+body.classroom-page .wb-page-group .zoom-label{min-width:2.05rem}
+body.classroom-page .board-files{background:var(--panel);display:flex;flex-wrap:wrap;gap:.5rem 1rem;align-items:center;padding:.55rem .7rem;border-bottom:1px solid var(--edge);margin:0}
+body.classroom-page .board-files label{color:var(--muted);font-size:.83rem;display:flex;align-items:center;gap:.4rem;min-width:0;margin:0}
+body.classroom-page .board-files select,body.classroom-page .board-files input[type=file]{max-width:min(19rem,100%)!important;flex:none}
+body.classroom-page .board-files select{min-height:2.65rem}
+body.classroom-page .board-wrap{height:clamp(19rem,55svh,47rem);min-height:0;border:0;border-radius:0;box-shadow:none;background:var(--board) radial-gradient(circle,#7a93b344 .85px,transparent 1.1px) center/18px 18px}
+body.classroom-page .board-bg iframe,body.classroom-page .board-bg img,body.classroom-page .board-bg video{background:#fff}
+body.classroom-page .board-empty{background:transparent}
+body.classroom-page .board-footer{display:flex;align-items:center;justify-content:center;gap:.35rem;border-top:1px solid var(--edge);padding:.33rem .66rem}
+body.classroom-page .board-page{min-width:2.05rem;text-align:center;border:1px solid var(--edge);border-radius:.42rem;padding:.14rem .38rem;color:var(--muted);font-variant-numeric:tabular-nums}
+/* ---- side panels (people + chat) ---- */
+body.classroom-page .side-card{display:flex;gap:.6rem;margin-top:.6rem;width:auto;align-items:stretch}
+body.classroom-page .room-panel{display:flex!important;flex-direction:column;flex:1 1 0;min-width:0;background:var(--surface);border:1px solid var(--edge);border-radius:.75rem;overflow:hidden}
+body.classroom-page .room-panel-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.35rem;min-height:2.75rem;padding:.34rem .65rem;border-bottom:1px solid var(--edge)}
+body.classroom-page .room-panel-head h2{display:flex;gap:.42rem;align-items:center;color:var(--ink);font-size:.92rem;margin:0}
+body.classroom-page .room-panel-head svg{color:var(--accent);width:1.05rem;height:1.05rem;flex:0 0 auto}
+body.classroom-page .count-chip{display:inline-flex;align-items:center;white-space:nowrap;border:1px solid var(--edge);border-radius:999px;color:var(--muted);font-weight:700;background:var(--well);padding:0 .38rem;font-size:.72rem}
+body.classroom-page #participants{max-height:15rem;overflow:auto;overscroll-behavior:contain;padding:.35rem .6rem}
+body.classroom-page .user-row{display:flex;align-items:center;gap:.45rem;padding:.44rem 0;border-bottom:1px solid var(--edge);min-width:0}
+body.classroom-page .user-row:last-child{border-bottom:0}
+body.classroom-page .user-row:has(.ubadge.me){margin:.18rem 0;padding:.4rem .48rem;background:var(--accent-well);border:1px solid #48613b;border-radius:.55rem}
+body.classroom-page .uavatar{display:inline-grid;place-items:center;flex:0 0 auto;width:1.85rem;height:1.85rem;color:#e1eaff;background:#2a405d;font-weight:700;font-size:.8rem;border-radius:.52rem}
+body.classroom-page .user-row:has(.ubadge.me) .uavatar{color:var(--accent);background:#354b31}
+body.classroom-page .uinfo{min-width:0;flex:1}
+body.classroom-page .uname-line{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap}
+body.classroom-page .uname-line b{color:var(--ink);overflow-wrap:anywhere}
+body.classroom-page .user-row:has(.ubadge.me) .uname-line b{color:var(--accent)}
+body.classroom-page .ubadge{display:inline-flex;align-items:center;padding:0 .38rem;border-radius:.35rem;font-size:.72rem;background:var(--well);border:1px solid var(--edge);color:var(--muted)}
+body.classroom-page .ubadge.me{color:var(--accent);background:#354b31;border-color:#48613b}
+body.classroom-page .ubadge.hand{color:var(--accent);border-color:#48613b}
+body.classroom-page .u-dur{font-variant-numeric:tabular-nums;font-size:.82rem;color:#d7ecc0;background:#24352d;padding:.03rem .38rem;border-radius:.32rem;white-space:nowrap}
+body.classroom-page .usub{font-size:.72rem;color:var(--muted)}
+body.classroom-page .uactions{display:flex;flex-wrap:wrap;gap:.25rem;margin-inline-start:auto;flex:none}
+body.classroom-page .icon-btn{display:inline-flex;align-items:center;justify-content:center;min-width:2rem;min-height:2rem;padding:.28rem;border-radius:.56rem;border:1px solid var(--edge);background:var(--well);color:var(--muted)}
+body.classroom-page .icon-btn svg{width:.98rem;height:.98rem}
+body.classroom-page .icon-btn:hover{color:var(--ink);border-color:#52667f}
+body.classroom-page .icon-btn.danger{color:var(--danger);border-color:#593644;background:#2a2030}
+body.classroom-page #chatDestWrap{color:var(--accent);font-size:.8rem;padding:.45rem .6rem 0}
+body.classroom-page .chat-box{max-height:15rem;overflow:auto;overscroll-behavior:contain;padding:.35rem .6rem;flex:none}
+body.classroom-page .bubble{padding:.44rem 0;border-bottom:1px solid var(--edge);background:none;border:0;border-radius:0;box-shadow:none;max-width:none}
+body.classroom-page .bubble:last-child{border-bottom:0}
+body.classroom-page .bubble-head{display:flex;align-items:center;gap:.4rem}
+body.classroom-page .bubble-head .bavatar{display:none}
+body.classroom-page .bubble-head b{color:var(--accent);font-size:.8rem}
+body.classroom-page .bubble-head .muted{color:var(--muted);font-size:.73rem;font-variant-numeric:tabular-nums}
+body.classroom-page .bubble-head .badge{background:var(--accent-well);border-color:#48613b;color:var(--accent);box-shadow:none}
+body.classroom-page .bubble-text{white-space:pre-wrap;font-size:.9rem;color:var(--ink);overflow-wrap:anywhere}
+body.classroom-page .bubble.mine{background:none}
+body.classroom-page .bubble.sys{text-align:center;color:var(--muted);font-size:.8rem;background:none;border:0}
+body.classroom-page .chat-send{display:flex;align-items:flex-end;gap:.4rem;margin-top:auto;padding:.45rem .6rem .6rem}
+body.classroom-page .chat-send input{flex:1 1 auto;min-width:0;min-height:2.65rem}
+body.classroom-page .chat-send .send-btn{background:var(--accent);color:#101c14;border:1px solid transparent;border-radius:.6rem;min-height:2.65rem;padding:.38rem .72rem;font-weight:700;display:inline-flex;align-items:center;gap:.4rem}
+body.classroom-page .chat-send .send-btn svg{width:.92rem;height:.92rem}
+body.classroom-page .chat-send .send-btn:hover{filter:brightness(1.09)}
+/* leave modal + nav modal: reference panels */
+body.classroom-page .modal-card{background:var(--panel);border:1px solid var(--edge);color:var(--ink);border-radius:.85rem;box-shadow:0 12px 40px #080e1873}
+body.classroom-page .nav-modal{background:var(--panel);border:1px solid var(--edge);color:var(--ink);border-radius:.85rem}
+body.classroom-page .nav-modal-links a{background:var(--well);border:1px solid var(--edge);border-radius:.6rem;color:var(--ink)}
+body.classroom-page .nav-modal-close{background:var(--well);border:1px solid var(--edge);color:var(--muted);border-radius:.56rem}
+/* ---- reference responsive: <=47rem and <=28rem ---- */
+@media(max-width:47rem){
+  body.classroom-page .classroom-shell{width:calc(100% - .66rem);margin:.33rem auto 1rem}
+  body.classroom-page .stage-head{gap:.4rem;padding:.43rem .48rem;min-height:3.1rem;top:.33rem}
+  body.classroom-page #liveControls{gap:.28rem}
+  body.classroom-page .stage-head .tbtn{min-width:2.25rem;min-height:2.25rem;padding:.35rem .39rem}
+  body.classroom-page .stage-head .tbtn svg{width:1.05rem;height:1.05rem}
+  body.classroom-page .status-pill .status-dot{flex-basis:1.05rem;min-height:1.4rem}
+  body.classroom-page .stage-burger{min-width:2.25rem;min-height:2.25rem;padding:.35rem .39rem}
+  body.classroom-page .board-toolbar{gap:.38rem .5rem;padding:.4rem .48rem}
+  body.classroom-page .board-toolbar .board-primary{flex-basis:100%}
+  body.classroom-page .ink-tools{flex:1 0 100%;gap:.3rem;padding-top:.34rem;border-top:1px solid var(--edge)}
+  body.classroom-page .page-tools{padding-inline-start:0;border:0}
+  body.classroom-page .board-toolbar .wbtn:not(.active){color:var(--ink)}
+  body.classroom-page #brushSize{margin:0}
+  body.classroom-page .board-wrap{height:clamp(17rem,48svh,35rem)}
+  body.classroom-page .video-grid .tile{width:clamp(3.8rem,22vw,5.5rem)}
+  body.classroom-page .side-card{gap:.3rem}
+  body.classroom-page .room-panel-head{padding-inline:.35rem}
+  body.classroom-page .room-panel-head h2{font-size:.82rem;gap:.28rem}
+  body.classroom-page .room-panel-head svg{width:.9rem;height:.9rem}
+  body.classroom-page #participants,body.classroom-page .chat-box{padding-inline:.35rem}
+  body.classroom-page .user-row:has(.ubadge.me){padding-inline:.32rem}
+  body.classroom-page .uavatar{width:1.4rem;height:1.4rem}
+  body.classroom-page .chat-send{gap:.24rem;padding-inline:.35rem}
+  body.classroom-page .chat-send .send-btn{padding-inline:.48rem}
+}
+@media(max-width:28rem){
+  body.classroom-page .stage-head{gap:.26rem;padding-inline:.36rem}
+  body.classroom-page .stage-title{font-size:.94rem}
+  body.classroom-page #liveControls{gap:.18rem}
+  body.classroom-page .stage-head .tbtn{min-width:2rem;min-height:2.25rem;padding:.35rem .31rem}
+  body.classroom-page .status-pill .status-dot{flex-basis:.92rem}
+  body.classroom-page .board-toolbar,body.classroom-page .board-footer{padding-inline:.4rem}
+  body.classroom-page .room-panel-head h2{font-size:.82rem}
+}
+@media(max-width:47rem),(pointer:coarse){
+  body.classroom-page .board-toolbar .wbtn{min-height:2.75rem;min-width:2.75rem}
+  body.classroom-page #brushColor{min-height:2.75rem;min-width:2.75rem}
+}

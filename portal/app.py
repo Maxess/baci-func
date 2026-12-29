@@ -296,6 +296,7 @@ def _svg_icon(name, size=19):
         "plus": '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
         "minus": '<line x1="5" y1="12" x2="19" y2="12"/>',
         "frame": '<path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>',
+        "board": '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21l4-4 4 4M7 12l3-3 3 2 3-4"/>',
         "trash": '<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
     }
     return ('<svg class="ic" width="%d" height="%d" viewBox="0 0 24 24" fill="none" '
@@ -889,7 +890,7 @@ def layout(db, user, title, content, settings=None, extra_head=""):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)} | {school}</title>
-<link rel="stylesheet" href="/static/style.css?v=12">
+<link rel="stylesheet" href="/static/style.css?v=13">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
 <style>:root{{--primary:{esc(primary)};--accent:{esc(accent)}}}</style>
 {extra_head}
@@ -1406,41 +1407,45 @@ def classroom_page(db, user, cls):
         book_row = ""
         if manage_cls:
             book_row = f"""
-            <div class="board-book-row">
-              <select id="backgroundBook" style="max-width:320px">{book_opts}</select>
+            <div class="board-book-row board-files">
+              <label>نمایش از فایل‌های این زنگ <select id="backgroundBook" style="max-width:320px">{book_opts}</select></label>
               <button class="btn small" id="setBackground" type="button">قرار دادن روی تخته</button>
-              <input type="file" id="boardUpload" accept=".pdf,image/*,video/*" style="max-width:220px">
+              <label>تصویر یا PDF <input type="file" id="boardUpload" accept=".pdf,image/*,video/*" style="max-width:220px"></label>
               <button class="btn small secondary" id="boardUploadBtn" type="button">بارگذاری فایل روی تخته</button>
             </div>"""
-        toolbar_html = ""
+        tools_inner = ""
         if can_draw:
-            toolbar_html = f"""
-            <div class="board-toolbar" id="boardToolbar">
+            tools_inner = f"""
+            <span class="ink-tools">
               <button class="wbtn active" id="wbToolPen" type="button" title="قلم" aria-label="قلم">{_svg_icon('pen', 19)}</button>
               <button class="wbtn" id="wbToolErase" type="button" title="پاک‌کن" aria-label="پاک‌کن">{_svg_icon('eraser', 19)}</button>
               <button class="wbtn" id="wbToolLaser" type="button" title="اشاره‌گر لیزری" aria-label="اشاره‌گر لیزری">{_svg_icon('laser', 19)}</button>
               <button class="wbtn" id="wbToolHand" type="button" title="تعامل با فایل (اسکرول و کنترل فیلم)" aria-label="تعامل با فایل">{_svg_icon('mouse', 19)}</button>
-              <span class="wsep"></span>
               <input type="color" id="brushColor" value="#facc15" title="رنگ قلم" aria-label="رنگ قلم">
               <input type="range" id="brushSize" min="1" max="14" value="4" title="ضخامت قلم" aria-label="ضخامت قلم">
-              <span class="wsep"></span>
+              <button class="wbtn danger" id="clearBoard" type="button" title="پاک کردن همه نوشته‌ها" aria-label="پاک کردن همه">{_svg_icon('trash', 18)}</button>
+            </span>
+            <span class="view-tools">
               <button class="wbtn" id="wbZoomOut" type="button" title="کوچک‌نمایی" aria-label="کوچک‌نمایی">{_svg_icon('minus', 18)}</button>
               <span class="zoom-label" id="wbZoomLabel">۱۰۰٪</span>
               <button class="wbtn" id="wbZoomIn" type="button" title="بزرگ‌نمایی" aria-label="بزرگ‌نمایی">{_svg_icon('plus', 18)}</button>
               <button class="wbtn" id="wbZoomReset" type="button" title="بازنشانی نما" aria-label="بازنشانی نما">{_svg_icon('frame', 18)}</button>
-              <span class="wsep"></span>
-              <span class="wb-page-group" id="wbPageGroup"{"" if (bg_book and bg_book["kind"] == "pdf") else " hidden"}>
-                <button class="wbtn" id="wbPagePrev" type="button" title="صفحه قبل" aria-label="صفحه قبل">‹</button>
-                <span class="zoom-label" id="wbPageLabel">{int(wb["bg_page"] or 1) if "bg_page" in wb.keys() else 1}</span>
-                <button class="wbtn" id="wbPageNext" type="button" title="صفحه بعد" aria-label="صفحه بعد">›</button>
-              </span>
-              <span class="wsep"></span>
-              <button class="wbtn danger" id="clearBoard" type="button" title="پاک کردن همه نوشته‌ها" aria-label="پاک کردن همه">{_svg_icon('trash', 18)}</button>
-            </div>"""
+            </span>
+            <span class="wb-page-group page-tools" id="wbPageGroup"{"" if (bg_book and bg_book["kind"] == "pdf") else " hidden"}>
+              <button class="wbtn" id="wbPagePrev" type="button" title="صفحه قبل" aria-label="صفحه قبل">‹</button>
+              <span class="zoom-label" id="wbPageLabel">{int(wb["bg_page"] or 1) if "bg_page" in wb.keys() else 1}</span>
+              <button class="wbtn" id="wbPageNext" type="button" title="صفحه بعد" aria-label="صفحه بعد">›</button>
+            </span>
+            """
+        toolbar_html = ('<div class="board-toolbar" id="boardToolbar">'
+                        '<span class="board-primary"><span class="board-heading">'
+                        + _svg_icon('board', 20) + '<h2>تختهٔ کلاس</h2></span></span>'
+                        + tools_inner + '</div>')
         board_tools = f"""
         <div class="board-section"><h2>تخته تعاملی</h2>
           <p class="muted">با قلم روی فایل بنویسید؛ پاک‌کن، اشاره‌گر لیزری و بزرگ‌نمایی در نوار ابزار شناور تخته است.
           روی موبایل با دو انگشت می‌توانید بزرگ‌نمایی کنید.</p>
+          {toolbar_html}
           {book_row}
           <div class="board-wrap" id="boardWrap" data-class-id="{cls['id']}" data-can-draw="{1 if can_draw else 0}" data-can-manage="{1 if can_manage_class(user, cls) else 0}">
             <div class="board-inner" id="boardInner">
@@ -1448,8 +1453,8 @@ def classroom_page(db, user, cls):
               <canvas id="boardCanvas" style="pointer-events:{'auto' if can_draw else 'none'}"></canvas>
               <div class="wb-laser" id="wbLaser" hidden></div>
             </div>
-            {toolbar_html}
           </div>
+          <div class="board-footer"><bdi class="board-page" id="boardPageLabel" dir="ltr">{int(wb["bg_page"] or 1) if wb and "bg_page" in wb.keys() else 1}</bdi></div>
         </div>"""
     slug = galene_slug_for(cls)
     leave_href = f"/classes/{cls['id']}" if can_manage_class(user, cls) else "/dashboard"
@@ -1482,7 +1487,7 @@ def classroom_page(db, user, cls):
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="10">
 <title>{esc(cls["title"])} | در انتظار شروع کلاس</title>
-<link rel="stylesheet" href="/static/style.css?v=12">
+<link rel="stylesheet" href="/static/style.css?v=13">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1528,7 +1533,7 @@ def classroom_page(db, user, cls):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>انتخاب زنگ | {esc(cls["title"])}</title>
-<link rel="stylesheet" href="/static/style.css?v=12">
+<link rel="stylesheet" href="/static/style.css?v=13">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1608,12 +1613,7 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
         <div class="card live-card">
           {lesson_bar}
           <div class="stage-head">
-            <button class="nav-burger stage-burger" id="stageBurger" type="button" aria-label="منوی اصلی" aria-haspopup="dialog"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
-            <span class="status-pill wait"><span class="status-dot"></span><span id="liveStatus">در حال اتصال به کلاس…</span></span>
-            <span class="presence-pill" id="presencePill" hidden>{users_svg}<span id="presencePillText"></span></span>
             <span class="stage-title">{esc(cls["title"])}</span>
-            <span class="session-timer" id="sessionTimer" hidden>00:00</span>
-            <span class="platform-clock stage-clock" id="platformClock" title="ساعت ایران (تهران)"></span>
           <div class="toolbar" id="liveControls">
             <button class="tbtn" id="btnCamera" type="button" disabled title="دوربین" aria-label="دوربین">دوربین</button>
             <button class="tbtn" id="btnMic" type="button" disabled title="میکروفون" aria-label="میکروفون">میکروفون</button>
@@ -1622,37 +1622,42 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
             <button class="tbtn" id="btnRaise" type="button" disabled title="دست بلند" aria-label="دست بلند">دست بلند</button>
             <a class="tbtn leave" id="btnLeave" href="{leave_href}" data-manage="{1 if can_manage_class(user, cls) else 0}" title="ترک کلاس">ترک کلاس</a>
           </div>
+            <div class="room-indicators">
+              <div class="room-signal">
+                <span class="status-pill wait"><span class="status-dot"></span><span id="liveStatus">در حال اتصال به کلاس…</span></span>
+                <span class="session-timer" id="sessionTimer" hidden>00:00</span>
+              </div>
+              <span class="presence-pill" id="presencePill" hidden>{users_svg}<span id="presencePillText"></span></span>
+              <span class="platform-clock stage-clock" id="platformClock" title="ساعت ایران (تهران)"></span>
+              <button class="nav-burger stage-burger" id="stageBurger" type="button" aria-label="منوی اصلی" aria-haspopup="dialog"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+            </div>
           </div>
           <div class="alert err" id="liveError" hidden>
             <span id="liveErrorText"></span>
             <button class="btn small" id="btnReconnect" type="button">تلاش دوباره</button>
           </div>
-          <div class="video-grid" id="videoGrid"></div>
+          <div class="video-grid camera-strip" id="videoGrid"></div>
           <div id="captionBar" class="caption-bar" hidden></div>
           <p class="stage-hint" style="text-align:center;margin-top:8px">برای روشن کردن دوربین/میکروفون مرورگر از شما اجازه می‌خواهد.</p>
         {board_tools}
         </div>
-        <div class="card side-card">
-          <div class="tabs" role="tablist">
-            <button class="tab-btn active" id="tabBtnParticipants" type="button">شرکت‌کنندگان <span class="tab-count" id="partCount" hidden>0</span></button>
-            <button class="tab-btn" id="tabBtnChat" type="button">گفت‌وگو <span class="tab-count alert" id="chatUnread" hidden>0</span></button>
-          </div>
-          <div id="tabParticipants">
+        <div class="card side-card room-side">
+          <section class="room-panel" id="tabParticipants">
+            <div class="room-panel-head"><h2>{users_svg} حاضران <span class="count-chip" id="partCount" hidden>0</span></h2></div>
             <div id="participants"><p class="muted">در حال اتصال…</p></div>
-          </div>
-          <div id="tabChat" hidden>
+          </section>
+          <section class="room-panel" id="tabChat">
+            <div class="room-panel-head"><h2><svg class="room-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5A8.5 8.5 0 0 1 12.5 20H5l1.3-3A8.5 8.5 0 1 1 21 11.5ZM8 10h8m-8 4h5"/></svg> گفت‌وگوی کلاس <span class="count-chip" id="chatUnread" hidden>0</span></h2></div>
             <div class="muted" id="chatDestWrap" hidden>پیام خصوصی به <b id="chatDestName"></b>
               <button class="btn small secondary" id="chatDestClear" type="button">لغو (ارسال برای همه)</button></div>
             <div class="chat-box" id="chatBox"></div>
             <div class="chat-send">
-              <input id="chatInput" placeholder="پیام بنویسید و Enter بزنید…" autocomplete="off">
+              <input id="chatInput" placeholder="متن پیام…" autocomplete="off">
               <button class="send-btn" id="chatSend" type="button" title="ارسال پیام" aria-label="ارسال پیام">ارسال</button>
             </div>
             <input type="file" id="fileInput" hidden>
-          </div>
+          </section>
         </div>
-      </div>
-    </div>
     <div class="modal-backdrop" id="leaveModal" hidden>
       <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="leaveModalTitle">
         <h3 id="leaveModalTitle">ترک کلاس</h3>
@@ -1666,15 +1671,15 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
       </div>
     </div>"""
     scripts = ('<script src="/static/galene-protocol.js?v=1"></script>'
-               '<script src="/static/classroom.js?v=15" defer></script>'
+               '<script src="/static/classroom.js?v=16" defer></script>'
                '<script src="/static/app.js?v=6" defer></script>')
     return f"""<!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(cls["title"])} | کلاس زنده — {esc(s.get("school_name") or "مدرسه")}</title>
-<link rel="stylesheet" href="/static/style.css?v=12">
-<link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
+<link rel="stylesheet" href="/static/style.css?v=13">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Vazirmatn-FD-Regular.woff2">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 {extra}
 </head>
