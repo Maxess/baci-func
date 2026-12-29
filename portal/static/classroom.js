@@ -939,6 +939,16 @@ function onDownStream(s) {
         entry.tile.classList.toggle('media-failed', state === 'failed');
     };
     if (s.stream) attach(entry, s.stream);
+    if (s.label === 'screenshare' && !entry.__fsWired) {
+        entry.__fsWired = true;
+        entry.tile.classList.add('tile-screen');
+        entry.tile.title = 'برای مشاهدهٔ تمام‌صفحه کلیک کنید';
+        entry.tile.addEventListener('click', function () {
+            var el = entry.video || entry.tile;
+            if (document.fullscreenElement) { document.exitFullscreen(); }
+            else if (el.requestFullscreen) { el.requestFullscreen().catch(function () { }); }
+        });
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -976,8 +986,11 @@ async function startUpstream(kind, opts) {
     s.setStream(ms);
 
     var label = kind === 'camera' ? USERNAME : USERNAME + ' (اشتراک صفحه)';
-    var entry = makeTile('up:' + kind, label, kind);
-    if (kind === 'camera') entry.tile.classList.add('local-tile');
+    var entry = null;
+    if (!opts.noTile) {
+        entry = makeTile('up:' + kind, label, kind);
+        if (kind === 'camera') entry.tile.classList.add('local-tile');
+    }
 
     function addTrack(t) {
         t.onended = function () { stopUpstream(kind); };
@@ -988,8 +1001,7 @@ async function startUpstream(kind, opts) {
     ms.onaddtrack = function (e) { addTrack(e.track); };
     ms.getTracks().forEach(addTrack);
 
-    entry.video.muted = true;
-    attach(entry, ms);
+    if (entry) { entry.video.muted = true; attach(entry, ms); }
 
     s.onclose = function () {
         try { ms.getTracks().forEach(function (t) { t.stop(); }); } catch (e) { }
@@ -1097,7 +1109,7 @@ async function presentVideoFile(file) {
     var ms = pv.captureStream();
     if (!ms.getVideoTracks().length) { clearPresentPreview(); return false; }
     if (myScreen) stopUpstream('screenshare');
-    var up = await startUpstream('screenshare', {stream: ms});
+    var up = await startUpstream('screenshare', {stream: ms, noTile: true});
     if (!up) { clearPresentPreview(); return false; }
     presentVideoEl = pv;
     pv.onended = function () { stopPresentVideo(); };
@@ -1577,10 +1589,10 @@ function wbLaserAddLocal(id, p) {
     for (var i = 0; i < wbLaserStrokes.length; i++) {
         if (wbLaserStrokes[i].id === id) { st = wbLaserStrokes[i]; break; }
     }
-    if (!st) { st = {id: id, pts: [], exp: now + 60000}; wbLaserStrokes.push(st); }
+    if (!st) { st = {id: id, pts: [], exp: now + 2000}; wbLaserStrokes.push(st); }
     st.pts.push(p);
     if (st.pts.length > 500) st.pts.shift();
-    st.exp = now + 60000;
+    st.exp = now + 2000;
     return st;
 }
 
@@ -1611,7 +1623,7 @@ function wbLaserRender() {
         ctx.stroke();
     });
 }
-setInterval(function () { if (wbLaserStrokes.length) wbLaserRender(); }, 4000);
+setInterval(function () { if (wbLaserStrokes.length) wbLaserRender(); }, 400);
 
 function wbApplyZoom() {
     var inner = $('boardInner');
@@ -1641,52 +1653,25 @@ function wbPageLabelUpdate() {
 var pdfDocs = {};
 
 function wbRenderPdfs() {
-    document.querySelectorAll('.pdf-view').forEach(function (box) {
-        var bid = box.getAttribute('data-book');
-        var page = parseInt(box.getAttribute('data-page') || '1', 10) || 1;
-        var canvas = box.querySelector('canvas');
-        var msg = box.querySelector('.pdf-msg');
-        if (!canvas || !bid) return;
-        if (!window.pdfjsLib) {
-            if (!box.querySelector('iframe')) {
-                var f = document.createElement('iframe');
-                f.src = '/files/books/' + bid + '#page=' + page + '&view=Fit';
-                f.className = 'pdf-frame';
-                box.appendChild(f);
-                if (msg) msg.hidden = true;
-            }
-            return;
-        }
-        try { pdfjsLib.GlobalWorkerOptions.workerSrc = '/static/pdfjs/pdf.worker.min.js'; } catch (e) { }
-        var render = function (doc) {
-            doc.getPage(page).then(function (pg) {
-                var cw = box.clientWidth || 800, ch = box.clientHeight || 600;
-                var vp0 = pg.getViewport({scale: 1});
-                var scale = Math.min(cw / vp0.width, ch / vp0.height);
-                var dpr = Math.min(2, window.devicePixelRatio || 1);
-                var vp = pg.getViewport({scale: scale * dpr});
-                canvas.width = Math.max(1, Math.floor(vp.width));
-                canvas.height = Math.max(1, Math.floor(vp.height));
-                canvas.style.width = (vp.width / dpr) + 'px';
-                canvas.style.height = (vp.height / dpr) + 'px';
-                return pg.render({canvasContext: canvas.getContext('2d'), viewport: vp}).promise;
-            }).then(function () { if (msg) msg.hidden = true; })
-              .catch(function () { if (msg) { msg.hidden = false; msg.textContent = 'خطا در نمایش صفحهٔ PDF'; } });
-        };
-        if (pdfDocs[bid]) render(pdfDocs[bid]);
-        else pdfjsLib.getDocument({url: '/files/books/' + bid}).promise.then(function (d) {
-            pdfDocs[bid] = d; render(d);
-        }).catch(function () { if (msg) msg.textContent = 'خطا در بارگذاری PDF'; });
+    /* v16: PDF pages arrive as server-rendered <img> elements; this
+       only wires the fallback to the raw file if an image fails. */
+    document.querySelectorAll('.pdf-page-img').forEach(function (img) {
+        if (img.__pdfFallback) return;
+        img.__pdfFallback = true;
+        img.addEventListener('error', function () {
+            var bid = img.getAttribute('data-book');
+            if (bid && img.src.indexOf('/page/') >= 0) img.src = '/files/books/' + bid;
+        });
     });
 }
 
 function wbReloadBgForPage() {
     var bg = $('boardBg');
     if (!bg) return;
-    var box = bg.querySelector('.pdf-view');
-    if (box) {
-        box.setAttribute('data-page', String(wbPage));
-        wbRenderPdfs();
+    var img = bg.querySelector('.pdf-page-img');
+    if (img) {
+        var bid = img.getAttribute('data-book');
+        if (bid) img.src = '/files/books/' + bid + '/page/' + wbPage;
         return;
     }
     var ifr = bg.querySelector('iframe');

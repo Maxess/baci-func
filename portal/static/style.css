@@ -1034,3 +1034,58 @@ body.classroom-page .board-section:fullscreen .board-toolbar{position:static;tra
   body.classroom-page .stage-burger{min-width:1.45rem;min-height:1.45rem;padding:.12rem .18rem}
   body.classroom-page .stage-burger svg{width:.9rem;height:.9rem}
 }
+
+/* ============================================================
+   v16 — compact classroom UI: stage buttons and board tools
+   shrunk again with minimal padding, slimmer bars/panels so
+   the board gets the screen; server-rendered PDF pages are
+   plain images; presented-video tiles go fullscreen on click.
+   ============================================================ */
+body.classroom-page .stage-head{min-height:0;padding:.26rem .45rem;gap:.35rem;margin:0 0 .35rem}
+body.classroom-page .toolbar{gap:.16rem}
+body.classroom-page .tbtn{min-width:1.15rem;min-height:1.15rem;padding:.08rem .12rem;border-radius:.35rem;font-size:.62rem}
+body.classroom-page .tbtn svg{width:.8rem;height:.8rem}
+body.classroom-page .tbtn::after{font-size:.55rem}
+body.classroom-page .tbtn.leave{padding:.08rem .28rem;font-size:.66rem}
+body.classroom-page .stage-burger{min-width:1.15rem;min-height:1.15rem;padding:.08rem .12rem}
+body.classroom-page .stage-burger svg{width:.8rem;height:.8rem}
+body.classroom-page .room-indicators{gap:.3rem}
+body.classroom-page .status-pill{font-size:.66rem;padding:.08rem .38rem}
+body.classroom-page .platform-clock{font-size:.66rem}
+body.classroom-page .presence-pill{font-size:.66rem;padding:.08rem .38rem}
+body.classroom-page .stage-title{font-size:.85rem}
+body.classroom-page .live-card{padding:.45rem}
+body.classroom-page .stage-hint{display:none}
+body.classroom-page .board-section h2{font-size:.92rem;margin:.1rem 0 .2rem}
+body.classroom-page .board-section>p.muted{display:none}
+body.classroom-page .board-toolbar{padding:.28rem .38rem;gap:.22rem}
+body.classroom-page .wbtn{width:26px;height:26px;min-width:26px}
+body.classroom-page .wbtn svg{width:15px;height:15px}
+body.classroom-page .board-toolbar input[type=color]{width:24px;height:24px;min-width:24px}
+body.classroom-page .board-toolbar input[type=range]{width:58px}
+body.classroom-page .zoom-label{min-width:34px;font-size:.72rem}
+body.classroom-page .present-file-btn{min-height:1.65rem;padding:.16rem .5rem;font-size:.74rem;border-radius:.45rem}
+body.classroom-page .present-file-btn svg{width:.9rem;height:.9rem}
+body.classroom-page .board-footer{gap:.3rem;padding:.28rem .4rem}
+body.classroom-page .room-panel-head{padding:.3rem .5rem}
+body.classroom-page .room-panel-head h2{font-size:.85rem}
+body.classroom-page .user-row{padding:.26rem .4rem;gap:.38rem}
+body.classroom-page .uavatar{width:1.55rem;height:1.55rem;font-size:.78rem}
+body.classroom-page .uname-line{font-size:.82rem}
+body.classroom-page .icon-btn{width:1.55rem;height:1.55rem}
+body.classroom-page .icon-btn svg{width:.85rem;height:.85rem}
+body.classroom-page .chat-send{gap:.3rem;padding:.32rem}
+body.classroom-page .send-btn{padding:.18rem .55rem;font-size:.78rem}
+/* server-rendered PDF page image */
+body.classroom-page .pdf-page-img{display:block;width:100%;height:100%;object-fit:contain;background:#fff}
+/* presented video tile: click to watch fullscreen */
+body.classroom-page .tile-screen{cursor:zoom-in}
+body.classroom-page .tile-screen:fullscreen{background:#000}
+body.classroom-page .tile-screen:fullscreen video{width:100%;height:100%;object-fit:contain}
+@media(max-width:47rem){
+  body.classroom-page .tbtn{min-width:1.1rem;min-height:1.1rem;padding:.07rem .1rem}
+  body.classroom-page .tbtn svg{width:.78rem;height:.78rem}
+  body.classroom-page .stage-burger{min-width:1.1rem;min-height:1.1rem;padding:.07rem .1rem}
+  body.classroom-page .stage-burger svg{width:.78rem;height:.78rem}
+  body.classroom-page .wbtn{width:24px;height:24px;min-width:24px}
+}

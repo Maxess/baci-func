@@ -364,6 +364,62 @@ def _svg_icon(name, size=19):
             % (size, size, paths.get(name, "")))
 
 
+_VENDOR_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_vendor")
+if os.path.isdir(_VENDOR_DIR) and _VENDOR_DIR not in sys.path:
+    sys.path.insert(0, _VENDOR_DIR)
+_FITZ = None
+
+
+def _import_fitz():
+    global _FITZ
+    if _FITZ is not None:
+        return _FITZ
+    try:
+        import fitz as _f
+        _FITZ = _f
+    except Exception:
+        _FITZ = False
+    return _FITZ
+
+
+def _render_pdf_page(book, page):
+    """Render one PDF page to a cached PNG on the server (v16).
+
+    The board then shows a plain <img>, which works in every browser
+    and device — no client-side PDF viewer is involved."""
+    fitz = _import_fitz()
+    if not fitz:
+        return None
+    try:
+        page = max(1, int(page or 1))
+    except (TypeError, ValueError):
+        page = 1
+    cache_dir = os.path.join(UPLOADS_DIR, "rendered")
+    try:
+        os.makedirs(cache_dir, exist_ok=True)
+    except OSError:
+        return None
+    out = os.path.join(cache_dir, f"{int(book['id'])}_{page}.png")
+    if os.path.isfile(out) and os.path.getsize(out) > 0:
+        return out
+    src = os.path.join(UPLOADS_DIR, os.path.basename(book["stored_name"] or ""))
+    if not os.path.isfile(src):
+        return None
+    try:
+        doc = fitz.open(src)
+        if doc.page_count == 0:
+            return None
+        pg = doc[min(page, doc.page_count) - 1]
+        pix = pg.get_pixmap(dpi=180)
+        tmp = out + f".{os.getpid()}.tmp.png"
+        pix.save(tmp)
+        os.replace(tmp, out)
+        doc.close()
+        return out
+    except Exception:
+        return None
+
+
 def book_background_html(db, book, page: int = 1) -> str:
     if book is None:
         # v12: no centre-board placeholder text (it blocked the writing
@@ -371,12 +427,11 @@ def book_background_html(db, book, page: int = 1) -> str:
         return '<div class="board-empty"></div>'
     url = f"/files/books/{book['id']}"
     if book["kind"] == "pdf":
-        # v15: rendered page-by-page with PDF.js (vendored) — the iframe
-        # PDF viewer is missing/broken on many browsers and devices.
-        return (f'<div class="pdf-view" data-book="{int(book["id"])}" '
-                f'data-page="{max(1, int(page or 1))}">'
-                f'<canvas class="pdf-canvas"></canvas>'
-                f'<div class="pdf-msg">در حال بارگذاری صفحه…</div></div>')
+        # v16: the page is rendered to an image on the server and shown
+        # as a plain <img> — identical in every browser and device.
+        return (f'<img class="pdf-page-img" data-book="{int(book["id"])}" '
+                f'src="/files/books/{int(book["id"])}/page/{max(1, int(page or 1))}" '
+                f'alt="{esc(book["title"])}">')
     if book["kind"] == "image":
         return f'<img src="{url}" alt="{esc(book["title"])}">'
     if book["kind"] == "video":
@@ -953,7 +1008,7 @@ def layout(db, user, title, content, settings=None, extra_head=""):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)} | {school}</title>
-<link rel="stylesheet" href="/static/style.css?v=15">
+<link rel="stylesheet" href="/static/style.css?v=16">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
 <style>:root{{--primary:{esc(primary)};--accent:{esc(accent)}}}</style>
 {extra_head}
@@ -1601,7 +1656,7 @@ def classroom_page(db, user, cls):
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="10">
 <title>{esc(cls["title"])} | در انتظار شروع کلاس</title>
-<link rel="stylesheet" href="/static/style.css?v=15">
+<link rel="stylesheet" href="/static/style.css?v=16">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1647,7 +1702,7 @@ def classroom_page(db, user, cls):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>انتخاب زنگ | {esc(cls["title"])}</title>
-<link rel="stylesheet" href="/static/style.css?v=15">
+<link rel="stylesheet" href="/static/style.css?v=16">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1798,15 +1853,15 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
         pass
     names_script = ('<script>window.__names=' + json.dumps(
         _names_map, ensure_ascii=False) + ';</script>')
-    scripts = (access_script + names_script + '<script src="/static/galene-protocol.js?v=1"></script>' + '<script src="/static/pdfjs/pdf.min.js?v=1"></script>'
-               '<script src="/static/classroom.js?v=18" defer></script>'
+    scripts = (access_script + names_script + '<script src="/static/galene-protocol.js?v=1"></script>'
+               '<script src="/static/classroom.js?v=19" defer></script>'
                '<script src="/static/app.js?v=6" defer></script>')
     return f"""<!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(cls["title"])} | کلاس زنده — {esc(s.get("school_name") or "مدرسه")}</title>
-<link rel="stylesheet" href="/static/style.css?v=15">
+<link rel="stylesheet" href="/static/style.css?v=16">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Vazirmatn-FD-Regular.woff2">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 {extra}
@@ -2789,6 +2844,24 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(data)
                 return
             return self.send_html("یافت نشد", 404)
+
+        m = re.match(r"^/files/books/(\d+)/page/(\d+)$", path)
+        if m:
+            user = self.require(path)
+            if not user:
+                return
+            book = db.conn.execute("SELECT * FROM books WHERE id=?", (int(m.group(1)),)).fetchone()
+            if not book or book["kind"] != "pdf" or not book_visible_to(book, user, db):
+                return self.send_html("یافت نشد", 404)
+            png = _render_pdf_page(book, int(m.group(2)))
+            if png and os.path.isfile(png):
+                return self.stream_file(png, filename=f"page-{m.group(2)}.png",
+                                        cache_seconds=86400)
+            full = os.path.join(UPLOADS_DIR, os.path.basename(book["stored_name"]))
+            if not os.path.isfile(full):
+                return self.send_html("فایل روی سرور نیست", 404)
+            return self.stream_file(full, filename=book["original_name"],
+                                    cache_seconds=3600)
 
         m = re.match(r"^/files/books/(\d+)$", path)
         if m:
