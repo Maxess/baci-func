@@ -490,6 +490,7 @@ class DB:
         self._migrate_whiteboards()
         self._migrate_sync_columns()
         self._migrate_v12_columns()
+        self._migrate_v14_columns()
         self._apply_env_settings()
         self._migrate_galene_base_url()
         self._seed_defaults()
@@ -614,6 +615,27 @@ class DB:
         ):
             if col not in w:
                 self._main_conn.execute(f"ALTER TABLE whiteboards ADD COLUMN {col} {ddl}")
+
+    def _migrate_v14_columns(self):
+        """v14: per-class access switches (mic/camera/chat/raisehand,
+        all-on by default) and per-user grants overriding them."""
+        def cols(table):
+            return {r[1] for r in self._main_conn.execute(
+                f"PRAGMA table_info({table})").fetchall()}
+        c = cols("classes")
+        for col in ("acc_mic", "acc_camera", "acc_chat", "acc_raisehand"):
+            if col not in c:
+                self._main_conn.execute(
+                    f"ALTER TABLE classes ADD COLUMN {col} INTEGER NOT NULL DEFAULT 1")
+        self._main_conn.execute(
+            "CREATE TABLE IF NOT EXISTS class_user_access ("
+            "class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,"
+            "user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,"
+            "mic INTEGER NOT NULL DEFAULT 1,"
+            "camera INTEGER NOT NULL DEFAULT 1,"
+            "chat INTEGER NOT NULL DEFAULT 1,"
+            "raisehand INTEGER NOT NULL DEFAULT 1,"
+            "PRIMARY KEY(class_id, user_id))")
 
     def _migrate_whiteboards(self):
         """Add delta-sync columns to older DBs; move blob strokes to rows."""

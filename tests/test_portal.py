@@ -1671,7 +1671,7 @@ class PortalTest(unittest.TestCase):
             self.assertIn(token, css)
         status, _h, body = self.admin.request("GET", "/dashboard")
         self.assertEqual(status, 200)
-        self.assertIn(b"style.css?v=13", body)
+        self.assertIn(b"style.css?v=14", body)
         self.assertIn(b"stat-ic", body)
 
 
@@ -1683,8 +1683,8 @@ class PortalTest(unittest.TestCase):
         self.assertIn(b'id="navBurger"', body)
         self.assertIn(b'id="navModal"', body)
         self.assertIn(b'nav-modal-links', body)
-        self.assertIn(b"style.css?v=13", body)
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=13")
+        self.assertIn(b"style.css?v=14", body)
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=14")
         self.assertEqual(status, 200)
         self.assertIn(b".nav-modal-backdrop", css)
         self.assertIn(b".nav-burger{display:grid", css)
@@ -1692,12 +1692,12 @@ class PortalTest(unittest.TestCase):
     def test_no_video_mirroring(self):
         # Regression: .tile.local-tile video{transform:scaleX(-1)} mirrored
         # the teacher's own webcam AND screen-share preview.
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=13")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=14")
         self.assertEqual(status, 200)
         self.assertNotIn(b".tile.local-tile video{transform:scaleX(-1)}", css)
         self.assertIn(b".tile.tile-screen video{transform:none!important}", css)
         self.assertIn(b"videos are never mirrored", css)
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=16")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=17")
         self.assertEqual(status, 200)
         # the local-tile class (self preview marker) is camera-only now
         self.assertIn(b"if (kind === 'camera') entry.tile.classList.add('local-tile')", js)
@@ -1719,7 +1719,7 @@ class PortalTest(unittest.TestCase):
         self.assertLess(i_ctrl, i_grid)
         # board section exists after the video strip and the filmstrip CSS
         # keeps tiles compact while the board flexes to fill the stage
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=13")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=14")
         self.assertIn(b"body.classroom-page .board-wrap{flex:1 1 auto", css)
         self.assertIn(b"body.classroom-page .video-grid{flex:none;display:flex", css)
 
@@ -1869,8 +1869,8 @@ class PortalTest(unittest.TestCase):
 
     def test_v12_design_and_mobile_classroom_css(self):
         status, _h, body = self.admin.request("GET", "/dashboard")
-        self.assertIn(b"style.css?v=13", body)
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=13")
+        self.assertIn(b"style.css?v=14", body)
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=14")
         self.assertEqual(status, 200)
         for marker in (b"Modern skeuomorphism", b".board-empty",
                        b"ClassroomVazir", b"--accent:#b5ec63",
@@ -1878,7 +1878,7 @@ class PortalTest(unittest.TestCase):
                        b".stage-burger{display:inline-flex", b".platform-clock",
                        b"backdrop-filter:blur(16px)"):
             self.assertIn(marker, css)
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=16")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=17")
         self.assertEqual(status, 200)
         self.assertIn(b"wbApplyView", js)
         self.assertIn(b"whiteboard/view", js)
@@ -1905,8 +1905,8 @@ class PortalTest(unittest.TestCase):
         for marker in (b'class="video-grid camera-strip"', b"room-indicators",
                        b"room-panel-head", b'id="boardPageLabel"',
                        b'id="tabParticipants"', b'id="partCount"',
-                       b"Vazirmatn-FD-Regular.woff2", b"style.css?v=13",
-                       b"classroom.js?v=16", b"board-heading"):
+                       b"Vazirmatn-FD-Regular.woff2", b"style.css?v=14",
+                       b"classroom.js?v=17", b"board-heading"):
             self.assertIn(marker, body)
         # toolbar bar sits above the board wrap, footer pill below it
         self.assertLess(body.index(b"board-heading"), body.index(b'id="boardWrap"'))
@@ -1917,7 +1917,7 @@ class PortalTest(unittest.TestCase):
                      b'id="stageBurger"', b'id="navModal"', b'id="chatBox"',
                      b'id="chatSend"', b'id="participants"'):
             self.assertIn(hook, body)
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=13")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=14")
         self.assertEqual(status, 200)
         for marker in (b"--accent:#b5ec63", b"ClassroomVazir", b".board-page{",
                        b"camera strip", b".room-panel{", b"tactile"):
@@ -1926,6 +1926,96 @@ class PortalTest(unittest.TestCase):
             "GET", "/static/fonts/Vazirmatn-FD-Regular.woff2")
         self.assertEqual(status, 200)
         self.assertGreater(len(font), 10000)
+
+
+    def test_v14_classroom_topbar_menu_present_and_layout(self):
+        # v14: top bar drops lesson info/status; brand before class name;
+        # class menu = access switches only; single present-file entry
+        # with hidden files panel; ink tools top, view tools bottom;
+        # 95% shell + desktop 3-column layout.
+        self.db.set_setting("school_name", "مدرسه نمونه نور")
+        cls = self.create_class()
+        end = (datetime.now().astimezone() + timedelta(hours=1)).isoformat(timespec="seconds")
+        self.db.execute(
+            "UPDATE classes SET live_started_at=?, live_ends_at=?, live_period=1 WHERE id=?",
+            (datetime.now().astimezone().isoformat(timespec="seconds"), end, cls["id"]))
+        status, _h, body = self.admin.request("GET", f"/classroom/{cls['id']}")
+        self.assertEqual(status, 200)
+        self.assertNotIn(b'id="lessonBar"', body)
+        self.assertNotIn(b'class="live-badge"', body)
+        self.assertNotIn("کلاس فعال است".encode("utf-8"), body)
+        self.assertIn(b'class="school-name"', body)
+        self.assertLess(body.index(b'class="school-name"'),
+                        body.index(b'class="class-name"'))
+        self.assertNotIn(b'id="navModalLink"', body)
+        for key in (b"mic", b"camera", b"chat", b"raise"):
+            self.assertIn(b'data-acc-key="' + key + b'"', body)
+        self.assertIn(b"window.__access", body)
+        self.assertIn(b'id="presentFileBtn"', body)
+        self.assertIn("ارائه فایل".encode("utf-8"), body)
+        seg = body[body.index(b'id="boardFilesPanel"'):body.index(b'id="boardFilesPanel"') + 80]
+        self.assertIn(b"hidden", seg)
+        self.assertLess(body.index(b'id="wbToolPen"'), body.index(b'id="boardWrap"'))
+        self.assertLess(body.index(b'id="boardWrap"'), body.index(b'id="wbZoomIn"'))
+        self.assertLess(body.index(b'id="boardWrap"'), body.index(b'id="presentFileBtn"'))
+        pg = body[body.index(b'id="wbPageGroup"'):body.index(b'id="wbPageGroup"') + 40]
+        self.assertIn(b"hidden", pg)
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=17")
+        self.assertEqual(status, 200)
+        for marker_ in (b"accessall", b"accessForUser", b"acc-toggle",
+                        b"presentVideoFile", b"captureStream", b"opts.stream",
+                        b"setGlobalAccess"):
+            self.assertIn(marker_, js)
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=14")
+        self.assertEqual(status, 200)
+        for marker_ in (b"width:95%", b".acc-switch", b".acc-toggle.on",
+                        b".present-file-btn", b"grid-template-columns:320px"):
+            self.assertIn(marker_, css)
+
+    def test_v14_access_api_and_helpers(self):
+        # v14: global switches + per-user grants persist; effective access
+        # = global AND per-user; managers exempt; students forbidden.
+        cls = self.create_class()
+        payload = json.dumps({"scope": "global", "key": "chat",
+                              "value": 0}).encode()
+        status, _h, body = self.admin.request(
+            "POST", f"/api/classes/{cls['id']}/access", payload,
+            {"Content-Type": "application/json"})
+        self.assertEqual(status, 200)
+        self.assertFalse(json.loads(body)["global"]["chat"])
+        fresh = self.db.conn.execute("SELECT * FROM classes WHERE id=?",
+                                      (cls["id"],)).fetchone()
+        self.assertEqual(int(fresh["acc_chat"]), 0)
+        payload = json.dumps({"scope": "user", "username": "student",
+                              "key": "mic", "value": 0}).encode()
+        status, _h, body = self.admin.request(
+            "POST", f"/api/classes/{cls['id']}/access", payload,
+            {"Content-Type": "application/json"})
+        self.assertEqual(status, 200)
+        self.assertFalse(json.loads(body)["access"]["mic"])
+        student = self.db.get_user_by_username("student")
+        self.assertFalse(app._user_access_row(
+            self.db, cls["id"], student["id"])["mic"])
+        eff = app._effective_access(self.db, fresh, student)
+        self.assertFalse(eff["chat"])
+        self.assertFalse(eff["mic"])
+        self.assertTrue(eff["camera"])
+        mgr = self.db.get_user_by_username("admin")
+        self.assertTrue(all(app._effective_access(self.db, fresh, mgr).values()))
+        payload = json.dumps({"scope": "global", "key": "nope",
+                              "value": 0}).encode()
+        status, _h, _b = self.admin.request(
+            "POST", f"/api/classes/{cls['id']}/access", payload,
+            {"Content-Type": "application/json"})
+        self.assertEqual(status, 400)
+        student_client = Client(self.port)
+        student_client.login("student", "student123")
+        payload = json.dumps({"scope": "global", "key": "mic",
+                              "value": 0}).encode()
+        status, _h, _b = student_client.request(
+            "POST", f"/api/classes/{cls['id']}/access", payload,
+            {"Content-Type": "application/json"})
+        self.assertEqual(status, 403)
 
 
 if __name__ == "__main__":

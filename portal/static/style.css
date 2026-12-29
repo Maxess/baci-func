@@ -903,3 +903,72 @@ body.classroom-page .nav-modal-close{background:var(--well);border:1px solid var
   body.classroom-page .board-toolbar .wbtn{min-height:2.75rem;min-width:2.75rem}
   body.classroom-page #brushColor{min-height:2.75rem;min-width:2.75rem}
 }
+
+/* ============================================================
+   v14 — classroom layout v2: 95% shell, desktop 3-column
+   (chat right / board centre / people left), board controls
+   split top ink tools + bottom zoom/page/present, present-file
+   popover panel, class-menu access switches, per-user toggles,
+   half-size stage buttons. Framing only (v13 tokens kept).
+   ============================================================ */
+body.classroom-page .classroom-shell{width:95%;max-width:none}
+body.classroom-page [hidden]{display:none!important}
+body.classroom-page .room-panel{display:flex!important}
+/* brand before class name */
+body.classroom-page .stage-title{display:flex;align-items:baseline;gap:.45em}
+body.classroom-page .stage-title .school-name{color:var(--muted);font-weight:700}
+body.classroom-page .stage-title .class-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* stage buttons ~50% smaller */
+body.classroom-page .tbtn{min-width:2rem;min-height:2rem;padding:.28rem .4rem;border-radius:.5rem}
+body.classroom-page .tbtn svg{width:1rem;height:1rem}
+body.classroom-page .tbtn.leave{padding:.28rem .55rem;font-size:.8rem}
+body.classroom-page .stage-burger{min-width:2rem;min-height:2rem;padding:.28rem .4rem}
+body.classroom-page .stage-burger svg{width:1rem;height:1rem}
+/* bottom board controls bar */
+body.classroom-page .board-controls{display:flex;align-items:center;gap:.35rem .75rem;flex-wrap:wrap}
+body.classroom-page .board-controls .view-tools{margin-inline-start:0}
+body.classroom-page .board-controls .board-page{margin:0 auto}
+body.classroom-page .present-file-btn{display:inline-flex;align-items:center;gap:.38rem;min-height:2.4rem;padding:.35rem .7rem;border-radius:.56rem;border:1px solid #48613b;background:var(--accent-well);color:var(--accent);font-weight:700;font-size:.82rem;cursor:pointer}
+body.classroom-page .present-file-btn svg{width:1.12rem;height:1.12rem}
+body.classroom-page .present-file-btn:hover{filter:brightness(1.15)}
+body.classroom-page .present-file-btn[aria-expanded=true]{background:var(--accent);color:#101c14;border-color:var(--accent)}
+body.classroom-page .present-preview{padding:.45rem .66rem;border-bottom:1px solid var(--edge);background:var(--well)}
+body.classroom-page .present-video{display:block;width:min(480px,100%);max-height:40vh;margin:0 auto;background:#000;border-radius:.5rem}
+/* class-menu access switches */
+body.classroom-page .acc-body{padding:.2rem .9rem .9rem}
+body.classroom-page .acc-row{display:flex;align-items:center;justify-content:space-between;gap:.6rem;padding:.5rem .1rem;border-bottom:1px solid var(--edge);font-size:.88rem}
+body.classroom-page .acc-state{color:var(--accent);font-weight:700;font-size:.8rem}
+body.classroom-page .acc-mine-title{margin:.7rem 0 .2rem;font-weight:700;font-size:.85rem;color:var(--muted)}
+body.classroom-page .acc-hint{color:var(--muted);font-size:.75rem;margin:.55rem 0 0;line-height:1.7}
+body.classroom-page .acc-switch{position:relative;flex:none;width:44px;height:24px;margin:0;appearance:none;-webkit-appearance:none;background:var(--well);border:1px solid var(--edge);border-radius:999px;cursor:pointer;transition:background .15s,border-color .15s}
+body.classroom-page .acc-switch::after{content:'';position:absolute;top:2px;inset-inline-start:2px;width:18px;height:18px;border-radius:50%;background:var(--muted);transition:transform .15s,background .15s}
+body.classroom-page .acc-switch:checked{background:var(--accent-well);border-color:#48613b}
+body.classroom-page .acc-switch:checked::after{transform:translateX(-20px);background:var(--accent)}
+body.classroom-page .acc-switch:disabled{opacity:.45;cursor:not-allowed}
+body.classroom-page .nav-modal-head{padding:.8rem .9rem .4rem;font-weight:700}
+/* per-user access toggles in the people panel */
+body.classroom-page .icon-btn.acc-toggle{opacity:.5}
+body.classroom-page .icon-btn.acc-toggle.on{opacity:1;color:var(--accent);background:var(--accent-well);border-color:#48613b}
+body.classroom-page .chat-send input:disabled{opacity:.5}
+/* ---- desktop / landscape: board centre, chat right, people left ---- */
+@media(min-width:60rem){
+  body.classroom-page .classroom-shell{height:calc(100dvh - 1.6rem);margin:.8rem auto}
+  body.classroom-page .classroom-main{display:grid;grid-template-columns:320px minmax(0,1fr) 320px;grid-template-rows:minmax(0,1fr);gap:.6rem;height:100%}
+  body.classroom-page .live-card{grid-column:2;grid-row:1;display:flex;flex-direction:column;min-height:0;min-width:0}
+  body.classroom-page .side-card{display:contents}
+  body.classroom-page #tabChat{grid-column:1;grid-row:1}
+  body.classroom-page #tabParticipants{grid-column:3;grid-row:1}
+  body.classroom-page .room-panel{min-height:0}
+  body.classroom-page #participants{flex:1;max-height:none;min-height:0}
+  body.classroom-page .chat-box{flex:1;max-height:none;min-height:0}
+  body.classroom-page .board-section{display:flex;flex-direction:column;flex:1;min-height:0}
+  body.classroom-page .board-toolbar,body.classroom-page .board-footer,body.classroom-page .board-files{flex:none}
+  body.classroom-page .board-wrap{flex:1;height:auto;min-height:260px}
+  body.classroom-page .stage-head{top:.8rem}
+}
+@media(max-width:47rem){
+  body.classroom-page .tbtn{min-width:1.7rem;min-height:1.7rem;padding:.22rem .32rem}
+  body.classroom-page .tbtn svg{width:.9rem;height:.9rem}
+  body.classroom-page .stage-burger{min-width:1.7rem;min-height:1.7rem}
+  body.classroom-page .present-file-btn{min-height:2.2rem}
+}

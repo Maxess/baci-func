@@ -589,9 +589,83 @@ function showCaption(text) {
     captionTimer = setTimeout(function () { elCaption.hidden = true; }, 4500);
 }
 
+/* Class access (v14): class-wide switches x per-user grants; managers
+   are exempt. Server stores the truth; Galene messages update it live. */
+var __accRoot = window.__access || {};
+var ACC_USER = Object.assign({mic: true, camera: true, chat: true, raise: true},
+                             __accRoot.user || {});
+var ACC = Object.assign({}, ACC_USER);
+
+function accGlobal() {
+    return Object.assign({mic: true, camera: true, chat: true, raise: true},
+                         __accRoot.global || {});
+}
+
+function recomputeEffective() {
+    var g = accGlobal();
+    ['mic', 'camera', 'chat', 'raise'].forEach(function (k) {
+        ACC[k] = !!(g[k] && ACC_USER[k]);
+    });
+}
+
+function accessForUser(username, key) {
+    var users = (__accRoot.users || {})[username] || {};
+    if (key in users) return !!users[key];
+    return !!accGlobal()[key];
+}
+
+function applyAccess() {
+    var mgr = wbIsManager();
+    ['mic', 'camera', 'chat', 'raise'].forEach(function (k) {
+        var el = document.querySelector('.acc-state[data-acc-stat="' + k + '"]');
+        if (el) el.textContent = (mgr || ACC[k]) ? 'مجاز' : 'غیرمجاز';
+        var sw = document.querySelector('.acc-switch[data-acc-key="' + k + '"]');
+        if (sw && document.activeElement !== sw) sw.checked = !!accGlobal()[k];
+    });
+    if (elChatInput) {
+        elChatInput.disabled = !mgr && !ACC.chat;
+        elChatInput.placeholder = (!mgr && !ACC.chat) ? 'گفت‌وگو غیرفعال است' : 'متن پیام…';
+    }
+    var sendBtn = $('chatSend');
+    if (sendBtn) sendBtn.disabled = !mgr && !ACC.chat;
+    if (myCamera && !mgr) {
+        if (!ACC.mic) myCamera.stream.getAudioTracks().forEach(function (t) { t.enabled = false; });
+        if (!ACC.camera) myCamera.stream.getVideoTracks().forEach(function (t) { t.enabled = false; });
+    }
+    refreshControlStates();
+    if (!mgr) {
+        if (elCamera && !ACC.camera && !myCamera) elCamera.disabled = true;
+        if (elMic && !ACC.mic && !(myCamera && myCamera.stream.getAudioTracks().length)) elMic.disabled = true;
+        if (elRaise && !ACC.raise && !raised) elRaise.disabled = true;
+    }
+}
+recomputeEffective();
+applyAccess();
+
+function postAccess(payload) {
+    return fetch('/api/classes/' + CLASS_ID + '/access', {
+        method: 'POST', credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(payload),
+    }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+}
+
+function setGlobalAccess(key, value) {
+    return postAccess({scope: 'global', key: key, value: value}).then(function (d) {
+        if (!d) { addSystem('تغییر تنظیم دسترسی انجام نشد.'); applyAccess(); return; }
+        __accRoot.global = Object.assign({}, __accRoot.global || {}, d.global || {});
+        recomputeEffective();
+        applyAccess();
+        var patch = {};
+        patch[key] = !!value;
+        try { sc.userMessage('accessall', '', patch); } catch (e) { }
+    });
+}
+
 function sendChat() {
     var text = elChatInput.value.trim();
     if (!text || !sc || !joined) return;
+    if (!wbIsManager() && !ACC.chat) { addSystem('گفت‌وگو در این کلاس برای شما غیرفعال است.'); return; }
     try {
         sc.chat('', privateDest || '', text);
     } catch (e) {
@@ -646,6 +720,24 @@ function onUserMessage(sourceId, dest, username, time, privileged, kind, error, 
         break;
     case 'wb':
         wbHandle(message, privileged, sourceId);
+        break;
+    case 'accessall':
+        if ((privileged || sourceId === sc.id) && message && typeof message === 'object') {
+            __accRoot.global = Object.assign({}, __accRoot.global || {}, message);
+            recomputeEffective();
+            applyAccess();
+            addSystem('تنظیمات دسترسی کلاس تغییر کرد.');
+        }
+        break;
+    case 'access':
+        if ((privileged || sourceId === sc.id) && message && typeof message === 'object') {
+            ['mic', 'camera', 'chat', 'raise'].forEach(function (k) {
+                if (k in message) ACC_USER[k] = !!message[k];
+            });
+            recomputeEffective();
+            applyAccess();
+            addSystem('دسترسی شما به امکانات کلاس تغییر کرد.');
+        }
         break;
     default:
         break;
@@ -734,6 +826,28 @@ function renderParticipants() {
             }));
         }
         if (amOp && !isMe) {
+            [['mic', 'mic', 'میکروفون'], ['camera', 'video', 'دوربین'],
+             ['chat', 'chat', 'گفت‌وگو'], ['raise', 'hand', 'دست بلند']].forEach(function (spec) {
+                var k = spec[0], granted = accessForUser(u.username, k);
+                var tb = mkIconBtn(spec[1], spec[2] + (granted ? ': فعال' : ': غیرفعال'), function () {
+                    var nv = tb.classList.contains('on') ? 0 : 1;
+                    postAccess({scope: 'user', username: u.username, key: k, value: nv}).then(function (d) {
+                        if (!d || !d.access) { addSystem('تغییر دسترسی انجام نشد.'); return; }
+                        __accRoot.users = __accRoot.users || {};
+                        __accRoot.users[u.username] = d.access;
+                        tb.classList.toggle('on', !!nv);
+                        tb.setAttribute('aria-pressed', nv ? 'true' : 'false');
+                        tb.title = spec[2] + (nv ? ': فعال' : ': غیرفعال');
+                        var patch = {};
+                        patch[k] = !!nv;
+                        try { sc.userMessage('access', id, patch); } catch (e) { }
+                    });
+                });
+                tb.classList.add('acc-toggle');
+                if (granted) tb.classList.add('on');
+                tb.setAttribute('aria-pressed', granted ? 'true' : 'false');
+                actions.appendChild(tb);
+            });
             var canPresent = (u.permissions || []).indexOf('present') >= 0;
             actions.appendChild(mkIconBtn('screen', canPresent ? 'قطع ارائه' : 'اجازه ارائه', function () {
                 try { sc.userAction(canPresent ? 'unpresent' : 'present', id); } catch (e) { }
@@ -796,14 +910,16 @@ async function startUpstream(kind, opts) {
     if (!sc || !joined) return null;
     if (kind === 'camera' && myCamera) return myCamera;
     if (kind === 'screenshare' && myScreen) return myScreen;
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    if (!opts.stream && (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)) {
         showError('این مرورگر از دوربین/میکروفون پشتیبانی نمی‌کند یا صفحه روی HTTPS امن نیست.');
         return null;
     }
 
     var ms;
     try {
-        if (kind === 'camera') {
+        if (opts.stream) {
+            ms = opts.stream;   // caller-provided (e.g. local video file)
+        } else if (kind === 'camera') {
             ms = await navigator.mediaDevices.getUserMedia(
                 opts.audioOnly ? {audio: true} : {audio: true, video: true});
         } else {
@@ -855,11 +971,65 @@ function stopUpstream(kind) {
     try { s.close(); } catch (e) { }
     if (kind === 'camera') myCamera = null; else myScreen = null;
     removeTile('up:' + kind);
+    if (kind === 'screenshare') clearPresentPreview();
     refreshControlStates();
+}
+
+/* Local video presentation (v14): the teacher's file plays on their own
+   device and its frames are published as a screenshare stream — the
+   file is never uploaded to or stored on the server. */
+var presentVideoEl = null;
+
+function clearPresentPreview() {
+    if (presentVideoEl) {
+        try { presentVideoEl.pause(); } catch (e) { }
+        try { URL.revokeObjectURL(presentVideoEl.src); } catch (e) { }
+        presentVideoEl = null;
+    }
+    var box = $('presentPreview');
+    if (box) { box.hidden = true; box.innerHTML = ''; }
+}
+
+function stopPresentVideo() {
+    clearPresentPreview();
+    if (myScreen) stopUpstream('screenshare');
+    refreshControlStates();
+}
+
+async function presentVideoFile(file) {
+    if (!joined || !sc) { addSystem('ابتدا وارد کلاس شوید.'); return false; }
+    var box = $('presentPreview');
+    var pv = document.createElement('video');
+    pv.src = URL.createObjectURL(file);
+    pv.controls = true;
+    pv.playsInline = true;
+    pv.className = 'present-video';
+    if (box) { box.hidden = false; box.innerHTML = ''; box.appendChild(pv); }
+    try { await pv.play(); } catch (e) { }
+    if (!pv.captureStream) {
+        addSystem('استریم محلی فایل در این مرورگر پشتیبانی نمی‌شود؛ فایل روی سرور بارگذاری می‌شود.');
+        clearPresentPreview();
+        return false;
+    }
+    var ms = pv.captureStream();
+    if (!ms.getVideoTracks().length) {
+        clearPresentPreview();
+        return false;
+    }
+    if (myScreen) stopUpstream('screenshare');
+    var up = await startUpstream('screenshare', {stream: ms});
+    if (!up) { clearPresentPreview(); return false; }
+    presentVideoEl = pv;
+    pv.onended = function () { stopPresentVideo(); };
+    addSystem('فایل ویدیویی در حال ارائهٔ جریانی به کلاس است (مستقیم از دستگاه شما، بدون ذخیره روی سرور).');
+    return true;
 }
 
 async function toggleCamera() {
     if (!joined || !sc) return;
+    if (!wbIsManager() && !ACC.camera && !myCamera) {
+        addSystem('دوربین شما در این کلاس غیرفعال است.'); return;
+    }
     if (myCamera) {
         var hasVideo = myCamera.stream.getVideoTracks().length > 0;
         stopUpstream('camera');
@@ -870,6 +1040,11 @@ async function toggleCamera() {
 
 async function toggleMic() {
     if (!joined || !sc) return;
+    if (!wbIsManager() && !ACC.mic) {
+        var _at = myCamera ? myCamera.stream.getAudioTracks() : [];
+        var _on = _at.some(function (t) { return t.enabled; });
+        if (!_on) { addSystem('میکروفون شما در این کلاس غیرفعال است.'); return; }
+    }
     if (myCamera) {
         var tracks = myCamera.stream.getAudioTracks();
         if (tracks.length) {
@@ -883,6 +1058,7 @@ async function toggleMic() {
 
 async function toggleScreen() {
     if (!joined || !sc) return;
+    if (presentVideoEl) { stopPresentVideo(); return; }
     if (myScreen) {
         stopUpstream('screenshare');
         return;
@@ -911,6 +1087,9 @@ function toggleRecord() {
 
 function toggleRaise() {
     if (!joined || !sc) return;
+    if (!wbIsManager() && !ACC.raise && !raised) {
+        addSystem('دست بلند کردن در این کلاس غیرفعال است.'); return;
+    }
     raised = !raised;
     try {
         sc.userAction('setdata', sc.id, {raisehand: raised ? true : null});
@@ -1156,6 +1335,9 @@ function wbApplySnapshot(d) {
         if (bg && d.background_html !== undefined) bg.innerHTML = d.background_html;
         if (d.background_book_id !== undefined) wbBgId = d.background_book_id || null;
         if (typeof d.bg_page === 'number') { wbPage = d.bg_page; wbPageLabelUpdate(); }
+        var _isPdf = (d.background_kind === 'pdf');
+        var _pg = $('wbPageGroup'); if (_pg) _pg.hidden = !_isPdf;
+        var _pill = $('boardPageLabel'); if (_pill) _pill.hidden = !_isPdf;
     } else {
         (d.strokes || []).forEach(function (s) {
             var fp = wbFingerprint(s);
@@ -1371,8 +1553,13 @@ function wbZoomClamp() {
     var host = wbHost;
     if (!host) return;
     var r = host.getBoundingClientRect();
-    wbZoom.tx = Math.min(0, Math.max(r.width * (1 - wbZoom.s), wbZoom.tx));
-    wbZoom.ty = Math.min(0, Math.max(r.height * (1 - wbZoom.s), wbZoom.ty));
+    if (wbZoom.s >= 1) {
+        wbZoom.tx = Math.min(0, Math.max(r.width * (1 - wbZoom.s), wbZoom.tx));
+        wbZoom.ty = Math.min(0, Math.max(r.height * (1 - wbZoom.s), wbZoom.ty));
+    } else {
+        wbZoom.tx = (r.width * (1 - wbZoom.s)) / 2;
+        wbZoom.ty = (r.height * (1 - wbZoom.s)) / 2;
+    }
 }
 
 function wbZoomStep(factor, cx, cy) {
@@ -1638,32 +1825,51 @@ function wbInit() {
             });
         }
 
+        var pfBtn = $('presentFileBtn'), pfPanel = $('boardFilesPanel');
+        if (pfBtn && pfPanel) {
+            pfBtn.addEventListener('click', function () {
+                pfPanel.hidden = !pfPanel.hidden;
+                pfBtn.setAttribute('aria-expanded', pfPanel.hidden ? 'false' : 'true');
+            });
+        }
+
         var upInput = $('boardUpload'), upBtn = $('boardUploadBtn');
+        function uploadBoardFile(file) {
+            upBtn.disabled = true;
+            var fd = new FormData();
+            fd.append('file', file);
+            fetch('/api/classes/' + CLASS_ID + '/whiteboard/upload', {
+                method: 'POST', credentials: 'same-origin', body: fd,
+            }).then(function (r) { return r.json(); }).then(function (d) {
+                upBtn.disabled = false;
+                if (!d || !d.ok) { window.alert('بارگذاری فایل انجام نشد'); return; }
+                if (bgSel) {
+                    var opt = document.createElement('option');
+                    opt.value = d.book_id;
+                    opt.textContent = d.title;
+                    bgSel.appendChild(opt);
+                    bgSel.value = d.book_id;
+                }
+                wbBgVersion = -1;
+                wbLoadSnapshot().then(function () { wbSend({t: 'bg'}); });
+            }).catch(function () {
+                upBtn.disabled = false;
+                window.alert('خطا در بارگذاری فایل');
+            });
+        }
         if (upInput && upBtn) {
             upBtn.addEventListener('click', function () {
                 var file = upInput.files && upInput.files[0];
-                if (!file) { window.alert('ابتدا یک فایل (PDF، تصویر یا فیلم) انتخاب کنید'); return; }
-                upBtn.disabled = true;
-                var fd = new FormData();
-                fd.append('file', file);
-                fetch('/api/classes/' + CLASS_ID + '/whiteboard/upload', {
-                    method: 'POST', credentials: 'same-origin', body: fd,
-                }).then(function (r) { return r.json(); }).then(function (d) {
-                    upBtn.disabled = false;
-                    if (!d || !d.ok) { window.alert('بارگذاری فایل انجام نشد'); return; }
-                    if (bgSel) {
-                        var opt = document.createElement('option');
-                        opt.value = d.book_id;
-                        opt.textContent = d.title;
-                        bgSel.appendChild(opt);
-                        bgSel.value = d.book_id;
-                    }
-                    wbBgVersion = -1;
-                    wbLoadSnapshot().then(function () { wbSend({t: 'bg'}); });
-                }).catch(function () {
-                    upBtn.disabled = false;
-                    window.alert('خطا در بارگذاری فایل');
-                });
+                if (!file) { window.alert('ابتدا یک فایل (تصویر، PDF یا ویدیو) انتخاب کنید'); return; }
+                var isVideo = (file.type || '').indexOf('video/') === 0 ||
+                    /\.(mp4|webm|mov|mkv)$/i.test(file.name || '');
+                if (isVideo) {
+                    presentVideoFile(file).then(function (ok) {
+                        if (!ok) uploadBoardFile(file);  // unsupported browser: server upload fallback
+                    });
+                    return;
+                }
+                uploadBoardFile(file);
             });
         }
     }
@@ -1700,6 +1906,11 @@ function wbInit() {
     if (cx) cx.addEventListener('click', closeM);
     if (m) m.addEventListener('click', function (e) { if (e.target === m) closeM(); });
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeM(); });
+    document.querySelectorAll('.acc-switch[data-acc-key]').forEach(function (sw) {
+        sw.addEventListener('change', function () {
+            setGlobalAccess(sw.getAttribute('data-acc-key'), sw.checked ? 1 : 0);
+        });
+    });
 })();
 
 elCamera.addEventListener('click', function () { toggleCamera(); });

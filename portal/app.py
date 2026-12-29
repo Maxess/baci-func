@@ -285,6 +285,45 @@ def purge_expired_books(db):
     return removed
 
 
+ACC_KEYS = ("mic", "camera", "chat", "raise")
+ACC_COLS = {"mic": "mic", "camera": "camera", "chat": "chat", "raise": "raisehand"}
+ACC_LABELS = {"mic": "میکروفون کاربران", "camera": "دوربین کاربران",
+              "chat": "گفت‌وگو در کلاس", "raise": "دست بلند کردن"}
+
+
+def _class_access_global(cls):
+    """Class-wide switches from classes.acc_* columns (default on)."""
+    out = {}
+    for k in ACC_KEYS:
+        col = "acc_" + ACC_COLS[k]
+        v = 1
+        if cls is not None and col in cls.keys():
+            v = int(cls[col] if cls[col] is not None else 1)
+        out[k] = bool(v)
+    return out
+
+
+def _user_access_row(db, class_id, user_id):
+    """Per-user grants for one class member (default: all on)."""
+    row = db.conn.execute(
+        "SELECT mic,camera,chat,raisehand FROM class_user_access "
+        "WHERE class_id=? AND user_id=?", (class_id, user_id)).fetchone()
+    if not row:
+        return {k: True for k in ACC_KEYS}
+    return {"mic": bool(row["mic"]), "camera": bool(row["camera"]),
+            "chat": bool(row["chat"]), "raise": bool(row["raisehand"])}
+
+
+def _effective_access(db, cls, user):
+    """Effective permissions for a user in a class: managers exempt,
+    everyone else = class switch AND per-user grant."""
+    if can_manage_class(user, cls):
+        return {k: True for k in ACC_KEYS}
+    g = _class_access_global(cls)
+    mine = _user_access_row(db, cls["id"], user["id"])
+    return {k: bool(g[k] and mine[k]) for k in ACC_KEYS}
+
+
 def _svg_icon(name, size=19):
     """Inline SVG icon (same paths as classroom.js ICONS) so toolbar
     buttons render even before/without JS."""
@@ -296,6 +335,7 @@ def _svg_icon(name, size=19):
         "plus": '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
         "minus": '<line x1="5" y1="12" x2="19" y2="12"/>',
         "frame": '<path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>',
+        "upload": '<path d="M12 16V4m-5 5 5-5 5 5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>',
         "board": '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21l4-4 4 4M7 12l3-3 3 2 3-4"/>',
         "trash": '<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
     }
@@ -890,7 +930,7 @@ def layout(db, user, title, content, settings=None, extra_head=""):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)} | {school}</title>
-<link rel="stylesheet" href="/static/style.css?v=13">
+<link rel="stylesheet" href="/static/style.css?v=14">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
 <style>:root{{--primary:{esc(primary)};--accent:{esc(accent)}}}</style>
 {extra_head}
@@ -1407,24 +1447,16 @@ def classroom_page(db, user, cls):
         book_row = ""
         if manage_cls:
             book_row = f"""
-            <div class="board-book-row board-files">
+            <div class="board-book-row board-files" id="boardFilesPanel" hidden>
               <label>نمایش از فایل‌های این زنگ <select id="backgroundBook" style="max-width:320px">{book_opts}</select></label>
               <button class="btn small" id="setBackground" type="button">قرار دادن روی تخته</button>
               <label>تصویر یا PDF <input type="file" id="boardUpload" accept=".pdf,image/*,video/*" style="max-width:220px"></label>
               <button class="btn small secondary" id="boardUploadBtn" type="button">بارگذاری فایل روی تخته</button>
             </div>"""
         tools_inner = ""
+        tools_bottom_inner = ""
         if can_draw:
-            tools_inner = f"""
-            <span class="ink-tools">
-              <button class="wbtn active" id="wbToolPen" type="button" title="قلم" aria-label="قلم">{_svg_icon('pen', 19)}</button>
-              <button class="wbtn" id="wbToolErase" type="button" title="پاک‌کن" aria-label="پاک‌کن">{_svg_icon('eraser', 19)}</button>
-              <button class="wbtn" id="wbToolLaser" type="button" title="اشاره‌گر لیزری" aria-label="اشاره‌گر لیزری">{_svg_icon('laser', 19)}</button>
-              <button class="wbtn" id="wbToolHand" type="button" title="تعامل با فایل (اسکرول و کنترل فیلم)" aria-label="تعامل با فایل">{_svg_icon('mouse', 19)}</button>
-              <input type="color" id="brushColor" value="#facc15" title="رنگ قلم" aria-label="رنگ قلم">
-              <input type="range" id="brushSize" min="1" max="14" value="4" title="ضخامت قلم" aria-label="ضخامت قلم">
-              <button class="wbtn danger" id="clearBoard" type="button" title="پاک کردن همه نوشته‌ها" aria-label="پاک کردن همه">{_svg_icon('trash', 18)}</button>
-            </span>
+            tools_bottom_inner = f"""
             <span class="view-tools">
               <button class="wbtn" id="wbZoomOut" type="button" title="کوچک‌نمایی" aria-label="کوچک‌نمایی">{_svg_icon('minus', 18)}</button>
               <span class="zoom-label" id="wbZoomLabel">۱۰۰٪</span>
@@ -1437,16 +1469,30 @@ def classroom_page(db, user, cls):
               <button class="wbtn" id="wbPageNext" type="button" title="صفحه بعد" aria-label="صفحه بعد">›</button>
             </span>
             """
+            tools_inner = f"""
+            <span class="ink-tools">
+              <button class="wbtn active" id="wbToolPen" type="button" title="قلم" aria-label="قلم">{_svg_icon('pen', 19)}</button>
+              <button class="wbtn" id="wbToolErase" type="button" title="پاک‌کن" aria-label="پاک‌کن">{_svg_icon('eraser', 19)}</button>
+              <button class="wbtn" id="wbToolLaser" type="button" title="اشاره‌گر لیزری" aria-label="اشاره‌گر لیزری">{_svg_icon('laser', 19)}</button>
+              <button class="wbtn" id="wbToolHand" type="button" title="تعامل با فایل (اسکرول و کنترل فیلم)" aria-label="تعامل با فایل">{_svg_icon('mouse', 19)}</button>
+              <input type="color" id="brushColor" value="#facc15" title="رنگ قلم" aria-label="رنگ قلم">
+              <input type="range" id="brushSize" min="1" max="14" value="4" title="ضخامت قلم" aria-label="ضخامت قلم">
+              <button class="wbtn danger" id="clearBoard" type="button" title="پاک کردن همه نوشته‌ها" aria-label="پاک کردن همه">{_svg_icon('trash', 18)}</button>
+            </span>
+            """
         toolbar_html = ('<div class="board-toolbar" id="boardToolbar">'
                         '<span class="board-primary"><span class="board-heading">'
                         + _svg_icon('board', 20) + '<h2>تختهٔ کلاس</h2></span></span>'
                         + tools_inner + '</div>')
+        present_btn = ('<button type="button" class="present-file-btn" id="presentFileBtn" aria-expanded="false" aria-controls="boardFilesPanel">'
+                       + _svg_icon('upload', 18) + '<span>ارائه فایل</span></button>') if manage_cls else ""
         board_tools = f"""
         <div class="board-section"><h2>تخته تعاملی</h2>
           <p class="muted">با قلم روی فایل بنویسید؛ پاک‌کن، اشاره‌گر لیزری و بزرگ‌نمایی در نوار ابزار شناور تخته است.
           روی موبایل با دو انگشت می‌توانید بزرگ‌نمایی کنید.</p>
           {toolbar_html}
           {book_row}
+          <div class="present-preview" id="presentPreview" hidden></div>
           <div class="board-wrap" id="boardWrap" data-class-id="{cls['id']}" data-can-draw="{1 if can_draw else 0}" data-can-manage="{1 if can_manage_class(user, cls) else 0}">
             <div class="board-inner" id="boardInner">
               <div class="board-bg" id="boardBg">{book_background_html(db, bg_book, int(wb["bg_page"] or 1) if wb and "bg_page" in wb.keys() else 1)}</div>
@@ -1454,20 +1500,54 @@ def classroom_page(db, user, cls):
               <div class="wb-laser" id="wbLaser" hidden></div>
             </div>
           </div>
-          <div class="board-footer"><bdi class="board-page" id="boardPageLabel" dir="ltr">{int(wb["bg_page"] or 1) if wb and "bg_page" in wb.keys() else 1}</bdi></div>
+          <div class="board-footer board-controls">
+            {tools_bottom_inner}
+            <bdi class="board-page" id="boardPageLabel" dir="ltr"{"" if (bg_book and bg_book["kind"] == "pdf") else " hidden"}>{int(wb["bg_page"] or 1) if wb and "bg_page" in wb.keys() else 1}</bdi>
+            {present_btn}
+          </div>
         </div>"""
     slug = galene_slug_for(cls)
     leave_href = f"/classes/{cls['id']}" if can_manage_class(user, cls) else "/dashboard"
-    _class_links = [("/dashboard", "داشبورد"), (f"/classes/{cls['id']}", "صفحه کلاس"),
-                    ("/books", "بانک کتاب"), ("/recordings", "ضبط و رندر"),
-                    ("/profile", "حساب من"), ("/logout", "خروج")]
+    _acc_global = _class_access_global(cls)
+    _acc_mine = _effective_access(db, cls, user)
+    _is_mgr = can_manage_class(user, cls)
+
+    def _acc_switch_row(k):
+        return (f'<div class="acc-row"><span>{ACC_LABELS[k]}</span>'
+                f'<input type="checkbox" class="acc-switch" data-acc-key="{k}"'
+                f'{" checked" if _acc_global.get(k) else ""}'
+                f'{" disabled" if not _is_mgr else ""} aria-label="{ACC_LABELS[k]}"></div>')
+
+    def _acc_state_row(k):
+        return (f'<div class="acc-row"><span>{ACC_LABELS[k]}</span>'
+                f'<bdi class="acc-state" data-acc-stat="{k}">'
+                f'{"مجاز" if _acc_mine.get(k) else "غیرمجاز"}</bdi></div>')
+
+    _acc_users = {}
+    if _is_mgr:
+        for _r in db.conn.execute(
+                "SELECT u.username AS un, a.mic, a.camera, a.chat, a.raisehand "
+                "FROM class_user_access a JOIN users u ON u.id=a.user_id "
+                "WHERE a.class_id=?", (cls["id"],)):
+            _acc_users[_r["un"]] = {"mic": bool(_r["mic"]),
+                                    "camera": bool(_r["camera"]),
+                                    "chat": bool(_r["chat"]),
+                                    "raise": bool(_r["raisehand"])}
+    access_script = ('<script>window.__access=' + json.dumps({
+        "global": _acc_global, "mine": _acc_mine,
+        "user": _user_access_row(db, cls["id"], user["id"]),
+        "users": _acc_users}, ensure_ascii=False) + ';</script>')
+
     class_nav_modal = ('<div class="nav-modal-backdrop" id="navModal" hidden>'
-                       '<div class="nav-modal" role="dialog" aria-modal="true" aria-label="منوی اصلی">'
-                       '<div class="nav-modal-head"><span>منوی اصلی</span>'
+                       '<div class="nav-modal" role="dialog" aria-modal="true" aria-label="تنظیمات کلاس">'
+                       '<div class="nav-modal-head"><span>تنظیمات کلاس</span>'
                        '<button class="nav-modal-close" id="navModalClose" type="button" aria-label="بستن">×</button></div>'
-                       '<nav class="nav-modal-links">' + "".join(
-                           f'<a href="{u}">{portal_icon(u)}<span>{esc(t)}</span></a>'
-                           for u, t in _class_links) + '</nav></div></div>')
+                       '<div class="acc-body">'
+                       + "".join(_acc_switch_row(k) for k in ACC_KEYS)
+                       + '<p class="acc-hint">این کلیدها برای همهٔ شرکت‌کنندگان یک‌جا روشن/خاموش می‌شوند؛ مدیر و دبیر کلاس مستثنا هستند. دسترسی جداگانهٔ هر نفر از پنل «حاضران» تنظیم می‌شود.</p>'
+                       + '<div class="acc-mine-title">دسترسی شما</div>'
+                       + "".join(_acc_state_row(k) for k in ACC_KEYS)
+                       + '</div></div></div>')
     record_btn = ('<button class="tbtn" id="btnRecord" type="button" hidden title="شروع ضبط" aria-label="ضبط کلاس">شروع ضبط</button>'
                   if user["role"] in ("admin", "teacher") else "")
     extra = (f'<meta name="class-id" content="{cls["id"]}">'
@@ -1487,7 +1567,7 @@ def classroom_page(db, user, cls):
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="10">
 <title>{esc(cls["title"])} | در انتظار شروع کلاس</title>
-<link rel="stylesheet" href="/static/style.css?v=13">
+<link rel="stylesheet" href="/static/style.css?v=14">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1533,7 +1613,7 @@ def classroom_page(db, user, cls):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>انتخاب زنگ | {esc(cls["title"])}</title>
-<link rel="stylesheet" href="/static/style.css?v=13">
+<link rel="stylesheet" href="/static/style.css?v=14">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1605,7 +1685,7 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
         actions = ""
         if can_manage_class(user, cls):
             actions = period_select + ('<span class="live-badge">کلاس فعال است</span>' if live_now else '')
-        lesson_bar = f'<div class="lesson-bar" id="lessonBar">{chip}{actions}</div>'
+        lesson_bar = ""  # v14: no lesson info, period switch or status badge in the classroom
     body = f"""
     {class_nav_modal}
     <div class="classroom-shell">
@@ -1613,7 +1693,7 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
         <div class="card live-card">
           {lesson_bar}
           <div class="stage-head">
-            <span class="stage-title">{esc(cls["title"])}</span>
+            <span class="stage-title">{f'<bdi class="school-name">{esc(s.get("school_name") or "")}</bdi>' if (s.get("school_name") or "") else ""}<bdi class="class-name">{esc(cls["title"])}</bdi></span>
           <div class="toolbar" id="liveControls">
             <button class="tbtn" id="btnCamera" type="button" disabled title="دوربین" aria-label="دوربین">دوربین</button>
             <button class="tbtn" id="btnMic" type="button" disabled title="میکروفون" aria-label="میکروفون">میکروفون</button>
@@ -1670,15 +1750,15 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
         </div>
       </div>
     </div>"""
-    scripts = ('<script src="/static/galene-protocol.js?v=1"></script>'
-               '<script src="/static/classroom.js?v=16" defer></script>'
+    scripts = (access_script + '<script src="/static/galene-protocol.js?v=1"></script>'
+               '<script src="/static/classroom.js?v=17" defer></script>'
                '<script src="/static/app.js?v=6" defer></script>')
     return f"""<!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(cls["title"])} | کلاس زنده — {esc(s.get("school_name") or "مدرسه")}</title>
-<link rel="stylesheet" href="/static/style.css?v=13">
+<link rel="stylesheet" href="/static/style.css?v=14">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Vazirmatn-FD-Regular.woff2">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 {extra}
@@ -2666,7 +2746,8 @@ class Handler(BaseHTTPRequestHandler):
             full = os.path.join(UPLOADS_DIR, os.path.basename(book["stored_name"]))
             if not os.path.isfile(full):
                 return self.send_html("فایل روی سرور نیست", 404)
-            return self.stream_file(full, filename=book["original_name"])
+            return self.stream_file(full, filename=book["original_name"],
+                                    cache_seconds=3600)
 
         m = re.match(r"^/recording-output/(\d+)$", path)
         if m:
@@ -3145,6 +3226,7 @@ class Handler(BaseHTTPRequestHandler):
                 "stroke_gen": stroke_gen,
                 "background_book_id": wb["background_book_id"],
                 "background_html": book_background_html(db, book, _bg_page),
+                "background_kind": (book["kind"] if book else None),
                 "view": view, "view_version": view_version, "bg_page": _bg_page,
                 "version": f"{bg_version}:{stroke_gen}:{max_seq}",
             })
@@ -3993,6 +4075,41 @@ class Handler(BaseHTTPRequestHandler):
                 (cls["id"],)).fetchone()
             return self.send_json({"ok": True, "view": view,
                                    "view_version": int(_vv["view_version"] or 0) if _vv else 0})
+
+        m = re.match(r"^/api/classes/(\d+)/access$", path)
+        if m:
+            # v14: class-wide switches + per-user grants, manager only.
+            # Enforcement is client-side (Galene relays media/chat); the
+            # stored state here is the source of truth on every reload.
+            cls = get_class(db, int(m.group(1)))
+            if not cls or not can_manage_class(user, cls):
+                return self.send_json({"error": "forbidden"}, 403)
+            try:
+                payload = json.loads(self.read_body().decode("utf-8") or "{}")
+            except Exception:
+                payload = {}
+            key = str(payload.get("key") or "")
+            col = ACC_COLS.get(key)
+            if not col:
+                return self.send_json({"error": "key"}, 400)
+            value = 1 if payload.get("value") else 0
+            if payload.get("scope") == "user":
+                target = db.get_user_by_username(str(payload.get("username") or ""))
+                if not target:
+                    return self.send_json({"error": "user"}, 404)
+                db.execute(
+                    f"INSERT INTO class_user_access(class_id,user_id,{col}) VALUES(?,?,?) "
+                    f"ON CONFLICT(class_id,user_id) DO UPDATE SET {col}=excluded.{col}",
+                    (cls["id"], target["id"], value))
+                return self.send_json({
+                    "ok": True, "username": target["username"],
+                    "access": _user_access_row(db, cls["id"], target["id"])})
+            db.execute(f"UPDATE classes SET acc_{col}=? WHERE id=?",
+                       (value, cls["id"]))
+            fresh = db.conn.execute(
+                "SELECT * FROM classes WHERE id=?", (cls["id"],)).fetchone()
+            return self.send_json({"ok": True,
+                                   "global": _class_access_global(fresh)})
 
         m = re.match(r"^/api/classes/(\d+)/whiteboard/background$", path)
         if m:
