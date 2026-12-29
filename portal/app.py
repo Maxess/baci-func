@@ -785,17 +785,31 @@ def layout(db, user, title, content, settings=None, extra_head=""):
                       '<span>منو</span></button></nav>')
         sidebar = '<div class="sidebar">' + "".join(
             f'<a href="{u}">{portal_icon(u)}<span>{esc(t)}</span></a>' for u, t in links) + "</div>"
+        burger = ('<button class="nav-burger" id="navBurger" type="button" aria-label="منوی اصلی" aria-haspopup="dialog">'
+                  '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" '
+                  'stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>')
+        _modal_links = "".join(
+            f'<a href="{u}">{portal_icon(u)}<span>{esc(t)}</span></a>' for u, t in links)
+        nav_modal = (f'<div class="nav-modal-backdrop" id="navModal" hidden>'
+                     f'<div class="nav-modal" role="dialog" aria-modal="true" aria-label="منوی اصلی">'
+                     f'<div class="nav-modal-head"><span>منوی اصلی</span>'
+                     f'<button class="nav-modal-close" id="navModalClose" type="button" aria-label="بستن">×</button></div>'
+                     f'<div class="nav-modal-user">{nav}</div>'
+                     f'<nav class="nav-modal-links">{_modal_links}</nav>'
+                     f'</div></div>')
     else:
         nav = '<a href="/login">ورود</a>'
         sidebar = ""
         topnav = ""
         bottomnav = ""
+        burger = ""
+        nav_modal = ""
     return f"""<!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)} | {school}</title>
-<link rel="stylesheet" href="/static/style.css?v=10">
+<link rel="stylesheet" href="/static/style.css?v=11">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
 <style>:root{{--primary:{esc(primary)};--accent:{esc(accent)}}}</style>
 {extra_head}
@@ -803,17 +817,21 @@ def layout(db, user, title, content, settings=None, extra_head=""):
 <body>
 <header class="topbar">
   <a class="logo" href="/"><span class="logo-badge">{logo}</span><span>{school}</span></a>
-  {topnav}<nav>{nav}</nav>
+  {topnav}<nav>{nav}</nav>{burger}
 </header>
 <div class="layout">{sidebar}<main class="main">{content}</main></div>
 {bottomnav}
+{nav_modal}
 <footer>طراحی و توسعه : سید مهدی بیات</footer>
 <script>
-(function(){{var t=document.getElementById('menuToggle'),sb=document.querySelector('.sidebar');
-if(t&&sb){{t.addEventListener('click',function(e){{e.stopPropagation();sb.classList.toggle('open');}});}}
-if(sb){{sb.addEventListener('click',function(e){{if(e.target.closest('a'))sb.classList.remove('open');}});}}
-document.addEventListener('click',function(e){{if(sb&&!sb.contains(e.target)&&e.target.id!=='menuToggle'&&!e.target.closest('#menuToggle'))sb.classList.remove('open');}});
-document.querySelectorAll('.topnav a,.bottomnav a,.sidebar a').forEach(function(a){{if(a.getAttribute('href')===location.pathname)a.classList.add('active');}});
+(function(){{var m=document.getElementById('navModal');
+function openM(){{if(m){{m.hidden=false;document.body.style.overflow='hidden';}}}}
+function closeM(){{if(m){{m.hidden=true;document.body.style.overflow='';}}}}
+['navBurger','menuToggle'].forEach(function(id){{var b=document.getElementById(id);if(b)b.addEventListener('click',function(e){{e.stopPropagation();if(m){{m.hidden?openM():closeM();}}}});}});
+var cx=document.getElementById('navModalClose');if(cx)cx.addEventListener('click',closeM);
+if(m){{m.addEventListener('click',function(e){{if(e.target===m)closeM();}});}}
+document.addEventListener('keydown',function(e){{if(e.key==='Escape')closeM();}});
+document.querySelectorAll('.topnav a,.bottomnav a,.sidebar a,.nav-modal-links a').forEach(function(a){{if(a.getAttribute('href')===location.pathname)a.classList.add('active');}});
 }})();
 </script>
 </body></html>"""
@@ -1350,7 +1368,7 @@ def classroom_page(db, user, cls):
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="10">
 <title>{esc(cls["title"])} | در انتظار شروع کلاس</title>
-<link rel="stylesheet" href="/static/style.css?v=10">
+<link rel="stylesheet" href="/static/style.css?v=11">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1396,7 +1414,7 @@ def classroom_page(db, user, cls):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>انتخاب زنگ | {esc(cls["title"])}</title>
-<link rel="stylesheet" href="/static/style.css?v=10">
+<link rel="stylesheet" href="/static/style.css?v=11">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1479,13 +1497,6 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
             <span class="presence-pill" id="presencePill" hidden>{users_svg}<span id="presencePillText"></span></span>
             <span class="stage-title">{esc(cls["title"])}</span>
             <span class="session-timer" id="sessionTimer" hidden>00:00</span>
-          </div>
-          <div class="alert err" id="liveError" hidden>
-            <span id="liveErrorText"></span>
-            <button class="btn small" id="btnReconnect" type="button">تلاش دوباره</button>
-          </div>
-          <div class="video-grid" id="videoGrid"></div>
-          <div id="captionBar" class="caption-bar" hidden></div>
           <div class="toolbar" id="liveControls">
             <button class="tbtn" id="btnCamera" type="button" disabled title="دوربین" aria-label="دوربین">دوربین</button>
             <button class="tbtn" id="btnMic" type="button" disabled title="میکروفون" aria-label="میکروفون">میکروفون</button>
@@ -1494,6 +1505,13 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
             <button class="tbtn" id="btnRaise" type="button" disabled title="دست بلند" aria-label="دست بلند">دست بلند</button>
             <a class="tbtn leave" id="btnLeave" href="{leave_href}" data-manage="{1 if can_manage_class(user, cls) else 0}" title="ترک کلاس">ترک کلاس</a>
           </div>
+          </div>
+          <div class="alert err" id="liveError" hidden>
+            <span id="liveErrorText"></span>
+            <button class="btn small" id="btnReconnect" type="button">تلاش دوباره</button>
+          </div>
+          <div class="video-grid" id="videoGrid"></div>
+          <div id="captionBar" class="caption-bar" hidden></div>
           <p class="stage-hint" style="text-align:center;margin-top:8px">برای روشن کردن دوربین/میکروفون مرورگر از شما اجازه می‌خواهد.</p>
         {board_tools}
         </div>
@@ -1531,14 +1549,14 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
       </div>
     </div>"""
     scripts = ('<script src="/static/galene-protocol.js?v=1"></script>'
-               '<script src="/static/classroom.js?v=13" defer></script>'
+               '<script src="/static/classroom.js?v=14" defer></script>'
                '<script src="/static/app.js?v=5" defer></script>')
     return f"""<!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(cls["title"])} | کلاس زنده — {esc(s.get("school_name") or "مدرسه")}</title>
-<link rel="stylesheet" href="/static/style.css?v=10">
+<link rel="stylesheet" href="/static/style.css?v=11">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 {extra}

@@ -821,7 +821,7 @@ async function startUpstream(kind, opts) {
 
     var label = kind === 'camera' ? USERNAME : USERNAME + ' (اشتراک صفحه)';
     var entry = makeTile('up:' + kind, label, kind);
-    entry.tile.classList.add('local-tile');
+    if (kind === 'camera') entry.tile.classList.add('local-tile');
 
     function addTrack(t) {
         t.onended = function () { stopUpstream(kind); };

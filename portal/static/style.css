@@ -74,7 +74,7 @@ pre.log{background:#0f172a;color:#e2e8f0;border-radius:10px;padding:12px;overflo
 .video-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
 .tile{position:relative;background:#0f172a;border-radius:12px;overflow:hidden;aspect-ratio:16/9}
 .tile video{width:100%;height:100%;object-fit:cover;display:block}
-.tile.local-tile video{transform:scaleX(-1)}
+/* v11: videos are never mirrored */
 .tile.tile-screen{grid-column:1/-1;aspect-ratio:auto;background:#000}
 .tile.tile-screen video{object-fit:contain;max-height:62vh}
 .tile.audio-only video{display:none}
@@ -544,4 +544,49 @@ body.classroom-page .chat-send input:focus{border-color:#60a5fa;box-shadow:0 0 0
 
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}
+}
+
+/* ===== v11: board-centric classroom + mobile nav modal ===== */
+.tile video,.tile.tile-screen video{transform:none!important}
+.nav-burger{display:none}
+.nav-modal-backdrop{position:fixed;inset:0;z-index:120;background:rgba(2,6,23,.55);backdrop-filter:blur(6px);display:flex;align-items:flex-start;justify-content:center;padding:14px}
+.nav-modal-backdrop[hidden]{display:none}
+.nav-modal{background:var(--card);border-radius:22px;box-shadow:var(--shadow-lg);width:min(430px,100%);max-height:calc(100dvh - 28px);overflow-y:auto;padding:16px;animation:navModalIn .18s ease}
+@keyframes navModalIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.nav-modal-head{display:flex;align-items:center;justify-content:space-between;font-weight:800;font-size:17px;margin-bottom:4px}
+.nav-modal-close{width:40px;height:40px;flex:none;border-radius:12px;border:1px solid var(--line);background:#fff;font-size:20px;line-height:1;cursor:pointer;color:var(--ink)}
+.nav-modal-user{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 2px;border-bottom:1px solid var(--line);margin-bottom:8px}
+.nav-modal-user a{color:var(--bad);font-weight:700;text-decoration:none}
+.nav-modal-links{display:flex;flex-direction:column;gap:2px}
+.nav-modal-links a{display:flex;align-items:center;gap:11px;padding:10px 12px;border-radius:14px;color:var(--ink);text-decoration:none;font-weight:700;font-size:15px;min-height:52px}
+.nav-modal-links a:hover{background:#f1f6fc}
+.nav-modal-links a.active{background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--primary)}
+.nav-modal-links .nav-ic{width:34px;height:34px;padding:7px;border-radius:10px;background:color-mix(in srgb,var(--primary) 9%,transparent);color:var(--primary)}
+.nav-modal-links a.active .nav-ic{background:var(--grad);color:#fff}
+
+body.classroom-page .live-card{gap:10px}
+body.classroom-page .stage-head{margin-bottom:0}
+body.classroom-page .stage-head #liveControls{margin:0;margin-inline-start:auto;padding:0}
+body.classroom-page .stage-head #liveControls .tbtn{width:46px;height:46px}
+body.classroom-page .stage-head #liveControls .tbtn::after{display:none}
+body.classroom-page .stage-head #liveControls .tbtn.leave{width:auto;height:46px}
+body.classroom-page .video-grid{flex:none;display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start}
+body.classroom-page .video-grid .tile{width:clamp(120px,17vw,176px);flex:none;margin:0}
+body.classroom-page .video-grid .tile.tile-screen{flex:1 1 100%;width:auto;aspect-ratio:auto;max-height:44vh}
+body.classroom-page .board-section{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;margin-top:2px;border-top:0;padding-top:0}
+body.classroom-page .board-section>h2,body.classroom-page .board-section>p.muted{display:none}
+body.classroom-page .board-wrap{flex:1 1 auto;min-height:300px;max-height:none}
+
+@media(max-width:760px){
+  .nav-burger{display:grid;place-items:center;width:44px;height:44px;flex:none;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+  .topbar nav{display:none}
+  .sidebar{display:none!important}
+  .topbar .logo span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  body.classroom-page .video-grid{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}
+  body.classroom-page .video-grid .tile{width:128px}
+  body.classroom-page .video-grid .tile.tile-screen{flex:0 0 86%;width:auto}
+  body.classroom-page .board-wrap{min-height:260px}
+  body.classroom-page .stage-head #liveControls{flex-wrap:wrap}
+  body.classroom-page .stage-head #liveControls .tbtn{width:44px;height:44px}
+  body.classroom-page .stage-head #liveControls .tbtn.leave{width:auto;height:44px}
 }

@@ -1671,8 +1671,57 @@ class PortalTest(unittest.TestCase):
             self.assertIn(token, css)
         status, _h, body = self.admin.request("GET", "/dashboard")
         self.assertEqual(status, 200)
-        self.assertIn(b"style.css?v=10", body)
+        self.assertIn(b"style.css?v=11", body)
         self.assertIn(b"stat-ic", body)
+
+
+    # ---- v11: board-centric classroom, no mirroring, mobile nav modal ----
+
+    def test_mobile_nav_modal_markup(self):
+        status, _h, body = self.admin.request("GET", "/dashboard")
+        self.assertEqual(status, 200)
+        self.assertIn(b'id="navBurger"', body)
+        self.assertIn(b'id="navModal"', body)
+        self.assertIn(b'nav-modal-links', body)
+        self.assertIn(b"style.css?v=11", body)
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=11")
+        self.assertEqual(status, 200)
+        self.assertIn(b".nav-modal-backdrop", css)
+        self.assertIn(b".nav-burger{display:grid", css)
+
+    def test_no_video_mirroring(self):
+        # Regression: .tile.local-tile video{transform:scaleX(-1)} mirrored
+        # the teacher's own webcam AND screen-share preview.
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=11")
+        self.assertEqual(status, 200)
+        self.assertNotIn(b".tile.local-tile video{transform:scaleX(-1)}", css)
+        self.assertIn(b".tile.tile-screen video{transform:none!important}", css)
+        self.assertIn(b"videos are never mirrored", css)
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=14")
+        self.assertEqual(status, 200)
+        # the local-tile class (self preview marker) is camera-only now
+        self.assertIn(b"if (kind === 'camera') entry.tile.classList.add('local-tile')", js)
+
+    def test_classroom_board_centric_layout(self):
+        from datetime import timedelta as _td
+        cls = self.create_class()
+        end = (datetime.now().astimezone() + _td(hours=1)).isoformat(timespec="seconds")
+        self.db.execute(
+            "UPDATE classes SET live_started_at=?, live_ends_at=?, live_period=1 WHERE id=?",
+            (datetime.now().astimezone().isoformat(timespec="seconds"), end, cls["id"]))
+        status, _h, body = self.admin.request("GET", f"/classroom/{cls['id']}")
+        self.assertEqual(status, 200)
+        # controls moved into the stage header; video strip follows; board last
+        i_head = body.index(b"stage-head")
+        i_ctrl = body.index(b'id="liveControls"')
+        i_grid = body.index(b'id="videoGrid"')
+        self.assertLess(i_head, i_ctrl)
+        self.assertLess(i_ctrl, i_grid)
+        # board section exists after the video strip and the filmstrip CSS
+        # keeps tiles compact while the board flexes to fill the stage
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=11")
+        self.assertIn(b"body.classroom-page .board-wrap{flex:1 1 auto", css)
+        self.assertIn(b"body.classroom-page .video-grid{flex:none;display:flex", css)
 
 
 if __name__ == "__main__":
