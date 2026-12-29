@@ -590,3 +590,119 @@ body.classroom-page .board-wrap{flex:1 1 auto;min-height:300px;max-height:none}
   body.classroom-page .stage-head #liveControls .tbtn{width:44px;height:44px}
   body.classroom-page .stage-head #liveControls .tbtn.leave{width:auto;height:44px}
 }
+
+/* ============================================================
+   v12 — Modern skeuomorphism × iOS materials (design basis:
+   designer-skills ui-design: platform-conventions, responsive-
+   design, visual-hierarchy). Tactile layered surfaces, glossy
+   bevelled controls, frosted glass chrome, squircle corners,
+   44px touch targets. Mobile classroom matches the reference:
+   compact stage head, board first, participants+chat below.
+   ============================================================ */
+:root{
+  --sk-glass:rgba(255,255,255,.78);
+  --sk-line:rgba(35,85,150,.18);
+  --sk-shadow:0 1px 0 rgba(255,255,255,.9) inset,0 10px 26px rgba(23,58,101,.10),0 2px 6px rgba(23,58,101,.07);
+  --sk-press:0 1px 0 rgba(255,255,255,.6) inset,0 2px 5px rgba(23,58,101,.18);
+  --sk-inset:inset 0 2px 5px rgba(15,23,42,.12),inset 0 -1px 0 rgba(255,255,255,.85);
+}
+body{background:linear-gradient(180deg,#e7eef7 0%,#f3f6fb 42%,#edf1f8 100%) fixed;color:var(--ink)}
+/* frosted-glass top bar (iOS chrome) */
+.topbar{background:linear-gradient(180deg,rgba(255,255,255,.92),rgba(255,255,255,.72));backdrop-filter:blur(16px) saturate(1.5);-webkit-backdrop-filter:blur(16px) saturate(1.5);border-bottom:1px solid var(--sk-line);box-shadow:0 8px 24px rgba(23,58,101,.08),0 1px 0 rgba(255,255,255,.9) inset}
+.logo-badge{border-radius:12px;background:linear-gradient(180deg,#5b9bd5,#2563eb 55%,#1d4ed8);box-shadow:inset 0 1px 0 rgba(255,255,255,.65),inset 0 -3px 6px rgba(0,0,0,.22),0 6px 14px rgba(37,99,235,.35)}
+.role-pill{background:linear-gradient(180deg,#f8fafc,#e8eef7);border:1px solid var(--sk-line);box-shadow:var(--sk-inset)}
+.platform-clock{display:inline-flex;align-items:center;gap:6px;padding:4px 14px;border-radius:999px;font-size:12.5px;font-weight:700;color:var(--primary);background:linear-gradient(180deg,#ffffff,#e9eff8);border:1px solid var(--sk-line);box-shadow:var(--sk-inset);white-space:nowrap;font-variant-numeric:tabular-nums}
+.platform-clock:empty{display:none}
+/* tactile cards */
+.card,.stat,.sidebar,.waiting-card,.modal-card,.class-card{background:linear-gradient(180deg,#ffffff,#eef2f8);border:1px solid #d5dfef;border-radius:20px;box-shadow:var(--sk-shadow)}
+.sidebar{background:linear-gradient(180deg,#f4f8fd,#e8eef7)}
+.sidebar a{border-radius:12px;transition:transform .12s,box-shadow .12s,background .12s}
+.sidebar a:hover{background:linear-gradient(180deg,#ffffff,#eef3fa);box-shadow:0 1px 0 #fff inset,0 3px 8px rgba(23,58,101,.10)}
+.sidebar a.active{background:linear-gradient(180deg,#4a90e2,#2563eb 60%,#1d4ed8);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.55),inset 0 -2px 4px rgba(0,0,0,.20),0 5px 12px rgba(37,99,235,.35)}
+/* glossy bevelled buttons — pressable, physical */
+.btn{background:linear-gradient(180deg,#5b9bd5,#2563eb 55%,#1d4ed8);border:1px solid rgba(30,64,175,.55);border-radius:12px;box-shadow:inset 0 1px 0 rgba(255,255,255,.55),inset 0 -2px 4px rgba(0,0,0,.18),0 6px 14px rgba(37,99,235,.32);transition:transform .1s,box-shadow .1s,filter .12s}
+.btn:hover{filter:brightness(1.06)}
+.btn:active:not(:disabled){transform:translateY(1px);box-shadow:inset 0 2px 6px rgba(0,0,0,.28),inset 0 -1px 0 rgba(255,255,255,.25),0 2px 6px rgba(37,99,235,.25)}
+.btn.secondary{background:linear-gradient(180deg,#ffffff,#e8eef7);color:var(--primary);border:1px solid rgba(35,85,150,.35);box-shadow:inset 0 1px 0 #fff,inset 0 -2px 4px rgba(23,58,101,.10),0 4px 10px rgba(23,58,101,.12)}
+.btn.secondary:active:not(:disabled){box-shadow:var(--sk-inset)}
+.btn.danger{background:linear-gradient(180deg,#f87171,#dc2626 55%,#b91c1c);border-color:rgba(153,27,27,.6);box-shadow:inset 0 1px 0 rgba(255,255,255,.5),inset 0 -2px 4px rgba(0,0,0,.22),0 6px 14px rgba(220,38,38,.30)}
+.btn:focus-visible,a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid rgba(47,111,178,.45);outline-offset:2px}
+/* sunken inputs */
+input,select,textarea{background:linear-gradient(180deg,#edf1f8,#ffffff);border:1px solid #c9d6ea;border-radius:12px;box-shadow:var(--sk-inset)}
+input:focus,select:focus,textarea:focus{border-color:#8db4e2;box-shadow:var(--sk-inset),0 0 0 3px rgba(47,111,178,.18)}
+.badge{background:linear-gradient(180deg,#ffffff,#e6eefb);border:1px solid rgba(35,85,150,.22);box-shadow:var(--sk-inset)}
+.badge.on{background:linear-gradient(180deg,#e9fbe9,#c9f2d4);border-color:rgba(22,163,74,.35)}
+.hero{background:linear-gradient(180deg,rgba(255,255,255,.22),rgba(255,255,255,0) 45%),linear-gradient(135deg,#2f6fb2,#173a65);border:1px solid rgba(255,255,255,.35);box-shadow:inset 0 1px 0 rgba(255,255,255,.5),inset 0 -3px 8px rgba(0,0,0,.22),0 14px 32px rgba(23,58,101,.35)}
+th{background:linear-gradient(180deg,#f6f9fd,#e9eff8);box-shadow:inset 0 -1px 0 #fff}
+/* iOS tab bar */
+@media(max-width:760px){
+  .bottomnav{background:linear-gradient(180deg,rgba(255,255,255,.92),rgba(248,251,255,.86));backdrop-filter:blur(18px) saturate(1.5);-webkit-backdrop-filter:blur(18px) saturate(1.5);border-top:1px solid var(--sk-line);box-shadow:0 -8px 24px rgba(23,58,101,.12),0 1px 0 rgba(255,255,255,.9) inset}
+  .bottomnav a,.bottomnav-btn{border-radius:16px;min-height:50px}
+  .bottomnav a:active,.bottomnav-btn:active{background:linear-gradient(180deg,#ffffff,#e8eef7);box-shadow:var(--sk-inset)}
+  .topbar{padding:8px 14px;gap:10px}
+  .platform-clock{display:none}
+  .topbar .platform-clock{display:none}
+}
+
+/* ---------- classroom: dark machined-glass materials ---------- */
+body.classroom-page{background:radial-gradient(1200px 720px at 50% -12%,#1b3050,#0b1220 62%)}
+body.classroom-page .live-card,body.classroom-page .side-card{background:linear-gradient(180deg,#132238,#0d1728);border:1px solid rgba(148,163,184,.22);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),inset 0 -2px 6px rgba(0,0,0,.35),0 14px 34px rgba(2,6,23,.45)}
+body.classroom-page .tbtn{width:48px;height:48px;border-radius:14px;border:1px solid rgba(148,163,184,.35);background:linear-gradient(180deg,#3b4c63,#22324a 55%,#182639);color:#dbe7f5;box-shadow:inset 0 1px 0 rgba(255,255,255,.28),inset 0 -3px 6px rgba(0,0,0,.35),0 5px 12px rgba(2,6,23,.45);transition:transform .1s,box-shadow .12s,filter .12s}
+body.classroom-page .tbtn:hover:not(:disabled){filter:brightness(1.18);transform:translateY(-1px)}
+body.classroom-page .tbtn:active:not(:disabled){transform:translateY(1px) scale(.97);box-shadow:inset 0 2px 6px rgba(0,0,0,.5),0 2px 6px rgba(2,6,23,.4)}
+body.classroom-page .tbtn.active{background:linear-gradient(180deg,#4ade80,#22c55e 55%,#15803d);border-color:rgba(187,247,208,.6);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.55),inset 0 -3px 6px rgba(0,0,0,.22),0 0 16px rgba(34,197,94,.45),0 6px 14px rgba(2,6,23,.4)}
+body.classroom-page .tbtn.is-off{background:linear-gradient(180deg,#f87171,#dc2626 55%,#991b1b);border-color:rgba(254,202,202,.5);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.45),inset 0 -3px 6px rgba(0,0,0,.25),0 0 14px rgba(220,38,38,.35)}
+body.classroom-page .tbtn.leave{background:linear-gradient(180deg,#f87171,#dc2626 55%,#b91c1c);border-color:rgba(254,202,202,.5);border-radius:14px;box-shadow:inset 0 1px 0 rgba(255,255,255,.45),inset 0 -3px 6px rgba(0,0,0,.22),0 6px 14px rgba(220,38,38,.35)}
+body.classroom-page .board-toolbar{background:linear-gradient(180deg,rgba(38,56,82,.92),rgba(13,23,40,.92));border:1px solid rgba(148,163,184,.38);border-radius:20px;box-shadow:inset 0 1px 0 rgba(255,255,255,.22),inset 0 -2px 5px rgba(0,0,0,.35),0 12px 28px rgba(2,6,23,.55);padding:8px 12px}
+body.classroom-page .wbtn{width:44px;height:44px;min-width:44px;border-radius:13px;border:1px solid rgba(148,163,184,.30);background:linear-gradient(180deg,#33475f,#1c2c42 60%,#152238);box-shadow:inset 0 1px 0 rgba(255,255,255,.24),inset 0 -2px 4px rgba(0,0,0,.32),0 4px 9px rgba(2,6,23,.4);color:#dbe7f5;font-size:18px;font-weight:700}
+body.classroom-page .wbtn:hover{background:linear-gradient(180deg,#41597a,#243850 60%,#1a2c44);color:#fff}
+body.classroom-page .wbtn:active{transform:translateY(1px);box-shadow:inset 0 2px 6px rgba(0,0,0,.45)}
+body.classroom-page .wbtn.active{background:linear-gradient(180deg,#4ade80,#22c55e 55%,#15803d);border-color:rgba(187,247,208,.6);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.5),inset 0 -3px 6px rgba(0,0,0,.22),0 0 14px rgba(34,197,94,.5)}
+body.classroom-page .wbtn.danger:hover{background:linear-gradient(180deg,#f87171,#dc2626 60%,#b91c1c);color:#fff}
+body.classroom-page .zoom-label{font-variant-numeric:tabular-nums;min-width:44px;text-align:center}
+.wb-page-group{display:inline-flex;align-items:center;gap:6px}
+body.classroom-page .tile{border:1px solid rgba(148,163,184,.28);box-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 8px 20px rgba(2,6,23,.4)}
+body.classroom-page .board-section>h2,body.classroom-page .board-section>.muted{display:none}
+.board-empty{position:absolute;inset:0;background-color:#0d1728;background-image:radial-gradient(rgba(148,163,184,.30) 1.3px,transparent 1.4px);background-size:22px 22px}
+.stage-burger{display:none}
+body.classroom-page .stage-clock{color:#bcd7f5;background:linear-gradient(180deg,#22324a,#16263e);border-color:rgba(148,163,184,.3);box-shadow:inset 0 1px 0 rgba(255,255,255,.16),inset 0 -2px 4px rgba(0,0,0,.3)}
+
+/* ---------- mobile classroom: exactly the reference layout ----------
+   compact stage head (burger + timer + green icon controls), board
+   first and tall, participants & chat side-by-side underneath. */
+@media(max-width:820px){
+  body.classroom-page .classroom-main{flex-direction:column;padding:8px;gap:8px}
+  body.classroom-page .live-card{flex:1 1 auto}
+  body.classroom-page .stage-head{gap:8px;margin-bottom:8px;flex-wrap:nowrap}
+  body.classroom-page .stage-burger{display:grid}
+  body.classroom-page .stage-title{font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  body.classroom-page .session-timer{font-size:12px}
+  body.classroom-page .stage-clock{display:none}
+  body.classroom-page .tbtn{width:46px;height:46px;border-radius:13px;flex:none}
+  body.classroom-page .tbtn.leave{width:auto;padding:0 14px}
+  body.classroom-page #liveControls{display:flex;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-inline-start:auto}
+  body.classroom-page #liveControls::-webkit-scrollbar{display:none}
+  body.classroom-page .status-pill,body.classroom-page .presence-pill{display:none}
+  body.classroom-page .video-grid{display:none}
+  body.classroom-page .video-grid:has(.tile-screen){display:block;flex:none}
+  body.classroom-page .video-grid .tile-screen{width:100%;max-height:34vh}
+  body.classroom-page .video-grid .tile-screen video{object-fit:contain}
+  body.classroom-page .stage-hint{display:none}
+  body.classroom-page .board-book-row{flex-wrap:wrap;margin:6px 0 8px}
+  body.classroom-page .board-book-row select,body.classroom-page .board-book-row input[type=file]{max-width:100%!important;flex:1 1 100%}
+  body.classroom-page .board-toolbar{top:8px;bottom:auto;left:8px;right:8px;transform:none;max-width:none;flex-wrap:wrap;justify-content:center;border-radius:18px}
+  body.classroom-page .board-wrap{min-height:220px}
+  /* participants + chat side-by-side (reference bottom panels) */
+  body.classroom-page .side-card{width:auto;height:clamp(176px,27vh,224px);flex:none;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto 1fr;gap:8px;padding:10px}
+  body.classroom-page .side-card .tabs{grid-column:1/-1;margin:0}
+  body.classroom-page .side-card #tabParticipants,body.classroom-page .side-card #tabChat{display:flex!important;flex-direction:column;min-height:0;overflow:hidden}
+  body.classroom-page .side-card #participants{overflow-y:auto;min-height:0}
+  body.classroom-page .side-card .chat-box{flex:1;min-height:0;max-height:none}
+  body.classroom-page .side-card .chat-send{margin-top:6px}
+  body.classroom-page .side-card .tab-btn{pointer-events:none}
+}
+@media(max-width:460px){
+  body.classroom-page .tbtn{width:44px;height:44px}
+  body.classroom-page .session-timer{display:none}
+  body.classroom-page .board-toolbar .wbtn{width:42px;height:42px;min-width:42px}
+}

@@ -38,6 +38,7 @@ mimetypes.add_type("font/ttf", ".ttf")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from portal.db import (  # noqa: E402
     DB, ROLE_LABELS, verify_password, verify_serial_proof, now_iso, today_str,
+    tehran_now, fa_date_str, fa_datetime_str,
 )
 from portal.excel_import import parse_spreadsheet, rows_to_dicts  # noqa: E402
 from portal.galene_sync import (  # noqa: E402
@@ -233,14 +234,55 @@ def stroke_rows(db, class_id, since_seq=None):
 
 
 def whiteboard_state(db, class_id):
-    """(background_version, stroke_gen, max_seq) for delta synchronisation."""
+    """(background_version, stroke_gen, max_seq, view_version) for sync."""
     wb = db.conn.execute(
-        "SELECT background_version, stroke_gen FROM whiteboards WHERE class_id=?",
+        "SELECT background_version, stroke_gen, view_version FROM whiteboards WHERE class_id=?",
         (class_id,)).fetchone()
     row = db.conn.execute(
         "SELECT COALESCE(MAX(seq),0) m FROM whiteboard_strokes WHERE class_id=?",
         (class_id,)).fetchone()
-    return (wb["background_version"] or 0, wb["stroke_gen"] or 0, row["m"] or 0) if wb else (0, 0, 0)
+    if not wb:
+        return (0, 0, 0, 0)
+    vv = int(wb["view_version"] or 0) if "view_version" in wb.keys() else 0
+    return (wb["background_version"] or 0, wb["stroke_gen"] or 0, row["m"] or 0, vv)
+
+
+def whiteboard_view(wb):
+    """Teacher's shared board view {s, txr, tyr, page, ts} or None."""
+    if wb is None or "view_json" not in wb.keys():
+        return None
+    try:
+        v = json.loads(wb["view_json"] or "{}")
+    except Exception:
+        return None
+    return v if isinstance(v, dict) and v else None
+
+
+def purge_expired_books(db):
+    """Delete in-class teacher uploads older than 14 days (file + row)
+    and clear any whiteboard still pointing at them. Bank books
+    (expires_at='') are permanent. Returns the number removed."""
+    now = _now().isoformat(timespec="seconds")
+    rows = db.conn.execute(
+        "SELECT id, stored_name FROM books WHERE expires_at!='' AND expires_at<?",
+        (now,)).fetchall()
+    removed = 0
+    for b in rows:
+        if b["stored_name"]:
+            try:
+                os.remove(os.path.join(UPLOADS_DIR, b["stored_name"]))
+            except OSError:
+                pass
+        db.execute(
+            "UPDATE whiteboards SET background_book_id=NULL, "
+            "background_version=background_version+1, bg_page=1, view_json='', "
+            "view_version=view_version+1 WHERE background_book_id=?", (b["id"],))
+        db.execute("DELETE FROM books WHERE id=?", (b["id"],))
+        removed += 1
+    if removed:
+        db.log_event("info", "books",
+                     f"{removed} فایل کلاسی منقضی (نگه‌داری ۱۴ روزه) به‌صورت خودکار حذف شد")
+    return removed
 
 
 def _svg_icon(name, size=19):
@@ -262,14 +304,15 @@ def _svg_icon(name, size=19):
             % (size, size, paths.get(name, "")))
 
 
-def book_background_html(db, book) -> str:
+def book_background_html(db, book, page: int = 1) -> str:
     if book is None:
-        return '<div style="display:flex;align-items:center;justify-content:center;height:100%;' \
-               'color:#a8bdd8;padding:30px;text-align:center">تخته سفید خالی<br>' \
-               'دبیر می‌تواند یک کتاب/فایل از بانک کتاب روی تخته قرار دهد.</div>'
+        # v12: no centre-board placeholder text (it blocked the writing
+        # surface); an empty dotted canvas from .board-empty is enough.
+        return '<div class="board-empty"></div>'
     url = f"/files/books/{book['id']}"
     if book["kind"] == "pdf":
-        return f'<iframe src="{url}" title="{esc(book["title"])}"></iframe>'
+        return (f'<iframe src="{url}#page={max(1, int(page or 1))}&view=Fit" '
+                f'title="{esc(book["title"])}"></iframe>')
     if book["kind"] == "image":
         return f'<img src="{url}" alt="{esc(book["title"])}">'
     if book["kind"] == "video":
@@ -505,7 +548,7 @@ def _bridge_lesson(db, cls, date_str) -> dict:
             if a["first_seen"]:
                 firsts.append(a["first_seen"])
         seconds[ident] = secs
-    now_ts = int(datetime.now().astimezone().timestamp())
+    now_ts = int(_now().timestamp())
     started = now_ts
     if firsts:
         try:
@@ -592,6 +635,12 @@ FA_WEEKDAYS = {5: "شنبه", 6: "یکشنبه", 0: "دوشنبه", 1: "سه‌�
                2: "چهارشنبه", 3: "پنج‌شنبه", 4: "جمعه"}
 
 
+def _now():
+    """Platform time is Asia/Tehran: bells/schedules are Tehran wall times
+    and every displayed date is Jalali. (v12)"""
+    return tehran_now()
+
+
 def _parse_bells(raw):
     """sync_bells JSON -> [(period, 'HH:MM', 'HH:MM')] sorted by period.
     The site plugin sends {period: {start, end}} (periods 1-4)."""
@@ -619,19 +668,44 @@ def _parse_bells(raw):
     return sorted(out)
 
 
+def _normalize_schedule_rows(rows):
+    """Renumber a day's periods when synced data repeats/misses values
+    (e.g. every entry arrives with period 1, so the join picker showed
+    'زنگ اول' N times): entries keep their stored order and become 1..n
+    for that day. Exact duplicates (day+period+subject) are dropped."""
+    out, seen, by_day = [], set(), {}
+    for r in rows or []:
+        if not isinstance(r, dict):
+            continue
+        key = (str(r.get("day") or ""), int(r.get("period") or 0),
+               str(r.get("subject") or ""))
+        if key in seen:
+            continue
+        seen.add(key)
+        item = dict(r)
+        by_day.setdefault(str(r.get("day") or ""), []).append(item)
+        out.append(item)
+    for day_rows in by_day.values():
+        periods = [int(r.get("period") or 0) for r in day_rows]
+        if len(set(periods)) != len(periods) or any(q <= 0 for q in periods):
+            for i, r in enumerate(day_rows, 1):
+                r["period"] = i
+    return out
+
+
 def _class_schedules(cls):
     try:
         rows = json.loads((cls["schedules"] if "schedules" in cls.keys() else "") or "[]")
-        return rows if isinstance(rows, list) else []
     except Exception:
         return []
+    return _normalize_schedule_rows(rows if isinstance(rows, list) else [])
 
 
 def current_lesson(db, cls, now=None):
     """Today's lesson for a class from the synced weekly schedule + bells.
     Returns {period, subject, teacher_name, start, end, state} with state
     'now' | 'next' | 'done' | 'today', or None when nothing is scheduled."""
-    now = now or datetime.now().astimezone()
+    now = now or _now()
     day = FA_WEEKDAYS.get(now.weekday(), "")
     rows = [r for r in _class_schedules(cls) if str(r.get("day") or "") == day]
     bells = {per: (s, e) for per, s, e in _parse_bells(db.get_settings().get("sync_bells", ""))}
@@ -677,7 +751,7 @@ def current_lesson(db, cls, now=None):
 def class_is_live(cls, now=None) -> bool:
     if cls is None or not cls["live_ends_at"]:
         return False
-    now = now or datetime.now().astimezone()
+    now = now or _now()
     try:
         return datetime.fromisoformat(cls["live_ends_at"]) > now
     except Exception:
@@ -689,7 +763,7 @@ def refresh_class_live(db, cls):
     for more than 5 minutes; returns the (possibly fresh) class row."""
     if cls is None or not class_is_live(cls):
         return cls
-    now = datetime.now().astimezone()
+    now = _now()
     starter = cls["live_by"] or cls["teacher_id"]
     if not starter:
         return cls
@@ -717,7 +791,7 @@ def refresh_class_live(db, cls):
 def activate_class(db, cls, user, period=None, now=None):
     """Start (or switch) the live period chosen by the teacher: students
     may join until that bell ends (or a bounded 2h window if unknown)."""
-    now = now or datetime.now().astimezone()
+    now = now or _now()
     try:
         period = int(period or 0)
     except Exception:
@@ -790,6 +864,10 @@ def layout(db, user, title, content, settings=None, extra_head=""):
                   'stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>')
         _modal_links = "".join(
             f'<a href="{u}">{portal_icon(u)}<span>{esc(t)}</span></a>' for u, t in links)
+        clock = '<span class="platform-clock" id="platformClock" title="ساعت ایران (تهران)"></span>'
+        clock_script = ("<script>(function(){var ck=document.getElementById('platformClock');"
+                        "if(!ck)return;function tick(){try{ck.textContent=new Intl.DateTimeFormat('fa-IR',{timeZone:'Asia/Tehran',weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(new Date());}catch(err){}}"
+                        "tick();setInterval(tick,1000);})();</script>")
         nav_modal = (f'<div class="nav-modal-backdrop" id="navModal" hidden>'
                      f'<div class="nav-modal" role="dialog" aria-modal="true" aria-label="منوی اصلی">'
                      f'<div class="nav-modal-head"><span>منوی اصلی</span>'
@@ -804,12 +882,14 @@ def layout(db, user, title, content, settings=None, extra_head=""):
         bottomnav = ""
         burger = ""
         nav_modal = ""
+        clock = ""
+        clock_script = ""
     return f"""<!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)} | {school}</title>
-<link rel="stylesheet" href="/static/style.css?v=11">
+<link rel="stylesheet" href="/static/style.css?v=12">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
 <style>:root{{--primary:{esc(primary)};--accent:{esc(accent)}}}</style>
 {extra_head}
@@ -817,11 +897,11 @@ def layout(db, user, title, content, settings=None, extra_head=""):
 <body>
 <header class="topbar">
   <a class="logo" href="/"><span class="logo-badge">{logo}</span><span>{school}</span></a>
-  {topnav}<nav>{nav}</nav>{burger}
+  {topnav}<nav>{nav}</nav>{clock}{burger}
 </header>
 <div class="layout">{sidebar}<main class="main">{content}</main></div>
 {bottomnav}
-{nav_modal}
+{nav_modal}{clock_script}
 <footer>طراحی و توسعه : سید مهدی بیات</footer>
 <script>
 (function(){{var m=document.getElementById('navModal');
@@ -1213,7 +1293,7 @@ def class_detail_page(db, user, cls, query):
     cls = refresh_class_live(db, cls)
     live_now = class_is_live(cls)
     bells_map = {per: (s, e) for per, s, e in _parse_bells(db.get_settings().get("sync_bells", ""))}
-    today_name = FA_WEEKDAYS.get(datetime.now().astimezone().weekday(), "")
+    today_name = FA_WEEKDAYS.get(_now().weekday(), "")
     today_rows = [r for r in _class_schedules(cls) if str(r.get("day") or "") == today_name]
     today_rows.sort(key=lambda r: int(r.get("period") or 0))
     lesson_now = current_lesson(db, cls)
@@ -1298,8 +1378,26 @@ def classroom_page(db, user, cls):
     wb = db.conn.execute("SELECT * FROM whiteboards WHERE class_id=?", (cls["id"],)).fetchone()
     bg_book = db.conn.execute("SELECT * FROM books WHERE id=?", (wb["background_book_id"],)).fetchone() if wb and wb["background_book_id"] else None
     can_draw = can_manage_class(user, cls) or (s.get("allow_student_draw") == "1" and user["role"] == "student")
+    _live_per = int(cls["live_period"] or 0) if "live_period" in cls.keys() else 0
+    _cls_subject = (cls["subject"] or "") if "subject" in cls.keys() else ""
+
+    def _book_matches_period(b):
+        # v12: every period/subject has its own books. This class's own
+        # uploads always match; bank books match when their period is
+        # unset (0 = all periods) or equals the live period, and their
+        # subject is unset or equals the class subject.
+        if b["class_id"] == cls["id"]:
+            return True
+        bp = int(b["period"] or 0) if "period" in b.keys() else 0
+        if bp and _live_per and bp != _live_per:
+            return False
+        bs = (b["subject"] or "") if "subject" in b.keys() else ""
+        if bs and _cls_subject and bs != _cls_subject:
+            return False
+        return True
+
     books = [b for b in db.conn.execute("SELECT * FROM books ORDER BY title").fetchall()
-             if book_visible_to(b, user, db)]
+             if book_visible_to(b, user, db) and _book_matches_period(b)]
     book_opts = '<option value="">— تخته خالی —</option>' + "".join(
         f'<option value="{b["id"]}"{" selected" if bg_book and bg_book["id"]==b["id"] else ""}>{esc(b["title"])} ({esc(b["kind"])})</option>' for b in books)
     board_tools = ""
@@ -1331,6 +1429,12 @@ def classroom_page(db, user, cls):
               <button class="wbtn" id="wbZoomIn" type="button" title="بزرگ‌نمایی" aria-label="بزرگ‌نمایی">{_svg_icon('plus', 18)}</button>
               <button class="wbtn" id="wbZoomReset" type="button" title="بازنشانی نما" aria-label="بازنشانی نما">{_svg_icon('frame', 18)}</button>
               <span class="wsep"></span>
+              <span class="wb-page-group" id="wbPageGroup"{"" if (bg_book and bg_book["kind"] == "pdf") else " hidden"}>
+                <button class="wbtn" id="wbPagePrev" type="button" title="صفحه قبل" aria-label="صفحه قبل">‹</button>
+                <span class="zoom-label" id="wbPageLabel">{int(wb["bg_page"] or 1) if "bg_page" in wb.keys() else 1}</span>
+                <button class="wbtn" id="wbPageNext" type="button" title="صفحه بعد" aria-label="صفحه بعد">›</button>
+              </span>
+              <span class="wsep"></span>
               <button class="wbtn danger" id="clearBoard" type="button" title="پاک کردن همه نوشته‌ها" aria-label="پاک کردن همه">{_svg_icon('trash', 18)}</button>
             </div>"""
         board_tools = f"""
@@ -1338,9 +1442,9 @@ def classroom_page(db, user, cls):
           <p class="muted">با قلم روی فایل بنویسید؛ پاک‌کن، اشاره‌گر لیزری و بزرگ‌نمایی در نوار ابزار شناور تخته است.
           روی موبایل با دو انگشت می‌توانید بزرگ‌نمایی کنید.</p>
           {book_row}
-          <div class="board-wrap" id="boardWrap" data-class-id="{cls['id']}" data-can-draw="{1 if can_draw else 0}">
+          <div class="board-wrap" id="boardWrap" data-class-id="{cls['id']}" data-can-draw="{1 if can_draw else 0}" data-can-manage="{1 if can_manage_class(user, cls) else 0}">
             <div class="board-inner" id="boardInner">
-              <div class="board-bg" id="boardBg">{book_background_html(db, bg_book)}</div>
+              <div class="board-bg" id="boardBg">{book_background_html(db, bg_book, int(wb["bg_page"] or 1) if wb and "bg_page" in wb.keys() else 1)}</div>
               <canvas id="boardCanvas" style="pointer-events:{'auto' if can_draw else 'none'}"></canvas>
               <div class="wb-laser" id="wbLaser" hidden></div>
             </div>
@@ -1349,6 +1453,16 @@ def classroom_page(db, user, cls):
         </div>"""
     slug = galene_slug_for(cls)
     leave_href = f"/classes/{cls['id']}" if can_manage_class(user, cls) else "/dashboard"
+    _class_links = [("/dashboard", "داشبورد"), (f"/classes/{cls['id']}", "صفحه کلاس"),
+                    ("/books", "بانک کتاب"), ("/recordings", "ضبط و رندر"),
+                    ("/profile", "حساب من"), ("/logout", "خروج")]
+    class_nav_modal = ('<div class="nav-modal-backdrop" id="navModal" hidden>'
+                       '<div class="nav-modal" role="dialog" aria-modal="true" aria-label="منوی اصلی">'
+                       '<div class="nav-modal-head"><span>منوی اصلی</span>'
+                       '<button class="nav-modal-close" id="navModalClose" type="button" aria-label="بستن">×</button></div>'
+                       '<nav class="nav-modal-links">' + "".join(
+                           f'<a href="{u}">{portal_icon(u)}<span>{esc(t)}</span></a>'
+                           for u, t in _class_links) + '</nav></div></div>')
     record_btn = ('<button class="tbtn" id="btnRecord" type="button" hidden title="شروع ضبط" aria-label="ضبط کلاس">شروع ضبط</button>'
                   if user["role"] in ("admin", "teacher") else "")
     extra = (f'<meta name="class-id" content="{cls["id"]}">'
@@ -1368,7 +1482,7 @@ def classroom_page(db, user, cls):
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="10">
 <title>{esc(cls["title"])} | در انتظار شروع کلاس</title>
-<link rel="stylesheet" href="/static/style.css?v=11">
+<link rel="stylesheet" href="/static/style.css?v=12">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1382,7 +1496,7 @@ def classroom_page(db, user, cls):
 </body></html>"""
     if can_manage_class(user, cls) and not live_now:
         _bells_map = {per: (s_, e_) for per, s_, e_ in _parse_bells(s.get("sync_bells", ""))}
-        _today_name = FA_WEEKDAYS.get(datetime.now().astimezone().weekday(), "")
+        _today_name = FA_WEEKDAYS.get(_now().weekday(), "")
         _entries = [r for r in _class_schedules(cls) if str(r.get("day") or "") == _today_name]
         _entries.sort(key=lambda r: int(r.get("period") or 0))
         _sel_per = int(lesson_now.get("period") or 0) if lesson_now else 0
@@ -1414,7 +1528,7 @@ def classroom_page(db, user, cls):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>انتخاب زنگ | {esc(cls["title"])}</title>
-<link rel="stylesheet" href="/static/style.css?v=11">
+<link rel="stylesheet" href="/static/style.css?v=12">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1442,7 +1556,7 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
     period_select = ""
     if can_manage_class(user, cls):
         _bells_map = {per: (s_, e_) for per, s_, e_ in _parse_bells(s.get("sync_bells", ""))}
-        _today_name = FA_WEEKDAYS.get(datetime.now().astimezone().weekday(), "")
+        _today_name = FA_WEEKDAYS.get(_now().weekday(), "")
         _entries = [r for r in _class_schedules(cls) if str(r.get("day") or "") == _today_name]
         _entries.sort(key=lambda r: int(r.get("period") or 0))
         _sel_per = int(cls["live_period"] or 0) if "live_period" in cls.keys() else 0
@@ -1488,15 +1602,18 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
             actions = period_select + ('<span class="live-badge">کلاس فعال است</span>' if live_now else '')
         lesson_bar = f'<div class="lesson-bar" id="lessonBar">{chip}{actions}</div>'
     body = f"""
+    {class_nav_modal}
     <div class="classroom-shell">
       <div class="classroom-main">
         <div class="card live-card">
           {lesson_bar}
           <div class="stage-head">
+            <button class="nav-burger stage-burger" id="stageBurger" type="button" aria-label="منوی اصلی" aria-haspopup="dialog"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
             <span class="status-pill wait"><span class="status-dot"></span><span id="liveStatus">در حال اتصال به کلاس…</span></span>
             <span class="presence-pill" id="presencePill" hidden>{users_svg}<span id="presencePillText"></span></span>
             <span class="stage-title">{esc(cls["title"])}</span>
             <span class="session-timer" id="sessionTimer" hidden>00:00</span>
+            <span class="platform-clock stage-clock" id="platformClock" title="ساعت ایران (تهران)"></span>
           <div class="toolbar" id="liveControls">
             <button class="tbtn" id="btnCamera" type="button" disabled title="دوربین" aria-label="دوربین">دوربین</button>
             <button class="tbtn" id="btnMic" type="button" disabled title="میکروفون" aria-label="میکروفون">میکروفون</button>
@@ -1549,14 +1666,14 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
       </div>
     </div>"""
     scripts = ('<script src="/static/galene-protocol.js?v=1"></script>'
-               '<script src="/static/classroom.js?v=14" defer></script>'
-               '<script src="/static/app.js?v=5" defer></script>')
+               '<script src="/static/classroom.js?v=15" defer></script>'
+               '<script src="/static/app.js?v=6" defer></script>')
     return f"""<!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(cls["title"])} | کلاس زنده — {esc(s.get("school_name") or "مدرسه")}</title>
-<link rel="stylesheet" href="/static/style.css?v=11">
+<link rel="stylesheet" href="/static/style.css?v=12">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 {extra}
@@ -1570,10 +1687,21 @@ def books_page(db, user, query):
         "SELECT b.*, c.title class_title FROM books b LEFT JOIN classes c ON c.id=b.class_id ORDER BY b.created_at DESC"
     ).fetchall()
     visible = [b for b in all_books if book_visible_to(b, user, db)]
-    rows = "".join(
-        f'<tr><td><a href="/files/books/{b["id"]}">{esc(b["title"])}</a></td><td>{esc(b["subject"])}</td>'
-        f'<td>{esc(b["grade"])}</td><td>{esc(b["author"])}</td><td><span class="badge">{esc(b["kind"])}</span></td>'
-        f'<td>{esc(b["class_title"] or "بانک عمومی")}</td></tr>' for b in visible)
+    _rows = []
+    for b in visible:
+        _per = int(b["period"] or 0) if "period" in b.keys() else 0
+        _exp_note = ""
+        if "expires_at" in b.keys() and b["expires_at"]:
+            _exp_note = (f' <span class="muted">(حذف خودکار در {esc(fa_date_str(b["expires_at"]))}'
+                         f' — نگه‌داری ۱۴ روزه)</span>')
+        _rows.append(
+            f'<tr><td><a href="/files/books/{b["id"]}">{esc(b["title"])}</a>{_exp_note}</td>'
+            f'<td>{esc(b["subject"])}</td><td>{esc(b["grade"])}</td><td>{esc(b["author"])}</td>'
+            f'<td><span class="badge">{esc(b["kind"])}</span></td>'
+            f'<td>{("زنگ " + str(_per)) if _per else "همه زنگ‌ها"}</td>'
+            f'<td>{esc(fa_date_str(b["created_at"]))}</td>'
+            f'<td>{esc(b["class_title"] or "بانک عمومی")}</td></tr>')
+    rows = "".join(_rows)
     upload_form = ""
     if user["role"] in ("admin", "teacher"):
         class_opts = '<option value="">— بانک عمومی (همه کلاس‌ها) —</option>' + "".join(
@@ -1586,6 +1714,7 @@ def books_page(db, user, query):
             <div><label>فایل (PDF، عکس، فیلم)</label><input type="file" name="book_file" accept=".pdf,.mp4,.webm,.mov,.mkv,.jpg,.jpeg,.png,.webp,.gif" required></div>
             <div><label>درس</label><input name="subject"></div>
             <div><label>پایه</label><input name="grade"></div>
+            <div><label>زنگ (۰ = همه زنگ‌ها)</label><select name="period"><option value="0">همه زنگ‌ها</option><option value="1">زنگ ۱</option><option value="2">زنگ ۲</option><option value="3">زنگ ۳</option><option value="4">زنگ ۴</option><option value="5">زنگ ۵</option><option value="6">زنگ ۶</option></select></div>
             <div><label>پدیدآورنده</label><input name="author"></div>
             <div><label>اختصاص به کلاس</label><select name="class_id">{class_opts}</select></div>
           </div>
@@ -1593,8 +1722,8 @@ def books_page(db, user, query):
           <p><button class="btn">آپلود در بانک کتاب</button></p>
         </form>"""
     content = f"""<h1>بانک کتاب و منابع تدریس</h1>{flash(query)}{upload_form}
-    <div class="card"><table><tr><th>عنوان</th><th>درس</th><th>پایه</th><th>پدیدآورنده</th><th>نوع</th><th>کلاس</th></tr>
-    {rows or '<tr><td colspan="6" class="muted">هنوز کتابی ثبت نشده است.</td></tr>'}</table></div>
+    <div class="card"><table><tr><th>عنوان</th><th>درس</th><th>پایه</th><th>پدیدآورنده</th><th>نوع</th><th>زنگ</th><th>تاریخ افزودن</th><th>کلاس</th></tr>
+    {rows or '<tr><td colspan="8" class="muted">هنوز کتابی ثبت نشده است.</td></tr>'}</table></div>
     <p class="muted">از صفحه کلاس زنده می‌توانید هر کتابی را روی تخته تعاملی قرار دهید تا دانش‌آموزان همان صفحه را ببینند و دبیر روی آن تدریس کند.</p>"""
     return layout(db, user, "بانک کتاب", content)
 
@@ -1746,7 +1875,7 @@ def recordings_page(db, user, query):
         remaining = ""
         if r["status"] == "scheduled":
             sched = r["scheduled_at"] or ""
-            remaining = f'<br><span class="muted">رندر از: {esc(sched[11:16])} ({esc(sched[:10])})</span>'
+            remaining = f'<br><span class="muted">رندر از: {esc(fa_datetime_str(sched))}</span>'
         out = ""
         if r["status"] == "done" and r["output_path"]:
             out = f'<a href="/recording-output/{r["id"]}">{esc(os.path.basename(r["output_path"]))}</a>'
@@ -2006,7 +2135,7 @@ def logs_page(db, user, query):
         return f'<option value="{v}"{" selected" if level == v else ""}>{label}</option>'
     rows_html = "".join(
         f'<tr><td dir="ltr">{r["id"]}</td><td><span class="badge {"off" if r["level"] == "error" else "wait" if r["level"] == "warning" else "on"}">{esc(r["level"])}</span></td>'
-        f'<td>{esc(r["source"])}</td><td>{esc(r["message"])}</td><td dir="ltr">{esc(r["created_at"])}</td></tr>'
+        f'<td>{esc(r["source"])}</td><td>{esc(r["message"])}</td><td>{esc(fa_datetime_str(r["created_at"]))}</td></tr>'
         for r in rows) or '<tr><td colspan="5" class="muted">رکوردی پیدا نشد.</td></tr>'
     content = f"""
     <h1>لاگ‌های سیستم</h1>{flash(query)}
@@ -2875,7 +3004,7 @@ class Handler(BaseHTTPRequestHandler):
                     everyone.append(t)
             att = {r["user_id"]: r for r in db.conn.execute(
                 "SELECT * FROM attendance WHERE class_id=? AND date=?", (cls["id"], today_str())).fetchall()}
-            cutoff = (datetime.now().astimezone().timestamp() - 90)
+            cutoff = (_now().timestamp() - 90)
             out_members = []
             for member in everyone:
                 a = att.get(member["id"])
@@ -2964,7 +3093,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"error": "forbidden"}, 403)
             ensure_whiteboard(db, cls["id"])
             wb = db.conn.execute("SELECT * FROM whiteboards WHERE class_id=?", (cls["id"],)).fetchone()
-            bg_version, stroke_gen, max_seq = whiteboard_state(db, cls["id"])
+            bg_version, stroke_gen, max_seq, view_version = whiteboard_state(db, cls["id"])
+            view = whiteboard_view(wb)
 
             # Delta protocol (classroom.js): no params = full snapshot;
             # with since_seq/bg_version/stroke_gen the server returns only
@@ -2975,29 +3105,42 @@ class Handler(BaseHTTPRequestHandler):
                     since_seq = int(since_raw)
                     client_bg = int(query.get("bg_version", [-1])[0])
                     client_gen = int(query.get("stroke_gen", [-1])[0])
+                    client_vv = int(query.get("view_version", [view_version])[0])
                 except (TypeError, ValueError):
-                    since_seq, client_bg, client_gen = None, -1, -1
+                    since_seq, client_bg, client_gen, client_vv = None, -1, -1, view_version
                 if since_seq is not None and client_bg == bg_version and client_gen == stroke_gen:
                     if since_seq >= max_seq:
+                        if client_vv != view_version:
+                            # Only the teacher's view (zoom/pan/page) moved.
+                            return self.send_json({
+                                "changed": True, "full": False, "strokes": [],
+                                "last_seq": max_seq, "bg_version": bg_version,
+                                "stroke_gen": stroke_gen, "view": view,
+                                "view_version": view_version,
+                            })
                         return self.send_json({
                             "changed": False, "last_seq": max_seq,
                             "bg_version": bg_version, "stroke_gen": stroke_gen,
+                            "view": view, "view_version": view_version,
                         })
                     new_strokes = stroke_rows(db, cls["id"], since_seq=since_seq)
                     return self.send_json({
                         "changed": True, "full": False, "strokes": new_strokes,
                         "last_seq": max_seq, "bg_version": bg_version,
-                        "stroke_gen": stroke_gen,
+                        "stroke_gen": stroke_gen, "view": view,
+                        "view_version": view_version,
                     })
 
             book = db.conn.execute("SELECT * FROM books WHERE id=?", (wb["background_book_id"],)).fetchone() if wb["background_book_id"] else None
+            _bg_page = int(wb["bg_page"] or 1) if "bg_page" in wb.keys() else 1
             strokes = stroke_rows(db, cls["id"])
             return self.send_json({
                 "changed": True, "full": True, "strokes": strokes,
                 "last_seq": max_seq, "bg_version": bg_version,
                 "stroke_gen": stroke_gen,
                 "background_book_id": wb["background_book_id"],
-                "background_html": book_background_html(db, book),
+                "background_html": book_background_html(db, book, _bg_page),
+                "view": view, "view_version": view_version, "bg_page": _bg_page,
                 "version": f"{bg_version}:{stroke_gen}:{max_seq}",
             })
 
@@ -3426,12 +3569,21 @@ class Handler(BaseHTTPRequestHandler):
             with open(os.path.join(UPLOADS_DIR, stored), "wb") as fh:
                 fh.write(f["data"])
             class_id = fields.get("class_id") or None
+            try:
+                _period = max(0, min(12, int(fields.get("period") or 0)))
+            except (TypeError, ValueError):
+                _period = 0
+            # Bank books (no class) are permanent; files bound to a class
+            # are kept 14 days then auto-deleted from disk and class.
+            _exp = ((_now() + timedelta(days=14)).isoformat(timespec="seconds")
+                    if class_id else "")
             db.execute(
-                "INSERT INTO books(title,subject,grade,author,description,kind,original_name,stored_name,size,class_id,uploaded_by,created_at,tenant_id) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO books(title,subject,grade,author,description,kind,original_name,stored_name,size,class_id,uploaded_by,created_at,tenant_id,period,expires_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (fields.get("title") or f["filename"], fields.get("subject", ""), fields.get("grade", ""),
                  fields.get("author", ""), fields.get("description", ""), kind, f["filename"],
-                 stored, len(f["data"]), int(class_id) if class_id else None, user["id"], now_iso(), tenant_of(user)))
+                 stored, len(f["data"]), int(class_id) if class_id else None, user["id"], now_iso(), tenant_of(user),
+                 _period, _exp))
             return self.redirect("/books?msg=" + urllib.parse.quote("کتاب به بانک کتاب افزوده شد"))
 
         if path == "/recordings/queue":
@@ -3785,17 +3937,57 @@ class Handler(BaseHTTPRequestHandler):
             stored = f"{secrets.token_hex(12)}{ext}"
             with open(os.path.join(UPLOADS_DIR, stored), "wb") as fh:
                 fh.write(f["data"])
+            _per = int(cls["live_period"] or 0) if "live_period" in cls.keys() else 0
+            _exp = (_now() + timedelta(days=14)).isoformat(timespec="seconds")
             cur = db.execute(
-                "INSERT INTO books(title,subject,grade,author,description,kind,original_name,stored_name,size,class_id,uploaded_by,created_at,tenant_id) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO books(title,subject,grade,author,description,kind,original_name,stored_name,size,class_id,uploaded_by,created_at,tenant_id,period,expires_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (f["filename"], cls["subject"], cls["grade"], "", "", kind, f["filename"],
-                 stored, len(f["data"]), cls["id"], user["id"], now_iso(), tenant_of(cls)))
+                 stored, len(f["data"]), cls["id"], user["id"], now_iso(), tenant_of(cls),
+                 _per, _exp))
             book_id = cur.lastrowid
             ensure_whiteboard(db, cls["id"])
-            db.execute("UPDATE whiteboards SET background_book_id=?, background_version=background_version+1, "
+            db.execute("UPDATE whiteboards SET background_book_id=?, background_version=background_version+1, bg_page=1, view_json='', view_version=view_version+1, "
                        "updated_at=?, updated_by=? WHERE class_id=?",
                        (book_id, now_iso(), user["id"], cls["id"]))
             return self.send_json({"ok": True, "book_id": book_id, "title": f["filename"], "kind": kind})
+
+        m = re.match(r"^/api/classes/(\d+)/whiteboard/view$", path)
+        if m:
+            # v12: the teacher's zoom/pan/PDF-page is shared so students
+            # see exactly what the teacher sees on the board.
+            cls = get_class(db, int(m.group(1)))
+            if not can_manage_class(user, cls):
+                return self.send_json({"error": "forbidden"}, 403)
+            try:
+                payload = json.loads(self.read_body().decode("utf-8") or "{}")
+            except Exception:
+                payload = {}
+
+            def _f(key, lo, hi, default):
+                try:
+                    v = float(payload.get(key))
+                except (TypeError, ValueError):
+                    return default
+                return max(lo, min(hi, v))
+
+            view = {
+                "s": _f("s", 0.5, 4.0, 1.0),
+                "txr": _f("txr", -3.0, 3.0, 0.0),
+                "tyr": _f("tyr", -3.0, 3.0, 0.0),
+                "page": max(1, min(10000, int(payload.get("page") or 1))),
+                "ts": int(time.time()),
+            }
+            ensure_whiteboard(db, cls["id"])
+            db.execute(
+                "UPDATE whiteboards SET view_json=?, view_version=view_version+1, "
+                "bg_page=?, updated_at=?, updated_by=? WHERE class_id=?",
+                (json.dumps(view), view["page"], now_iso(), user["id"], cls["id"]))
+            _vv = db.conn.execute(
+                "SELECT view_version FROM whiteboards WHERE class_id=?",
+                (cls["id"],)).fetchone()
+            return self.send_json({"ok": True, "view": view,
+                                   "view_version": int(_vv["view_version"] or 0) if _vv else 0})
 
         m = re.match(r"^/api/classes/(\d+)/whiteboard/background$", path)
         if m:
@@ -3812,11 +4004,11 @@ class Handler(BaseHTTPRequestHandler):
                 book = db.conn.execute("SELECT * FROM books WHERE id=?", (int(book_id),)).fetchone()
                 if not book or not book_visible_to(book, user, db):
                     return self.send_json({"error": "book not found"}, 404)
-                db.execute("UPDATE whiteboards SET background_book_id=?, background_version=background_version+1, "
+                db.execute("UPDATE whiteboards SET background_book_id=?, background_version=background_version+1, bg_page=1, view_json='', view_version=view_version+1, "
                            "updated_at=?, updated_by=? WHERE class_id=?",
                            (book["id"], now_iso(), user["id"], cls["id"]))
             else:
-                db.execute("UPDATE whiteboards SET background_book_id=NULL, background_version=background_version+1, "
+                db.execute("UPDATE whiteboards SET background_book_id=NULL, background_version=background_version+1, bg_page=1, view_json='', view_version=view_version+1, "
                            "updated_at=?, updated_by=? WHERE class_id=?",
                            (now_iso(), user["id"], cls["id"]))
             return self.send_json({"ok": True})
@@ -3858,6 +4050,20 @@ def main(argv=None):
     except Exception:
         traceback.print_exc()
     server = ThreadingHTTPServer((args.host, args.port), Handler)
+    try:
+        purge_expired_books(DB_INSTANCE)
+    except Exception:
+        traceback.print_exc()
+
+    def _book_expiry_loop():
+        while True:
+            time.sleep(3600)
+            try:
+                purge_expired_books(DB_INSTANCE)
+            except Exception:
+                traceback.print_exc()
+
+    threading.Thread(target=_book_expiry_loop, daemon=True).start()
     print(f"School portal listening on http://{args.host}:{args.port} (db={args.db})", flush=True)
     try:
         DB_INSTANCE.log_event("info", "server",

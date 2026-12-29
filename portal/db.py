@@ -14,7 +14,13 @@ import secrets
 import sqlite3
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+
+try:
+    from zoneinfo import ZoneInfo
+    TEHRAN_TZ = ZoneInfo("Asia/Tehran")
+except Exception:  # tzdata missing: Iran has no DST since 2022
+    TEHRAN_TZ = timezone(timedelta(hours=3, minutes=30), "Asia/Tehran")
 
 ROLE_LABELS = {"admin": "مدیر", "teacher": "دبیر", "student": "دانش‌آموز"}
 
@@ -314,12 +320,92 @@ CREATE TABLE IF NOT EXISTS homework_submissions (
 """
 
 
+def tehran_now() -> datetime:
+    """Current time in Asia/Tehran (the platform's official timezone)."""
+    return datetime.now(TEHRAN_TZ)
+
+
 def now_iso() -> str:
-    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+    return tehran_now().isoformat(timespec="seconds")
 
 
 def today_str() -> str:
-    return datetime.now().astimezone().strftime("%Y-%m-%d")
+    return tehran_now().strftime("%Y-%m-%d")
+
+
+# ---------------------------------------------------------------- Jalali
+
+_TO_FA_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
+
+
+def fa_digits(value) -> str:
+    return str(value).translate(_TO_FA_DIGITS)
+
+
+_JALALI_LEAPS = (1, 5, 9, 13, 17, 22, 26, 30)  # 33-year arithmetic cycle
+_JALALI_ANCHOR = None  # (gregorian date, jalali year of its 01-01)
+
+
+def _jalali_leap(jy: int) -> bool:
+    return (jy % 33) in _JALALI_LEAPS
+
+
+def gregorian_to_jalali(gy: int, gm: int, gd: int):
+    """Gregorian -> Jalali (year, month, day). Anchor: 2024-03-20 = 1403-01-01."""
+    from datetime import date as _date
+    delta = (_date(gy, gm, gd) - _date(2024, 3, 20)).days
+    jy = 1403
+    while True:
+        yl = 366 if _jalali_leap(jy) else 365
+        if delta >= yl:
+            delta -= yl; jy += 1
+        elif delta < 0:
+            jy -= 1
+            delta += 366 if _jalali_leap(jy) else 365
+        else:
+            break
+    for i, ml in enumerate((31, 31, 31, 31, 31, 31, 30, 30, 30, 30, 30)):
+        if delta < ml:
+            return jy, i + 1, delta + 1
+        delta -= ml
+    return jy, 12, delta + 1
+
+
+def jalali_str(dt: datetime) -> str:
+    """'۱۴۰۵/۱۰/۰۸' for a datetime (converted to Tehran first)."""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=TEHRAN_TZ)
+    dt = dt.astimezone(TEHRAN_TZ)
+    jy, jm, jd = gregorian_to_jalali(dt.year, dt.month, dt.day)
+    return fa_digits(f"{jy}/{jm:02d}/{jd:02d}")
+
+
+def _parse_iso_dt(iso_text: str):
+    try:
+        dt = datetime.fromisoformat(str(iso_text or "").replace("Z", "+00:00"))
+    except Exception:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=TEHRAN_TZ)
+    return dt.astimezone(TEHRAN_TZ)
+
+
+def fa_date_str(iso_text: str) -> str:
+    """Jalali date for a stored ISO timestamp ('' when unparseable)."""
+    dt = _parse_iso_dt(iso_text)
+    return jalali_str(dt) if dt else ""
+
+
+def fa_datetime_str(iso_text: str) -> str:
+    """'۱۴۰۵/۱۰/۰۸ · ۰۵:۳۲' (Tehran, Jalali) for a stored ISO timestamp."""
+    dt = _parse_iso_dt(iso_text)
+    if not dt:
+        return esc_fallback(iso_text)
+    return f"{jalali_str(dt)} · {fa_digits(dt.strftime('%H:%M'))}"
+
+
+def esc_fallback(iso_text: str) -> str:
+    return str(iso_text or "")[:16].replace("T", " ")
 
 
 def hash_password(password: str) -> str:
@@ -403,6 +489,7 @@ class DB:
         self._main_conn.executescript(SCHEMA)
         self._migrate_whiteboards()
         self._migrate_sync_columns()
+        self._migrate_v12_columns()
         self._apply_env_settings()
         self._migrate_galene_base_url()
         self._seed_defaults()
@@ -504,6 +591,29 @@ class DB:
         except Exception:
             pass
         self._main_conn.commit()
+
+
+    def _migrate_v12_columns(self):
+        """v12: per-period books with 14-day expiry for in-class uploads;
+        synced whiteboard view (zoom/pan/PDF page) shared with students."""
+        def cols(table):
+            return {r[1] for r in self._main_conn.execute(
+                f"PRAGMA table_info({table})").fetchall()}
+        b = cols("books")
+        if "period" not in b:
+            self._main_conn.execute(
+                "ALTER TABLE books ADD COLUMN period INTEGER NOT NULL DEFAULT 0")
+        if "expires_at" not in b:
+            self._main_conn.execute(
+                "ALTER TABLE books ADD COLUMN expires_at TEXT NOT NULL DEFAULT ''")
+        w = cols("whiteboards")
+        for col, ddl in (
+            ("view_json", "TEXT NOT NULL DEFAULT ''"),
+            ("view_version", "INTEGER NOT NULL DEFAULT 0"),
+            ("bg_page", "INTEGER NOT NULL DEFAULT 1"),
+        ):
+            if col not in w:
+                self._main_conn.execute(f"ALTER TABLE whiteboards ADD COLUMN {col} {ddl}")
 
     def _migrate_whiteboards(self):
         """Add delta-sync columns to older DBs; move blob strokes to rows."""

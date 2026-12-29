@@ -1671,7 +1671,7 @@ class PortalTest(unittest.TestCase):
             self.assertIn(token, css)
         status, _h, body = self.admin.request("GET", "/dashboard")
         self.assertEqual(status, 200)
-        self.assertIn(b"style.css?v=11", body)
+        self.assertIn(b"style.css?v=12", body)
         self.assertIn(b"stat-ic", body)
 
 
@@ -1683,8 +1683,8 @@ class PortalTest(unittest.TestCase):
         self.assertIn(b'id="navBurger"', body)
         self.assertIn(b'id="navModal"', body)
         self.assertIn(b'nav-modal-links', body)
-        self.assertIn(b"style.css?v=11", body)
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=11")
+        self.assertIn(b"style.css?v=12", body)
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=12")
         self.assertEqual(status, 200)
         self.assertIn(b".nav-modal-backdrop", css)
         self.assertIn(b".nav-burger{display:grid", css)
@@ -1692,12 +1692,12 @@ class PortalTest(unittest.TestCase):
     def test_no_video_mirroring(self):
         # Regression: .tile.local-tile video{transform:scaleX(-1)} mirrored
         # the teacher's own webcam AND screen-share preview.
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=11")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=12")
         self.assertEqual(status, 200)
         self.assertNotIn(b".tile.local-tile video{transform:scaleX(-1)}", css)
         self.assertIn(b".tile.tile-screen video{transform:none!important}", css)
         self.assertIn(b"videos are never mirrored", css)
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=14")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=15")
         self.assertEqual(status, 200)
         # the local-tile class (self preview marker) is camera-only now
         self.assertIn(b"if (kind === 'camera') entry.tile.classList.add('local-tile')", js)
@@ -1719,9 +1719,176 @@ class PortalTest(unittest.TestCase):
         self.assertLess(i_ctrl, i_grid)
         # board section exists after the video strip and the filmstrip CSS
         # keeps tiles compact while the board flexes to fill the stage
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=11")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=12")
         self.assertIn(b"body.classroom-page .board-wrap{flex:1 1 auto", css)
         self.assertIn(b"body.classroom-page .video-grid{flex:none;display:flex", css)
+
+
+    # ---- v12: board sync, period picker, expiry, Tehran/Jalali, design ----
+
+    def test_board_placeholder_text_removed(self):
+        html = app.book_background_html(self.db, None)
+        self.assertNotIn("تخته سفید خالی", html)
+        self.assertIn("board-empty", html)
+        cls = self.create_class()
+        status, _h, body = self.admin.request("GET", f"/api/classes/{cls['id']}/whiteboard")
+        self.assertEqual(status, 200)
+        self.assertNotIn("تخته سفید خالی".encode("utf-8"), body)
+
+    def test_period_picker_distinct_labels(self):
+        # Regression: synced schedules repeating period 1 made the join
+        # picker show the first period once per lesson of the day.
+        rows = app._normalize_schedule_rows([
+            {"day": "شنبه", "period": 1, "subject": "ریاضی"},
+            {"day": "شنبه", "period": 1, "subject": "علوم"},
+            {"day": "شنبه", "period": 1, "subject": "ادبیات"}])
+        self.assertEqual([r["period"] for r in rows], [1, 2, 3])
+        cls = self.create_class()
+        today = app.FA_WEEKDAYS.get(app._now().weekday(), "")
+        sched = json.dumps([
+            {"day": today, "period": 1, "subject": "ریاضی"},
+            {"day": today, "period": 1, "subject": "علوم"},
+            {"day": today, "period": 1, "subject": "ادبیات"}], ensure_ascii=False)
+        self.db.execute("UPDATE classes SET schedules=? WHERE id=?", (sched, cls["id"]))
+        status, _h, body = self.admin.request("GET", f"/classroom/{cls['id']}")
+        self.assertEqual(status, 200)
+        self.assertIn("زنگ 2".encode("utf-8"), body)
+        self.assertIn("زنگ 3".encode("utf-8"), body)
+
+    def test_jalali_and_tehran_clock(self):
+        from portal.db import gregorian_to_jalali, fa_datetime_str, tehran_now
+        self.assertEqual(gregorian_to_jalali(2024, 3, 20), (1403, 1, 1))
+        self.assertEqual(gregorian_to_jalali(2026, 12, 29), (1405, 10, 8))
+        self.assertEqual(fa_datetime_str("2026-03-21T10:30:00+03:30"),
+                         "۱۴۰۵/۰۱/۰۱ · ۱۰:۳۰")
+        self.assertEqual(tehran_now().utcoffset().total_seconds(), 3.5 * 3600)
+        status, _h, body = self.admin.request("GET", "/dashboard")
+        self.assertEqual(status, 200)
+        self.assertIn(b'id="platformClock"', body)
+        self.assertIn(b"Asia/Tehran", body)
+
+    def test_expired_class_books_purged_bank_books_kept(self):
+        cls = self.create_class()
+        os.makedirs(self.uploads, exist_ok=True)
+        expired_path = os.path.join(self.uploads, "expired.pdf")
+        bank_path = os.path.join(self.uploads, "bank.pdf")
+        for path in (expired_path, bank_path):
+            with open(path, "wb") as fh:
+                fh.write(b"%PDF-test")
+        exp_id = self.db.execute(
+            "INSERT INTO books(title,kind,stored_name,class_id,expires_at) VALUES(?,?,?,?,?)",
+            ("کهنه", "pdf", "expired.pdf", cls["id"], "2020-01-01T00:00:00+03:30")).lastrowid
+        bank_id = self.db.execute(
+            "INSERT INTO books(title,kind,stored_name,class_id,expires_at) VALUES(?,?,?,?,?)",
+            ("بانکی", "pdf", "bank.pdf", None, "")).lastrowid
+        app.ensure_whiteboard(self.db, cls["id"])
+        self.db.execute("UPDATE whiteboards SET background_book_id=? WHERE class_id=?",
+                        (exp_id, cls["id"]))
+        self.assertEqual(app.purge_expired_books(self.db), 1)
+        self.assertFalse(os.path.exists(expired_path))
+        self.assertTrue(os.path.exists(bank_path))
+        self.assertIsNone(self.db.conn.execute(
+            "SELECT 1 FROM books WHERE id=?", (exp_id,)).fetchone())
+        self.assertIsNotNone(self.db.conn.execute(
+            "SELECT 1 FROM books WHERE id=?", (bank_id,)).fetchone())
+        wb = self.db.conn.execute(
+            "SELECT background_book_id FROM whiteboards WHERE class_id=?",
+            (cls["id"],)).fetchone()
+        self.assertIsNone(wb["background_book_id"])
+
+    def test_classroom_upload_expires_in_14_days(self):
+        cls = self.create_class()
+        end = (datetime.now().astimezone() + timedelta(hours=1)).isoformat(timespec="seconds")
+        self.db.execute(
+            "UPDATE classes SET live_started_at=?, live_ends_at=?, live_period=2 WHERE id=?",
+            (datetime.now().astimezone().isoformat(timespec="seconds"), end, cls["id"]))
+        body, ctype = build_multipart({}, {"file": ("جزوه.pdf", b"%PDF-1.4 fake", "application/pdf")})
+        status, _h, resp = self.admin.request(
+            "POST", f"/api/classes/{cls['id']}/whiteboard/upload", body,
+            {"Content-Type": ctype})
+        self.assertEqual(status, 200)
+        data = json.loads(resp)
+        self.assertTrue(data.get("ok"), resp)
+        book = self.db.conn.execute(
+            "SELECT * FROM books WHERE id=?", (data["book_id"],)).fetchone()
+        self.assertEqual(int(book["period"]), 2)
+        self.assertTrue(book["expires_at"])
+        created = datetime.fromisoformat(book["created_at"])
+        expires = datetime.fromisoformat(book["expires_at"])
+        self.assertEqual((expires - created).days, 14)
+
+    def test_books_scoped_by_period_and_subject(self):
+        cls = self.create_class()  # subject ریاضی
+        for title, subj, per in [("کتاب زنگ۲ ریاضی", "ریاضی", 2),
+                                 ("کتاب علوم", "علوم", 1),
+                                 ("کتاب عمومی", "", 0)]:
+            self.db.execute(
+                "INSERT INTO books(title,subject,kind,period) VALUES(?,?,?,?)",
+                (title, subj, "pdf", per))
+        end = (datetime.now().astimezone() + timedelta(hours=1)).isoformat(timespec="seconds")
+        self.db.execute(
+            "UPDATE classes SET live_started_at=?, live_ends_at=?, live_period=1 WHERE id=?",
+            (datetime.now().astimezone().isoformat(timespec="seconds"), end, cls["id"]))
+        status, _h, body = self.admin.request("GET", f"/classroom/{cls['id']}")
+        self.assertEqual(status, 200)
+        self.assertIn("کتاب عمومی".encode("utf-8"), body)
+        self.assertNotIn("کتاب زنگ۲ ریاضی".encode("utf-8"), body)
+        self.assertNotIn("کتاب علوم".encode("utf-8"), body)
+
+    def test_board_view_sync_teacher_only(self):
+        cls = self.create_class()
+        payload = json.dumps({"s": 1.5, "txr": -0.2, "tyr": 0.1, "page": 3}).encode()
+        status, _h, body = self.admin.request(
+            "POST", f"/api/classes/{cls['id']}/whiteboard/view", payload,
+            {"Content-Type": "application/json"})
+        self.assertEqual(status, 200)
+        data = json.loads(body)
+        self.assertEqual(data["view"]["page"], 3)
+        self.assertIn("view_version", data)
+        status, _h, body = self.admin.request(
+            "GET", f"/api/classes/{cls['id']}/whiteboard")
+        self.assertEqual(status, 200)
+        data = json.loads(body)
+        self.assertEqual(data["view"]["page"], 3)
+        self.assertEqual(data["bg_page"], 3)
+        # delta poll with a stale view_version hands back the view at once
+        q = (f"?since_seq={data['last_seq']}&bg_version={data['bg_version']}"
+             f"&stroke_gen={data['stroke_gen']}&view_version=0")
+        status, _h, body = self.admin.request(
+            "GET", f"/api/classes/{cls['id']}/whiteboard" + q)
+        data2 = json.loads(body)
+        self.assertTrue(data2.get("changed"))
+        self.assertEqual(data2["view"]["page"], 3)
+        # students may not drive the shared view
+        student = Client(self.port)
+        student.login("student", "student123")
+        status, _h, _b = student.request(
+            "POST", f"/api/classes/{cls['id']}/whiteboard/view", payload,
+            {"Content-Type": "application/json"})
+        self.assertIn(status, (403, 404))
+
+    def test_v12_design_and_mobile_classroom_css(self):
+        status, _h, body = self.admin.request("GET", "/dashboard")
+        self.assertIn(b"style.css?v=12", body)
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=12")
+        self.assertEqual(status, 200)
+        for marker in (b"Modern skeuomorphism", b".board-empty",
+                       b"body.classroom-page .stage-burger{display:grid}",
+                       b"grid-template-columns:1fr 1fr", b".platform-clock",
+                       b"backdrop-filter:blur(16px)"):
+            self.assertIn(marker, css)
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=15")
+        self.assertEqual(status, 200)
+        self.assertIn(b"wbApplyView", js)
+        self.assertIn(b"whiteboard/view", js)
+
+    def test_installer_fast_update_path(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        script = open(os.path.join(root, "deploy", "install.sh"),
+                      encoding="utf-8").read()
+        self.assertIn("skipping apt (fast update path)", script)
+        self.assertIn(".build-fingerprint", script)
+        self.assertIn("skipping rebuild (fast update path)", script)
 
 
 if __name__ == "__main__":

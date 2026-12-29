@@ -333,6 +333,7 @@ def run_site_sync(db, tenant_id=1) -> dict:
             "schedule_text=CASE WHEN schedule_text='' THEN ? ELSE schedule_text END WHERE id=?",
             (teacher_id, subjects[0] if subjects else "", " | ".join(lines), cls["id"]))
         sched_entries = []
+        day_seq = {}
         for r in rows:
             tid = teacher_id_by_site.get(str(r.get("teacher_id") or ""))
             tname = ""
@@ -343,6 +344,14 @@ def run_site_sync(db, tenant_id=1) -> dict:
                 period = int(r.get("period_num") or 0)
             except (TypeError, ValueError):
                 period = 0
+            _day = (r.get("day_of_week") or "").strip()
+            if period <= 0:
+                # Plugin sent no usable period number: number this day's
+                # lessons sequentially so each gets its own period.
+                day_seq[_day] = day_seq.get(_day, 0) + 1
+                period = day_seq[_day]
+            else:
+                day_seq[_day] = max(day_seq.get(_day, 0), period)
             sched_entries.append({
                 "day": (r.get("day_of_week") or "").strip(), "period": period,
                 "subject": (r.get("subject_name") or "").strip(),

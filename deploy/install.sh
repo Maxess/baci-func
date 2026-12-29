@@ -99,22 +99,29 @@ wait_for_apt() {
     warn "apt still busy after ~8 minutes - continuing; re-running installer also works"
 }
 
-# apt-get install "$@" but succeed if every package is already installed
-# (e.g. a re-run while unattended-upgrades holds the dpkg lock).
+# Install only what is missing. On updates everything is normally
+# already installed: skip apt entirely (no dpkg-lock wait of up to
+# ~8 min, no full apt-get update) — the fast update path.
 apt_install() {
-    wait_for_apt
-    if apt-get install -y "$@"; then
-        return 0
-    fi
-    _missing=0
+    _missing=""
     for _p in "$@"; do
-        dpkg -s "$_p" >/dev/null 2>&1 || _missing=1
+        dpkg -s "$_p" >/dev/null 2>&1 || _missing="$_missing $_p"
     done
-    if [ "$_missing" = "0" ]; then
-        warn "apt lock busy but all requested packages are already installed - continuing"
+    if [ -z "$_missing" ]; then
+        log "All packages already installed — skipping apt (fast update path)"
         return 0
     fi
-    return 1
+    log "Installing missing packages:$_missing"
+    wait_for_apt
+    apt-get update -y || warn "apt-get update failed - continuing"
+    # shellcheck disable=SC2086
+    if apt-get install -y $_missing; then
+        return 0
+    fi
+    for _p in $_missing; do
+        dpkg -s "$_p" >/dev/null 2>&1 || return 1
+    done
+    return 0
 }
 
 if [ "$(id -u)" != "0" ]; then
@@ -130,7 +137,6 @@ command -v apt-get >/dev/null 2>&1 || {
 # ---------------------------------------------------------------- packages
 log "Installing base packages (python3, ffmpeg, curl, git, ...)"
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -y
 PKGS="python3 ffmpeg ca-certificates curl git"
 [ "$SKIP_FIREWALL" = "1" ] || PKGS="$PKGS ufw"
 [ "$SKIP_CADDY" = "1" ] || PKGS="$PKGS gnupg debian-archive-keyring debian-keyring apt-transport-https"
@@ -243,8 +249,15 @@ tar -C "$SRC_DIR" -cf - --exclude=.git --exclude='./data' \
     --exclude='__pycache__' --exclude='*.pyc' . | tar -C "$APP_DIR" -xf -
 
 cd "$APP_DIR/galene"
-log "Building Galene (first build downloads Go modules, a few minutes)"
-CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o galene .
+# Skip the minutes-long rebuild when the Go sources are unchanged.
+GFPRINT="$( { cat go.mod go.sum 2>/dev/null; find . -name '*.go' -type f | sort | xargs cat 2>/dev/null; } | sha256sum | awk '{print $1}')"
+if [ -x ./galene ] && [ -f .build-fingerprint ] && [ "$(cat .build-fingerprint 2>/dev/null)" = "$GFPRINT" ]; then
+    log "Galene binary is up to date — skipping rebuild (fast update path)"
+else
+    log "Building Galene (first build downloads Go modules, a few minutes)"
+    CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o galene .
+    printf '%s' "$GFPRINT" > .build-fingerprint
+fi
 mkdir -p groups data recordings
 # Galene server config: writable groups + allow the portal origin so
 # the integrated classroom page (on the portal domain) may open the

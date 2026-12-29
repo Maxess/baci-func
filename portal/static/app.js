@@ -59,3 +59,19 @@
   });
   renderPresence();
 })();
+
+// Tehran/Jalali platform clock (v12): fills #platformClock when present.
+(function () {
+  var ck = document.getElementById('platformClock');
+  if (!ck) return;
+  function tick() {
+    try {
+      ck.textContent = new Intl.DateTimeFormat('fa-IR', {
+        timeZone: 'Asia/Tehran', weekday: 'short', day: 'numeric',
+        month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit'
+      }).format(new Date());
+    } catch (e) { }
+  }
+  tick();
+  setInterval(tick, 1000);
+})();

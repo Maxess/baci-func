@@ -1117,6 +1117,9 @@ function wbHandle(msg, privileged, sourceId) {
     case 'bg':
         if (privileged || own) wbLoadSnapshot();
         break;
+    case 'view':
+        if (!own && msg.view) wbApplyView(msg.view, 0);
+        break;
     default:
         break;
     }
@@ -1134,7 +1137,10 @@ function wbClearLocal() {
 }
 
 function wbApplySnapshot(d) {
-    if (!d || !d.changed) return;
+    if (!d) return;
+    if (typeof d.view_version === 'number') wbViewVersion = d.view_version;
+    if (d.view) wbApplyView(d.view, d.view_version);
+    if (!d.changed) return;
     if (d.full) {
         wbStrokes = (d.strokes || []).map(function (s) {
             return {seq: s.seq, uid: s.uid || '', id: s.uid || ('srv-' + s.seq),
@@ -1148,6 +1154,8 @@ function wbApplySnapshot(d) {
         wbLive = {};
         var bg = $('boardBg');
         if (bg && d.background_html !== undefined) bg.innerHTML = d.background_html;
+        if (d.background_book_id !== undefined) wbBgId = d.background_book_id || null;
+        if (typeof d.bg_page === 'number') { wbPage = d.bg_page; wbPageLabelUpdate(); }
     } else {
         (d.strokes || []).forEach(function (s) {
             var fp = wbFingerprint(s);
@@ -1174,7 +1182,7 @@ function wbLoadSnapshot() {
 
 function wbReconcile() {
     var q = '?since_seq=' + wbLastSeq + '&bg_version=' + wbBgVersion +
-            '&stroke_gen=' + wbStrokeGen;
+            '&stroke_gen=' + wbStrokeGen + '&view_version=' + wbViewVersion;
     return wbFetch(q).then(wbApplySnapshot).catch(function () { });
 }
 
@@ -1280,6 +1288,81 @@ function wbApplyZoom() {
     inner.style.transform = 'translate(' + wbZoom.tx + 'px,' + wbZoom.ty + 'px) scale(' + wbZoom.s + ')';
     var lab = $('wbZoomLabel');
     if (lab) lab.textContent = faDigits(Math.round(wbZoom.s * 100)) + '٪';
+    wbScheduleViewPost();
+}
+
+/* Shared board view (v12): the teacher's zoom/pan/PDF page is posted to
+   the server and broadcast, so students see exactly the teacher's board. */
+var wbViewVersion = -1, wbViewTimer = null, wbViewMine = 0, wbPage = 1, wbBgId = null;
+
+function wbIsManager() {
+    var w = $('boardWrap');
+    return !!(w && w.dataset && w.dataset.canManage === '1');
+}
+
+function wbPageLabelUpdate() {
+    var l = $('wbPageLabel');
+    if (l) l.textContent = faDigits(wbPage);
+}
+
+function wbReloadBgForPage() {
+    var bg = $('boardBg');
+    if (!bg || !wbBgId) return;
+    var ifr = bg.querySelector('iframe');
+    if (!ifr) return;
+    var src = (ifr.getAttribute('src') || '').split('#')[0];
+    ifr.setAttribute('src', src + '#page=' + wbPage + '&view=Fit');
+}
+
+function wbScheduleViewPost() {
+    if (!wbIsManager()) return;
+    if (wbViewTimer) clearTimeout(wbViewTimer);
+    wbViewTimer = setTimeout(wbPostView, 350);
+}
+
+function wbPostView() {
+    if (!wbIsManager() || !wbHost) return;
+    var r = wbHost.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    var view = {s: wbZoom.s, txr: wbZoom.tx / r.width, tyr: wbZoom.ty / r.height,
+                page: wbPage, ts: Date.now()};
+    wbViewMine = view.ts;
+    wbSend({t: 'view', view: view});
+    fetch('/api/classes/' + CLASS_ID + '/whiteboard/view', {
+        method: 'POST', credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({s: view.s, txr: view.txr, tyr: view.tyr, page: view.page}),
+    }).then(function (resp) { return resp.ok ? resp.json() : null; }).then(function (d) {
+        if (d && typeof d.view_version === 'number') wbViewVersion = d.view_version;
+    }).catch(function () { });
+}
+
+function wbApplyView(view, version) {
+    if (!view) return;
+    if (typeof version === 'number' && version > 0) wbViewVersion = version;
+    if (view.ts && view.ts === wbViewMine) return;
+    if (!wbHost) return;
+    var r = wbHost.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    var s = Math.min(4, Math.max(0.5, parseFloat(view.s) || 1));
+    wbZoom.s = s;
+    wbZoom.tx = (parseFloat(view.txr) || 0) * r.width;
+    wbZoom.ty = (parseFloat(view.tyr) || 0) * r.height;
+    wbZoomClamp();
+    wbApplyZoom();
+    var pg = parseInt(view.page, 10) || 0;
+    if (pg >= 1 && pg !== wbPage) {
+        wbPage = pg;
+        wbPageLabelUpdate();
+        wbReloadBgForPage();
+    }
+}
+
+function wbPageStep(d) {
+    wbPage = Math.max(1, wbPage + d);
+    wbPageLabelUpdate();
+    wbReloadBgForPage();
+    wbPostView();
 }
 
 function wbZoomClamp() {
@@ -1401,6 +1484,10 @@ function wbInit() {
         if (zi) zi.addEventListener('click', function () { wbZoomStep(1.25); });
         if (zo) zo.addEventListener('click', function () { wbZoomStep(1 / 1.25); });
         if (zr) zr.addEventListener('click', function () { wbZoomReset(); });
+        var pgPrev = $('wbPagePrev'), pgNext = $('wbPageNext');
+        if (pgPrev) pgPrev.addEventListener('click', function () { wbPageStep(-1); });
+        if (pgNext) pgNext.addEventListener('click', function () { wbPageStep(1); });
+        wbPageLabelUpdate();
         setTool('pen');
 
         var ptrs = {}, pinch = null;
@@ -1596,6 +1683,22 @@ function wbInit() {
 /* ------------------------------------------------------------------ */
 /* wiring + start                                                      */
 /* ------------------------------------------------------------------ */
+
+/* Stage-head burger (mobile classroom): opens the nav modal. */
+(function () {
+    var m = $('navModal');
+    function openM() { if (m) m.hidden = false; }
+    function closeM() { if (m) m.hidden = true; }
+    var b = $('stageBurger');
+    if (b) b.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (m) { if (m.hidden) openM(); else closeM(); }
+    });
+    var cx = $('navModalClose');
+    if (cx) cx.addEventListener('click', closeM);
+    if (m) m.addEventListener('click', function (e) { if (e.target === m) closeM(); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeM(); });
+})();
 
 elCamera.addEventListener('click', function () { toggleCamera(); });
 elMic.addEventListener('click', function () { toggleMic(); });
