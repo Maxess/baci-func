@@ -1799,9 +1799,7 @@ function wbFitMetrics() {
     return {
         width: width,
         height: height,
-        fit: fit,
-        x: (width - WB_LOGICAL_W * fit) / 2,
-        y: (height - WB_LOGICAL_H * fit) / 2
+        fit: fit
     };
 }
 
@@ -1810,9 +1808,12 @@ function wbApplyZoom() {
     var m = wbFitMetrics();
     if (!inner || !m) return;
     var total = m.fit * wbZoom.s;
+    var scaledWidth = WB_LOGICAL_W * total, scaledHeight = WB_LOGICAL_H * total;
+    // Re-center the fitted board at every zoom level before applying pan.
+    var x = (m.width - scaledWidth) / 2 + wbZoom.tx;
+    var y = (m.height - scaledHeight) / 2 + wbZoom.ty;
     inner.style.transformOrigin = '0 0';
-    inner.style.transform = 'translate(' + (m.x + wbZoom.tx) + 'px,' +
-        (m.y + wbZoom.ty) + 'px) scale(' + total + ')';
+    inner.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + total + ')';
     var lab = $('wbZoomLabel');
     if (lab) lab.textContent = faDigits(Math.round(wbZoom.s * 100)) + '٪';
     var zoomIn = $('wbZoomIn'), zoomOut = $('wbZoomOut');
@@ -2015,9 +2016,9 @@ function wbZoomClamp() {
     // Clamp the transformed origin (base fit offset + pan), not pan alone.
     // This keeps the full board reachable while preventing empty-space drift.
     wbZoom.tx = dw > m.width
-        ? Math.min(-m.x, Math.max(m.width - dw - m.x, wbZoom.tx)) : 0;
+        ? Math.min(0, Math.max(m.width - dw, wbZoom.tx)) : 0;
     wbZoom.ty = dh > m.height
-        ? Math.min(-m.y, Math.max(m.height - dh - m.y, wbZoom.ty)) : 0;
+        ? Math.min(0, Math.max(m.height - dh, wbZoom.ty)) : 0;
 }
 
 function wbZoomStep(factor, cx, cy) {
@@ -2030,11 +2031,17 @@ function wbZoomStep(factor, cx, cy) {
     var ns = Math.min(WB_ZOOM_MAX, Math.max(WB_ZOOM_MIN, wbZoom.s * factor));
     var ratio = ns / wbZoom.s;
     var px = cx - rect.left, py = cy - rect.top;
-    var originX = m.x + wbZoom.tx, originY = m.y + wbZoom.ty;
-    // The rendered transform is translate(m.x + tx, m.y + ty) scale(...).
-    // Keep the exact board point under the chosen focal point stationary.
-    wbZoom.tx = px - (px - originX) * ratio - m.x;
-    wbZoom.ty = py - (py - originY) * ratio - m.y;
+    var oldWidth = WB_LOGICAL_W * m.fit * wbZoom.s;
+    var oldHeight = WB_LOGICAL_H * m.fit * wbZoom.s;
+    var originX = (m.width - oldWidth) / 2 + wbZoom.tx;
+    var originY = (m.height - oldHeight) / 2 + wbZoom.ty;
+    var newW = WB_LOGICAL_W * m.fit * ns;
+    var newH = WB_LOGICAL_H * m.fit * ns;
+    var baseX = (m.width - newW) / 2;
+    var baseY = (m.height - newH) / 2;
+    // Preserve the exact board point beneath the zoom focal point.
+    wbZoom.tx = px - (px - originX) * ratio - baseX;
+    wbZoom.ty = py - (py - originY) * ratio - baseY;
     wbZoom.s = ns;
     wbZoomClamp();
     wbApplyZoom();
