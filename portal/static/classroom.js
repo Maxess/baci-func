@@ -2188,7 +2188,9 @@ function wbInit() {
                 return;
             }
             if (ids.length > 1) return;
-            if (wbTool === 'hand') {
+            // Touch input stays in the multi-pointer path even when the
+            // hand tool is selected, so two fingers can always pan and pinch.
+            if (wbTool === 'hand' && e.pointerType !== 'touch') {
                 panDrag = {id: e.pointerId, x: e.clientX, y: e.clientY};
                 wbCanvas.style.cursor = 'grabbing';
                 return;
