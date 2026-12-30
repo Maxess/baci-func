@@ -4288,7 +4288,11 @@ class Handler(BaseHTTPRequestHandler):
                 _page = 1
             if _pages:
                 _page = max(1, min(_pages, _page))
+            _space = str(payload.get("space") or "legacy")
+            if _space not in ("legacy", "baci-board-16x9-v1"):
+                _space = "legacy"
             view = {
+                "space": _space,
                 "s": _f("s", 0.5, 4.0, 1.0),
                 "txr": _f("txr", -3.0, 3.0, 0.0),
                 "tyr": _f("tyr", -3.0, 3.0, 0.0),
