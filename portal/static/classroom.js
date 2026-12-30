@@ -2085,6 +2085,7 @@ function wbInit() {
         document.addEventListener('keyup', function (e) { if (e.code === 'Space') spaceDown = false; });
 
         wbCanvas.addEventListener('pointerdown', function (e) {
+            if (e.pointerType === 'touch') e.preventDefault();
             try { wbCanvas.setPointerCapture(e.pointerId); } catch (err) { }
             if ((e.pointerType === 'mouse' && e.button === 1) || spaceDown) {
                 panDrag = {id: e.pointerId, x: e.clientX, y: e.clientY};
@@ -2121,6 +2122,7 @@ function wbInit() {
         });
 
         wbCanvas.addEventListener('pointermove', function (e) {
+            if (e.pointerType === 'touch') e.preventDefault();
             if (panDrag && e.pointerId === panDrag.id) {
                 wbZoom.tx += e.clientX - panDrag.x;
                 wbZoom.ty += e.clientY - panDrag.y;
@@ -2145,7 +2147,7 @@ function wbInit() {
             if (wbTool === 'laser') {
                 var lp = wbPos(e);
                 wbLaserShow(lp);
-                if (e.buttons && wbLaserCur) {
+                if ((e.buttons || e.pointerType === 'touch' || e.pointerType === 'pen') && wbLaserCur) {
                     wbLaserAddLocal(wbLaserCur.id, lp);
                     wbLaserSend(lp);
                     wbLaserRender();
@@ -2153,7 +2155,7 @@ function wbInit() {
                 return;
             }
             if (wbTool === 'erase') {
-                if (e.buttons) wbEraseAt(e);
+                if (e.buttons || e.pointerType === 'touch' || e.pointerType === 'pen') wbEraseAt(e);
                 return;
             }
             if (!wbDrawing) return;
@@ -2356,6 +2358,67 @@ function wbInit() {
                 uploadBoardFile(file);
             });
         }
+    } else {
+        // Read-only users may navigate the board locally, but never create strokes.
+        wbCanvas.style.pointerEvents = 'auto';
+        wbCanvas.style.touchAction = 'none';
+        var viewPointers = Object.create(null), viewPinch = null, viewDrag = null;
+        var viewZoomIn = $('wbZoomIn'), viewZoomOut = $('wbZoomOut'), viewZoomReset = $('wbZoomReset');
+        if (viewZoomIn) viewZoomIn.addEventListener('click', function () { wbZoomStep(1.25); });
+        if (viewZoomOut) viewZoomOut.addEventListener('click', function () { wbZoomStep(1 / 1.25); });
+        if (viewZoomReset) viewZoomReset.addEventListener('click', function () { wbZoomReset(); });
+
+        wbCanvas.addEventListener('pointerdown', function (e) {
+            if (e.pointerType === 'touch') e.preventDefault();
+            try { wbCanvas.setPointerCapture(e.pointerId); } catch (err) { }
+            viewPointers[e.pointerId] = {x: e.clientX, y: e.clientY};
+            var ids = Object.keys(viewPointers);
+            if (ids.length >= 2) {
+                var p1 = viewPointers[ids[0]], p2 = viewPointers[ids[1]];
+                viewPinch = {d: Math.hypot(p1.x - p2.x, p1.y - p2.y),
+                             cx: (p1.x + p2.x) / 2, cy: (p1.y + p2.y) / 2};
+                viewDrag = null;
+            } else {
+                viewDrag = {id: e.pointerId, x: e.clientX, y: e.clientY};
+            }
+        }, {passive: false});
+
+        wbCanvas.addEventListener('pointermove', function (e) {
+            if (!viewPointers[e.pointerId]) return;
+            if (e.pointerType === 'touch') e.preventDefault();
+            viewPointers[e.pointerId] = {x: e.clientX, y: e.clientY};
+            var ids = Object.keys(viewPointers);
+            if (viewPinch && ids.length >= 2) {
+                var p1 = viewPointers[ids[0]], p2 = viewPointers[ids[1]];
+                var distance = Math.hypot(p1.x - p2.x, p1.y - p2.y);
+                var centerX = (p1.x + p2.x) / 2, centerY = (p1.y + p2.y) / 2;
+                if (viewPinch.d > 0 && distance > 0) {
+                    wbZoomStep(distance / viewPinch.d, centerX, centerY);
+                }
+                wbZoom.tx += centerX - viewPinch.cx;
+                wbZoom.ty += centerY - viewPinch.cy;
+                wbZoomClamp();
+                wbApplyZoom();
+                viewPinch = {d: distance, cx: centerX, cy: centerY};
+                return;
+            }
+            if (viewDrag && viewDrag.id === e.pointerId && wbZoom.s > 1.005) {
+                wbZoom.tx += e.clientX - viewDrag.x;
+                wbZoom.ty += e.clientY - viewDrag.y;
+                viewDrag.x = e.clientX;
+                viewDrag.y = e.clientY;
+                wbZoomClamp();
+                wbApplyZoom();
+            }
+        }, {passive: false});
+
+        function wbViewerPointerEnd(e) {
+            delete viewPointers[e.pointerId];
+            if (viewDrag && viewDrag.id === e.pointerId) viewDrag = null;
+            if (Object.keys(viewPointers).length < 2) viewPinch = null;
+        }
+        wbCanvas.addEventListener('pointerup', wbViewerPointerEnd);
+        wbCanvas.addEventListener('pointercancel', wbViewerPointerEnd);
     }
 
     window.addEventListener('resize', function () { wbRender(); wbRenderPdfs(); });

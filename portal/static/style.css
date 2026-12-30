@@ -2338,3 +2338,82 @@ body:not(.classroom-page) .users-empty{margin:12px 0 0;padding:12px;text-align:c
   body:not(.classroom-page) .users-section-note{display:none}
   body:not(.classroom-page) .users-search{flex-basis:auto;width:100%}
 }
+
+
+/* ============================================================
+   v22 — mobile whiteboard input and balanced desktop portal frame.
+   ============================================================ */
+body.classroom-page .board-wrap{
+  touch-action:none!important;
+  overscroll-behavior:contain;
+  -webkit-tap-highlight-color:transparent;
+}
+body.classroom-page .board-inner,
+body.classroom-page .board-inner .board-bg,
+body.classroom-page .board-inner .board-bg *{
+  -webkit-user-select:none;
+  user-select:none;
+}
+body.classroom-page .board-inner .board-bg{pointer-events:none!important}
+body.classroom-page #boardCanvas{
+  z-index:2!important;
+  pointer-events:auto!important;
+  touch-action:none!important;
+  -webkit-user-select:none;
+  user-select:none;
+  -webkit-touch-callout:none;
+}
+body.classroom-page .wb-laser-canvas,
+body.classroom-page .wb-laser{pointer-events:none!important}
+body.classroom-page .board-viewer-hint{
+  display:none;
+  margin:5px 0 0;
+  padding:7px 10px;
+  border:1px solid #dbe7f7;
+  border-radius:9px;
+  background:#f4f8ff;
+  color:#526782;
+  font-size:11px;
+  line-height:1.8;
+}
+@media(max-width:959px){
+  body.classroom-page .board-wrap{isolation:isolate;overscroll-behavior:contain}
+  body.classroom-page .board-toolbar{max-width:100%;overflow-x:auto;overflow-y:hidden}
+  body.classroom-page .board-toolbar .ink-tools{display:flex;align-items:center;gap:5px;flex:1 1 100%;min-width:0}
+  body.classroom-page .board-footer .view-tools{display:flex;align-items:center;gap:5px}
+  body.classroom-page .board-footer .wbtn{min-width:40px;min-height:40px}
+  body.classroom-page .board-viewer-hint{display:block}
+}
+@media(min-width:901px){
+  body:not(.classroom-page) .layout{
+    display:grid!important;
+    grid-template-columns:220px minmax(0,1fr)!important;
+    width:min(calc(100% - 36px),1440px)!important;
+    max-width:1440px!important;
+    margin-inline:auto!important;
+    padding:22px 18px 34px!important;
+    gap:20px!important;
+    align-items:start!important;
+  }
+  body:not(.classroom-page) .sidebar{
+    width:auto!important;
+    min-width:0!important;
+    max-width:220px!important;
+    height:fit-content!important;
+    max-height:calc(100dvh - 104px)!important;
+  }
+  body:not(.classroom-page) .main{
+    width:100%!important;
+    max-width:100%!important;
+    min-width:0!important;
+  }
+  body:not(.classroom-page) .main :is(.card,.panel,.section-card,form,.grid,.field-row){
+    min-width:0;
+    max-width:100%;
+  }
+  body:not(.classroom-page) .main .field-row{
+    grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+  body:not(.classroom-page) .main :is(input,select,textarea){min-width:0}
+  body:not(.classroom-page) .main table{max-width:100%}
+}

@@ -1072,7 +1072,7 @@ def layout(db, user, title, content, settings=None, extra_head=""):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)} | {school}</title>
-<link rel="stylesheet" href="/static/style.css?v=21">
+<link rel="stylesheet" href="/static/style.css?v=22">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
 <style>:root{{--primary:{esc(primary)};--accent:{esc(accent)}}}</style>
 {extra_head}
@@ -1669,15 +1669,16 @@ def classroom_page(db, user, cls):
               <button class="btn small secondary" id="boardUploadBtn" type="button">بارگذاری فایل روی تخته</button>
             </div>"""
         tools_inner = ""
-        tools_bottom_inner = ""
-        if can_draw:
-            tools_bottom_inner = f"""
+        tools_bottom_inner = f"""
             <span class="view-tools">
               <button class="wbtn" id="wbZoomOut" type="button" title="کوچک‌نمایی" aria-label="کوچک‌نمایی">{_svg_icon('minus', 18)}</button>
               <span class="zoom-label" id="wbZoomLabel">۱۰۰٪</span>
               <button class="wbtn" id="wbZoomIn" type="button" title="بزرگ‌نمایی" aria-label="بزرگ‌نمایی">{_svg_icon('plus', 18)}</button>
               <button class="wbtn" id="wbZoomReset" type="button" title="بازنشانی نما" aria-label="بازنشانی نما">{_svg_icon('frame', 18)}</button>
             </span>
+            """
+        if can_draw:
+            tools_bottom_inner += f"""
             <span class="wb-page-group page-tools" id="wbPageGroup"{"" if (bg_book and bg_book["kind"] == "pdf") else " hidden"}>
               <button class="wbtn" id="wbPagePrev" type="button" title="صفحه قبل" aria-label="صفحه قبل">‹</button>
               <span class="zoom-label" id="wbPageLabel">{int(wb["bg_page"] or 1) if "bg_page" in wb.keys() else 1}</span>
@@ -1694,6 +1695,7 @@ def classroom_page(db, user, cls):
               <button class="wbtn danger" id="clearBoard" type="button" title="پاک کردن همه نوشته‌ها" aria-label="پاک کردن همه">{_svg_icon('trash', 18)}</button>
             </span>
             """
+        viewer_hint = ("" if can_draw else '<p class="board-viewer-hint">برای بزرگ‌نمایی، دو انگشت را از هم باز کنید؛ برای جابه‌جایی، پس از بزرگ‌نمایی یک انگشت را روی تخته بکشید. نوشتن قلم برای حساب دانش‌آموز غیرفعال است.</p>')
         toolbar_html = ('<div class="board-toolbar" id="boardToolbar">'
                         '<span class="board-primary"><span class="board-heading">'
                         + _svg_icon('board', 20) + '<h2>تختهٔ کلاس</h2></span></span>'
@@ -1712,7 +1714,7 @@ def classroom_page(db, user, cls):
             <div class="board-inner" id="boardInner">
               <div class="board-bg" id="boardBg">{book_background_html(db, bg_book, int(wb["bg_page"] or 1) if wb and "bg_page" in wb.keys() else 1)}</div>
               <div class="board-video-layer" id="boardVideoLayer" hidden></div>
-              <canvas id="boardCanvas" style="pointer-events:{'auto' if can_draw else 'none'}"></canvas>
+              <canvas id="boardCanvas" style="pointer-events:auto" aria-label="سطح تعاملی تخته"></canvas>
               <canvas id="wbLaserCanvas" class="wb-laser-canvas" hidden></canvas>
               <div class="wb-laser" id="wbLaser" hidden></div>
 
@@ -1724,6 +1726,7 @@ def classroom_page(db, user, cls):
               <button type="button" id="bvStop" aria-label="توقف ارائه فیلم">■</button>
             </div>
           </div>
+          {viewer_hint}
           <div class="board-footer board-controls">
             {tools_bottom_inner}
             <bdi class="board-page" id="boardPageLabel" dir="ltr"{"" if (bg_book and bg_book["kind"] == "pdf") else " hidden"}>{int(wb["bg_page"] or 1) if wb and "bg_page" in wb.keys() else 1}</bdi>
@@ -1792,7 +1795,7 @@ def classroom_page(db, user, cls):
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="10">
 <title>{esc(cls["title"])} | در انتظار شروع کلاس</title>
-<link rel="stylesheet" href="/static/style.css?v=21">
+<link rel="stylesheet" href="/static/style.css?v=22">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1838,7 +1841,7 @@ def classroom_page(db, user, cls):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>انتخاب زنگ | {esc(cls["title"])}</title>
-<link rel="stylesheet" href="/static/style.css?v=21">
+<link rel="stylesheet" href="/static/style.css?v=22">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1994,14 +1997,14 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
     names_script = ('<script>window.__names=' + json.dumps(
         _names_map, ensure_ascii=False) + ';</script>')
     scripts = (access_script + names_script + '<script src="/static/galene-protocol.js?v=1"></script>'
-               '<script src="/static/classroom.js?v=25" defer></script>'
+               '<script src="/static/classroom.js?v=26" defer></script>'
                '<script src="/static/app.js?v=6" defer></script>')
     return f"""<!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(cls["title"])} | کلاس زنده — {esc(s.get("school_name") or "مدرسه")}</title>
-<link rel="stylesheet" href="/static/style.css?v=21">
+<link rel="stylesheet" href="/static/style.css?v=22">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Vazirmatn-FD-Regular.woff2">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 {extra}
