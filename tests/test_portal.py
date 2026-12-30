@@ -2305,7 +2305,7 @@ class PortalTest(unittest.TestCase):
 
         status, _h, css = self.admin.request("GET", "/static/style.css?v=24")
         self.assertEqual(status, 200)
-        for marker in (b"v24 \u2014 unified classroom whiteboard workspace",
+        for marker in (b"v24 \xe2\x80\x94 unified classroom whiteboard workspace",
                        b"pdf-page-frame", b"aspect-ratio:16/9!important",
                        b"min-width:44px!important", b"board-footer"):
             self.assertIn(marker, css)
