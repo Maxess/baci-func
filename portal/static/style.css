@@ -1229,3 +1229,246 @@ body.classroom-page .board-files-close{
   body.classroom-page .board-files-popup{padding:12px 10px 10px}
   body.classroom-page .board-files-popup label{font-size:.72rem}
 }
+
+
+/* ============================================================
+   v19 — responsive design tokens, readable mobile controls,
+   and deterministic whiteboard layer ordering.
+   ============================================================ */
+:root{
+  --ui-page:#f4f6fa;
+  --ui-panel:#ffffff;
+  --ui-panel-soft:#f8fafd;
+  --ui-text:#17243a;
+  --ui-muted:#63728a;
+  --ui-border:#e1e7f0;
+  --ui-radius:14px;
+  --ui-shadow:0 3px 14px rgba(21,39,68,.055);
+  --ui-shadow-hover:0 8px 24px rgba(21,39,68,.09);
+  --ui-focus:0 0 0 3px rgba(37,99,235,.18);
+  --ui-space-1:4px;
+  --ui-space-2:8px;
+  --ui-space-3:12px;
+  --ui-space-4:16px;
+  --ui-space-5:20px;
+}
+body:not(.classroom-page){
+  background:var(--ui-page);
+  color:var(--ui-text);
+  font-size:15px;
+  line-height:1.65;
+  -webkit-font-smoothing:antialiased;
+}
+body:not(.classroom-page) .topbar{
+  min-height:60px;
+  padding:9px clamp(14px,2.8vw,32px);
+  background:var(--ui-panel);
+  border-bottom:1px solid var(--ui-border);
+  box-shadow:0 2px 10px rgba(21,39,68,.035);
+}
+body:not(.classroom-page) .layout{
+  width:min(100%,1480px);
+  margin-inline:auto;
+  padding:20px clamp(12px,2.2vw,28px);
+  gap:20px;
+  align-items:start;
+}
+body:not(.classroom-page) .sidebar{
+  border:1px solid var(--ui-border);
+  border-radius:var(--ui-radius);
+  background:var(--ui-panel);
+  box-shadow:var(--ui-shadow);
+  padding:10px;
+}
+body:not(.classroom-page) .main{min-width:0}
+body:not(.classroom-page) .main .card,
+body:not(.classroom-page) .main .panel,
+body:not(.classroom-page) .main .section-card{
+  border:1px solid var(--ui-border);
+  border-radius:var(--ui-radius);
+  background:var(--ui-panel);
+  box-shadow:var(--ui-shadow);
+}
+body:not(.classroom-page) .main .card{padding:clamp(14px,1.8vw,22px)}
+body:not(.classroom-page) h1,
+body:not(.classroom-page) h2,
+body:not(.classroom-page) h3{color:var(--ui-text);line-height:1.4}
+body:not(.classroom-page) .muted{color:var(--ui-muted)}
+body:not(.classroom-page) :is(input,select,textarea){
+  max-width:100%;
+  border-color:var(--ui-border);
+  border-radius:10px;
+  min-height:40px;
+  padding:8px 11px;
+  font:inherit;
+}
+body:not(.classroom-page) textarea{min-height:96px}
+body:not(.classroom-page) :is(input,select,textarea):focus-visible{
+  outline:0;
+  border-color:var(--accent,var(--primary,#2563eb));
+  box-shadow:var(--ui-focus);
+}
+body:not(.classroom-page) .btn{
+  min-height:40px;
+  border-radius:10px;
+  padding:8px 14px;
+  font-weight:600;
+  transition:background-color .14s ease,border-color .14s ease,transform .14s ease;
+}
+body:not(.classroom-page) .btn:active{transform:translateY(1px)}
+body:not(.classroom-page) :is(button,a,input,select,textarea):focus-visible{
+  outline:2px solid var(--accent,var(--primary,#2563eb));
+  outline-offset:2px;
+}
+body:not(.classroom-page) table{border-collapse:separate;border-spacing:0}
+body:not(.classroom-page) th{
+  background:var(--ui-panel-soft);
+  color:#43536c;
+  font-weight:700;
+}
+body:not(.classroom-page) :is(th,td){padding:10px 12px;border-color:var(--ui-border)}
+body:not(.classroom-page) .bottomnav{
+  padding-bottom:max(6px,env(safe-area-inset-bottom));
+  background:rgba(255,255,255,.97);
+  border-top:1px solid var(--ui-border);
+}
+body:not(.classroom-page) .bottomnav a{min-height:48px}
+@media(max-width:760px){
+  body:not(.classroom-page){font-size:14px}
+  body:not(.classroom-page) .topbar{min-height:54px;padding:7px 12px}
+  body:not(.classroom-page) .layout{padding:12px;gap:12px}
+  body:not(.classroom-page) .main .card{padding:14px;border-radius:12px}
+  body:not(.classroom-page) .main h1{font-size:1.32rem}
+  body:not(.classroom-page) .main h2{font-size:1.12rem}
+  body:not(.classroom-page) .main :is(input,select,textarea){font-size:16px}
+  body:not(.classroom-page) .main .btn{min-height:42px}
+  body:not(.classroom-page) .main table{font-size:13px}
+  body:not(.classroom-page) .main :is(.table-wrap,.table-responsive){max-width:100%;overflow-x:auto}
+  body:not(.classroom-page) .main :is(th,td){padding:8px 9px;white-space:nowrap}
+}
+@media(prefers-reduced-motion:reduce){
+  body:not(.classroom-page) *,
+  body.classroom-page *{
+    scroll-behavior:auto!important;
+    animation-duration:.01ms!important;
+    animation-iteration-count:1!important;
+    transition-duration:.01ms!important;
+  }
+}
+
+/* Keep the shared screen video beneath the writing surface, while the
+   pointer canvas and laser remain visible above it on desktop and phones. */
+body.classroom-page .board-wrap{isolation:isolate}
+body.classroom-page .board-inner .board-bg{z-index:0!important}
+body.classroom-page .board-video-layer{
+  position:absolute;inset:0;z-index:1!important;
+  background:#000;pointer-events:none;
+}
+body.classroom-page .board-video-el{
+  display:block;width:100%;height:100%;object-fit:contain;background:#000;
+}
+body.classroom-page #boardCanvas{z-index:2!important}
+body.classroom-page .wb-laser-canvas{z-index:3!important}
+body.classroom-page .wb-laser{z-index:4!important}
+body.classroom-page .board-video-controls{z-index:6}
+body.classroom-page .tile-board-mirror{display:none!important}
+
+/* Compact, consistent controls without sacrificing touch accuracy. */
+body.classroom-page .stage-head{gap:8px;padding:7px 9px}
+body.classroom-page .stage-head #liveControls{gap:6px;align-items:center;flex-wrap:wrap}
+body.classroom-page .stage-head #liveControls .tbtn,
+body.classroom-page .stage-head .stage-burger,
+body.classroom-page .stage-head .stage-leave-btn{
+  width:42px;height:42px;min-width:42px;min-height:42px;
+  display:inline-flex;align-items:center;justify-content:center;
+  padding:0;border-radius:11px;flex:0 0 auto;
+}
+body.classroom-page .stage-head #liveControls .tbtn svg,
+body.classroom-page .stage-head .stage-burger svg,
+body.classroom-page .stage-head .stage-leave-btn svg{width:19px;height:19px}
+body.classroom-page .stage-head #liveControls .tbtn.leave{
+  width:42px;height:42px;min-width:42px;padding:0;font-size:0;
+}
+body.classroom-page .stage-head #liveControls .tbtn:focus-visible,
+body.classroom-page .stage-head .stage-burger:focus-visible{
+  outline:2px solid var(--accent);outline-offset:2px;
+}
+body.classroom-page .stage-title{font-size:clamp(.88rem,1.4vw,1.05rem);line-height:1.4}
+body.classroom-page .status-pill,
+body.classroom-page .presence-pill,
+body.classroom-page .platform-clock{font-size:.76rem;padding:4px 8px}
+body.classroom-page .board-toolbar{
+  gap:6px;padding:7px 9px;max-width:100%;
+  overflow-x:auto;overscroll-behavior-inline:contain;
+  scrollbar-width:thin;
+}
+body.classroom-page .board-toolbar .wbtn{
+  width:38px;height:38px;min-width:38px;min-height:38px;
+  border-radius:10px;
+}
+body.classroom-page .board-toolbar .wbtn svg{width:18px;height:18px}
+body.classroom-page .board-toolbar input[type=color]{width:36px;height:36px;min-width:36px}
+body.classroom-page .board-toolbar input[type=range]{width:92px;min-height:36px}
+body.classroom-page .present-file-btn{min-height:40px;padding:7px 12px;font-size:.82rem}
+body.classroom-page .room-panel-head{padding:9px 11px}
+body.classroom-page .room-panel-head h2{font-size:.92rem}
+body.classroom-page .user-row{min-height:44px;padding:5px 8px;gap:7px}
+body.classroom-page .uname-line{font-size:.84rem}
+body.classroom-page .usub,
+body.classroom-page .u-dur,
+body.classroom-page .ubadge{font-size:.72rem}
+body.classroom-page .uavatar{width:32px;height:32px;font-size:.86rem}
+body.classroom-page .icon-btn{width:38px;height:38px;min-width:38px;min-height:38px}
+body.classroom-page .icon-btn svg{width:17px;height:17px}
+body.classroom-page .chat-box{max-height:220px;padding:9px;gap:7px}
+body.classroom-page .bubble{font-size:.83rem;line-height:1.55;padding:7px 10px}
+body.classroom-page .bubble-head{font-size:.72rem}
+body.classroom-page .bubble-head b{font-size:.78rem}
+body.classroom-page .chat-send{gap:6px;padding:6px}
+body.classroom-page .chat-send input{min-height:42px;font-size:.88rem;padding:8px 10px}
+body.classroom-page .send-btn{min-height:42px;padding:7px 12px;font-size:.82rem}
+body.classroom-page .tile-label,
+body.classroom-page .tile-speaker{font-size:.74rem}
+body.classroom-page .board-video-controls button{width:38px;height:38px}
+body.classroom-page .board-video-controls .bv-time{font-size:.76rem}
+
+@media(max-width:760px){
+  body.classroom-page .classroom-main{gap:9px}
+  body.classroom-page .live-card{padding:8px}
+  body.classroom-page .stage-head{display:flex;flex-wrap:wrap;align-items:center;padding:7px;gap:7px}
+  body.classroom-page .stage-title{flex:1 1 100%;font-size:.92rem}
+  body.classroom-page .toolbar{display:flex;gap:5px;flex-wrap:nowrap;max-width:100%;overflow-x:auto}
+  body.classroom-page .room-indicators{gap:5px;flex-wrap:wrap}
+  body.classroom-page .board-wrap{
+    height:clamp(17rem,54svh,34rem);min-height:272px;max-height:none;
+  }
+  body.classroom-page .board-toolbar{
+    display:flex;flex-wrap:nowrap;justify-content:flex-start;
+    padding:6px;gap:5px;
+  }
+  body.classroom-page .board-toolbar .wbtn{width:40px;height:40px;min-width:40px;min-height:40px}
+  body.classroom-page .side-card{gap:8px}
+  body.classroom-page #participants{max-height:190px;overflow:auto}
+  body.classroom-page .chat-box{max-height:180px}
+  body.classroom-page .room-panel-head{padding:8px}
+  body.classroom-page .user-row{padding:5px 6px}
+}
+@media(max-width:420px){
+  body.classroom-page .stage-head #liveControls .tbtn,
+  body.classroom-page .stage-head .stage-burger,
+  body.classroom-page .stage-head .stage-leave-btn{
+    width:40px;height:40px;min-width:40px;min-height:40px;
+  }
+  body.classroom-page .stage-head #liveControls .tbtn svg,
+  body.classroom-page .stage-head .stage-burger svg,
+  body.classroom-page .stage-head .stage-leave-btn svg{width:18px;height:18px}
+  body.classroom-page .stage-title{font-size:.86rem}
+  body.classroom-page .status-pill,
+  body.classroom-page .presence-pill,
+  body.classroom-page .platform-clock{font-size:.72rem}
+  body.classroom-page .side-card{gap:6px}
+  body.classroom-page .uname-line{font-size:.78rem}
+  body.classroom-page .bubble{font-size:.8rem}
+  body.classroom-page .board-video-controls{gap:.25rem;padding:.25rem .35rem}
+  body.classroom-page .board-video-controls button{width:34px;height:34px}
+}
