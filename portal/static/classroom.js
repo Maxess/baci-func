@@ -1692,6 +1692,7 @@ function wbPersist(stroke) {
 
 var wbTool = 'pen';
 // s is a device-independent zoom multiplier over the shared 16:9 fit.
+var WB_ZOOM_MIN = 0.8, WB_ZOOM_MAX = 4;
 var wbZoom = {s: 1, tx: 0, ty: 0};
 var wbLaserTimer = null, wbLastLaserSend = 0;
 
@@ -1814,6 +1815,9 @@ function wbApplyZoom() {
         (m.y + wbZoom.ty) + 'px) scale(' + total + ')';
     var lab = $('wbZoomLabel');
     if (lab) lab.textContent = faDigits(Math.round(wbZoom.s * 100)) + '٪';
+    var zoomIn = $('wbZoomIn'), zoomOut = $('wbZoomOut');
+    if (zoomIn) zoomIn.disabled = wbZoom.s >= WB_ZOOM_MAX - 0.001;
+    if (zoomOut) zoomOut.disabled = wbZoom.s <= WB_ZOOM_MIN + 0.001;
     wbScheduleViewPost();
 }
 
@@ -1981,7 +1985,7 @@ function wbApplyView(view, version) {
     if (view.ts && view.ts === wbViewMine) return;
     var width = wbHost.clientWidth, height = wbHost.clientHeight;
     if (!width || !height) return;
-    wbZoom.s = Math.min(4, Math.max(0.5, parseFloat(view.s) || 1));
+    wbZoom.s = Math.min(WB_ZOOM_MAX, Math.max(WB_ZOOM_MIN, parseFloat(view.s) || 1));
     wbZoom.tx = (parseFloat(view.txr) || 0) * width;
     wbZoom.ty = (parseFloat(view.tyr) || 0) * height;
     wbZoomClamp();
@@ -2005,6 +2009,7 @@ function wbPageStep(d) {
 function wbZoomClamp() {
     var m = wbFitMetrics();
     if (!m) return;
+    wbZoom.s = Math.min(WB_ZOOM_MAX, Math.max(WB_ZOOM_MIN, wbZoom.s || 1));
     var dw = WB_LOGICAL_W * m.fit * wbZoom.s;
     var dh = WB_LOGICAL_H * m.fit * wbZoom.s;
     // tx/ty are local offsets within boardWrap, serialized as fractions
@@ -2022,7 +2027,7 @@ function wbZoomStep(factor, cx, cy) {
     // local coordinate space while keeping all scaling based on client size.
     var rect = wbHost.getBoundingClientRect();
     if (cx == null) { cx = rect.left + m.width / 2; cy = rect.top + m.height / 2; }
-    var ns = Math.min(4, Math.max(0.5, wbZoom.s * factor));
+    var ns = Math.min(WB_ZOOM_MAX, Math.max(WB_ZOOM_MIN, wbZoom.s * factor));
     var ratio = ns / wbZoom.s;
     var px = cx - rect.left, py = cy - rect.top;
     var oldX = m.x + wbZoom.tx, oldY = m.y + wbZoom.ty;
@@ -2220,7 +2225,7 @@ function wbInit() {
                 var a = ptrs[ids[0]], b = ptrs[ids[1]];
                 var d = Math.hypot(a.x - b.x, a.y - b.y);
                 var cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
-                if (pinch.d > 0) wbZoomStep(d / pinch.d, cx, cy);
+                if (pinch.d > 0 && d > 0) wbZoomStep(d / pinch.d, cx, cy);
                 wbZoom.tx += cx - pinch.cx;
                 wbZoom.ty += cy - pinch.cy;
                 wbZoomClamp();
