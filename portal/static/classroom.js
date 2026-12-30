@@ -1827,15 +1827,43 @@ function wbPageLabelUpdate() {
 var pdfDocs = {};
 
 function wbRenderPdfs() {
-    /* v16: PDF pages arrive as server-rendered <img> elements; this
-       only wires the fallback to the raw file if an image fails. */
+    /* Rendered PNG pages are the universal PDF surface. Never point an
+       <img> at the raw PDF URL: an image element cannot render PDF bytes. */
     document.querySelectorAll('.pdf-page-img').forEach(function (img) {
-        if (img.__pdfFallback) return;
-        img.__pdfFallback = true;
+        if (img.__pdfEventsBound) return;
+        img.__pdfEventsBound = true;
+
+        function clearError() {
+            var host = img.closest('.board-bg');
+            var note = host && host.querySelector('.pdf-page-error');
+            if (note) note.remove();
+        }
+        function showError() {
+            var host = img.closest('.board-bg');
+            if (!host) return;
+            var note = host.querySelector('.pdf-page-error');
+            if (!note) {
+                note = document.createElement('div');
+                note.className = 'pdf-page-error';
+                note.setAttribute('role', 'status');
+                note.textContent = 'بارگذاری صفحهٔ PDF انجام نشد؛ اتصال یا سرویس نمایش فایل را بررسی کنید.';
+                host.appendChild(note);
+            }
+        }
+        img.addEventListener('load', clearError);
         img.addEventListener('error', function () {
-            var bid = img.getAttribute('data-book');
-            if (bid && img.src.indexOf('/page/') >= 0) img.src = '/files/books/' + bid;
+            if (!img.__pdfRetryCount) {
+                img.__pdfRetryCount = 1;
+                var src = img.getAttribute('src') || img.src;
+                img.setAttribute('src', src + (src.indexOf('?') >= 0 ? '&' : '?') +
+                    'retry=' + Date.now());
+                return;
+            }
+            showError();
         });
+        if (img.complete && !img.naturalWidth) {
+            img.dispatchEvent(new Event('error'));
+        }
     });
 }
 
@@ -1845,7 +1873,12 @@ function wbReloadBgForPage() {
     var img = bg.querySelector('.pdf-page-img');
     if (img) {
         var bid = img.getAttribute('data-book');
-        if (bid) img.src = '/files/books/' + bid + '/page/' + wbPage;
+        if (bid) {
+            img.__pdfRetryCount = 0;
+            var note = bg.querySelector('.pdf-page-error');
+            if (note) note.remove();
+            img.src = '/files/books/' + bid + '/page/' + wbPage;
+        }
         return;
     }
     var ifr = bg.querySelector('iframe');

@@ -1072,7 +1072,7 @@ def layout(db, user, title, content, settings=None, extra_head=""):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)} | {school}</title>
-<link rel="stylesheet" href="/static/style.css?v=20">
+<link rel="stylesheet" href="/static/style.css?v=21">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
 <style>:root{{--primary:{esc(primary)};--accent:{esc(accent)}}}</style>
 {extra_head}
@@ -1082,14 +1082,15 @@ def layout(db, user, title, content, settings=None, extra_head=""):
   <a class="logo" href="/"><span class="logo-badge">{logo}</span><span>{school}</span></a>
   {topnav}<nav>{nav}</nav>{clock}{burger}
 </header>
+{nav_modal}
 <div class="layout">{sidebar}<main class="main">{content}</main></div>
 {bottomnav}
-{nav_modal}{clock_script}
+{clock_script}
 <footer>طراحی و توسعه : سید مهدی بیات</footer>
 <script>
 (function(){{var m=document.getElementById('navModal');
-function openM(){{if(m){{m.hidden=false;document.body.style.overflow='hidden';}}}}
-function closeM(){{if(m){{m.hidden=true;document.body.style.overflow='';}}}}
+function openM(){{if(m){{m.hidden=false;}}}}
+function closeM(){{if(m){{m.hidden=true;}}}}
 ['navBurger','menuToggle'].forEach(function(id){{var b=document.getElementById(id);if(b)b.addEventListener('click',function(e){{e.stopPropagation();if(m){{m.hidden?openM():closeM();}}}});}});
 var cx=document.getElementById('navModalClose');if(cx)cx.addEventListener('click',closeM);
 if(m){{m.addEventListener('click',function(e){{if(e.target===m)closeM();}});}}
@@ -1346,42 +1347,111 @@ def users_page(db, user, query):
         rows = db.conn.execute(
             "SELECT * FROM users WHERE tenant_id=? ORDER BY role, full_name",
             (tenant_of(user),)).fetchall()
+
     _tenant_options = ""
     if is_platform_admin(user):
         _tenant_options = ('<div><label>مدرسه (tenant)</label><select name="tenant_id">'
                            + "".join(f'<option value="{t["id"]}">{esc(t["slug"])}</option>'
                                      for t in db.conn.execute("SELECT * FROM tenants ORDER BY id"))
                            + "</select></div>")
-    body_rows = "".join(
-        f'<tr><td>{esc(r["username"])}</td><td>{esc(r["full_name"])}</td>'
-        f'<td><span class="badge">{esc(ROLE_LABELS.get(r["role"], r["role"]))}</span></td>'
-        f'<td>{esc(r["student_code"])}</td><td>{esc(r["class_label"])}</td><td>{esc(_tenants.get(tenant_of(r), ""))}</td>'
-        f'<td>{"فعال" if r["is_active"] else "غیرفعال"}</td>'
-        f'<td><form method="post" action="/admin/users/{r["id"]}/toggle">'
-        f'<button class="btn small secondary">فعال/غیرفعال</button></form></td></tr>'
-        for r in rows)
-    content = f"""
-    <h1>کاربران</h1>{flash(query)}
-    <form method="post" action="/admin/users/create" class="card">
-      <h2 style="margin-top:0">افزودن کاربر</h2>
-      <div class="field-row">
-        <div><label>نام کاربری</label><input name="username" required></div>
-        <div><label>رمز عبور</label><input name="password" required></div>
-        <div><label>نام و نام خانوادگی</label><input name="full_name"></div>
-        <div><label>نقش</label><select name="role">
-          <option value="student">دانش‌آموز</option><option value="teacher">دبیر</option>
-          <option value="admin">مدیر</option></select></div>
-        <div><label>کد دانش‌آموزی/ملی</label><input name="student_code"></div>
-        <div><label>موبایل</label><input name="phone"></div>
-        <div><label>کلاس (برچسب)</label><input name="class_label"></div>
-        {_tenant_options}
-      </div>
-      <p><button class="btn">افزودن</button></p>
-    </form>
-    <div class="card"><table><tr><th>نام کاربری</th><th>نام</th><th>نقش</th><th>کد</th>
-    <th>کلاس</th><th>مدرسه</th><th>وضعیت</th><th></th></tr>{body_rows}</table></div>"""
-    return layout(db, user, "کاربران", content)
 
+    _counts = {
+        "student": sum(1 for r in rows if r["role"] == "student"),
+        "teacher": sum(1 for r in rows if r["role"] == "teacher"),
+        "admin": sum(1 for r in rows if r["role"] == "admin"),
+    }
+    _active = sum(1 for r in rows if r["is_active"])
+    _body_rows = []
+    for r in rows:
+        _search = " ".join(str(r[k] or "") for k in
+                           ("username", "full_name", "student_code", "class_label", "phone"))
+        _body_rows.append(
+            f'<tr data-user-row data-user-search="{esc(_search)}">'
+            f'<td><span class="user-name-cell">{esc(r["full_name"] or r["username"])}</span>'
+            f'<small dir="ltr">{esc(r["username"])}</small></td>'
+            f'<td><span class="badge">{esc(ROLE_LABELS.get(r["role"], r["role"]))}</span></td>'
+            f'<td>{esc(r["student_code"])}</td><td>{esc(r["class_label"])}</td>'
+            f'<td>{esc(_tenants.get(tenant_of(r), ""))}</td>'
+            f'<td><span class="user-state {"on" if r["is_active"] else "off"}">'
+            f'{"فعال" if r["is_active"] else "غیرفعال"}</span></td>'
+            f'<td><form method="post" action="/admin/users/{r["id"]}/toggle">'
+            f'<button class="btn small secondary">تغییر وضعیت</button></form></td></tr>'
+        )
+    _body_rows = "".join(_body_rows)
+
+    content = f"""
+    <section class="users-page">
+      <header class="users-hero">
+        <div class="users-hero-copy">
+          <span class="users-eyebrow">مدیریت مدرسه</span>
+          <h1>مدیریت کاربران</h1>
+          <p>حساب‌های دانش‌آموزان، دبیران و مدیران را از یک صفحه بررسی و مدیریت کنید.</p>
+        </div>
+        <div class="users-hero-total">
+          <strong>{len(rows)}</strong><span>حساب ثبت‌شده</span>
+        </div>
+      </header>
+      <div class="users-stats">
+        <div class="users-stat"><span>دانش‌آموزان</span><strong>{_counts["student"]}</strong></div>
+        <div class="users-stat"><span>دبیران</span><strong>{_counts["teacher"]}</strong></div>
+        <div class="users-stat"><span>مدیران</span><strong>{_counts["admin"]}</strong></div>
+        <div class="users-stat"><span>حساب‌های فعال</span><strong>{_active}</strong></div>
+      </div>
+      {flash(query)}
+      <form method="post" action="/admin/users/create" class="card users-create-form">
+        <div class="users-section-heading">
+          <div><span class="users-section-kicker">ثبت حساب جدید</span><h2>افزودن کاربر</h2></div>
+          <span class="users-section-note">اطلاعات ورود و مشخصات فردی</span>
+        </div>
+        <div class="field-row">
+          <div><label>نام کاربری</label><input name="username" required autocomplete="off"></div>
+          <div><label>رمز عبور</label><input name="password" type="password" required autocomplete="new-password"></div>
+          <div><label>نام و نام خانوادگی</label><input name="full_name"></div>
+          <div><label>نقش</label><select name="role">
+            <option value="student">دانش‌آموز</option><option value="teacher">دبیر</option>
+            <option value="admin">مدیر</option></select></div>
+          <div><label>کد دانش‌آموزی/ملی</label><input name="student_code"></div>
+          <div><label>موبایل</label><input name="phone" inputmode="tel"></div>
+          <div><label>کلاس (برچسب)</label><input name="class_label"></div>
+          {_tenant_options}
+        </div>
+        <div class="users-form-actions"><button class="btn">ثبت کاربر</button></div>
+      </form>
+      <section class="card users-list-card">
+        <div class="users-list-heading">
+          <div><h2>فهرست کاربران</h2><p>برای پیدا کردن حساب، نام، نام کاربری یا کد را جست‌وجو کنید.</p></div>
+          <label class="users-search"><span>جست‌وجو</span>
+            <input id="usersSearch" type="search" placeholder="نام، نام کاربری، کد یا کلاس…">
+          </label>
+        </div>
+        <div class="users-table-scroll">
+          <table class="users-table" id="usersTable">
+            <thead><tr><th>نام و نام کاربری</th><th>نقش</th><th>کد</th>
+            <th>کلاس</th><th>مدرسه</th><th>وضعیت</th><th></th></tr></thead>
+            <tbody>{_body_rows or '<tr><td colspan="7" class="muted">کاربری ثبت نشده است.</td></tr>'}</tbody>
+          </table>
+        </div>
+        <p class="users-empty" id="usersEmpty" hidden>کاربری با این عبارت پیدا نشد.</p>
+      </section>
+    </section>
+    <script>
+    (function() {{
+      var q=document.getElementById('usersSearch'), table=document.getElementById('usersTable');
+      if(!q||!table)return;
+      q.addEventListener('input',function() {{
+        var term=(q.value||'').trim().toLocaleLowerCase();
+        var shown=0;
+        table.querySelectorAll('[data-user-row]').forEach(function(row) {{
+          var match=(row.getAttribute('data-user-search')||'').toLocaleLowerCase().indexOf(term)>=0;
+          row.hidden=!match;
+          if(match)shown++;
+        }});
+        var empty=document.getElementById('usersEmpty');
+        if(empty)empty.hidden=shown!==0;
+      }});
+    }})();
+    </script>"""
+    return layout(db, user, "کاربران", content)
 
 def import_page(db, user, query, stats=None):
     stats_html = ""
@@ -1722,7 +1792,7 @@ def classroom_page(db, user, cls):
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="10">
 <title>{esc(cls["title"])} | در انتظار شروع کلاس</title>
-<link rel="stylesheet" href="/static/style.css?v=20">
+<link rel="stylesheet" href="/static/style.css?v=21">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1768,7 +1838,7 @@ def classroom_page(db, user, cls):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>انتخاب زنگ | {esc(cls["title"])}</title>
-<link rel="stylesheet" href="/static/style.css?v=20">
+<link rel="stylesheet" href="/static/style.css?v=21">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1924,14 +1994,14 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
     names_script = ('<script>window.__names=' + json.dumps(
         _names_map, ensure_ascii=False) + ';</script>')
     scripts = (access_script + names_script + '<script src="/static/galene-protocol.js?v=1"></script>'
-               '<script src="/static/classroom.js?v=24" defer></script>'
+               '<script src="/static/classroom.js?v=25" defer></script>'
                '<script src="/static/app.js?v=6" defer></script>')
     return f"""<!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(cls["title"])} | کلاس زنده — {esc(s.get("school_name") or "مدرسه")}</title>
-<link rel="stylesheet" href="/static/style.css?v=20">
+<link rel="stylesheet" href="/static/style.css?v=21">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Vazirmatn-FD-Regular.woff2">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 {extra}
@@ -2676,7 +2746,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def stream_file(self, full_path, content_type=None, filename=None,
-                    cache_seconds=None):
+                    cache_seconds=None, cache_private=False):
         """Stream a file in chunks (never whole-file in RAM), with Range
         support so PDF/video seeking works and large downloads do not
         block the portal process."""
@@ -2712,7 +2782,9 @@ class Handler(BaseHTTPRequestHandler):
         if status == 206:
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         if cache_seconds is not None:
-            self.send_header("Cache-Control", "public, max-age=%d" % int(cache_seconds))
+            _cache_scope = "private" if cache_private else "public"
+            self.send_header("Cache-Control", "%s, max-age=%d" %
+                             (_cache_scope, int(cache_seconds)))
         if filename:
             safe_name = urllib.parse.quote(str(filename))
             self.send_header("Content-Disposition",
@@ -2921,15 +2993,32 @@ class Handler(BaseHTTPRequestHandler):
             if not user:
                 return
             book = db.conn.execute("SELECT * FROM books WHERE id=?", (int(m.group(1)),)).fetchone()
-            if not book or book["kind"] != "pdf" or not book_visible_to(book, user, db):
+            if not book or book["kind"] != "pdf":
                 return self.send_html("یافت نشد", 404)
+
+            # A document selected as a whiteboard background is visible to
+            # the participants of that class. The direct library/download
+            # permission below remains unchanged.
+            _page_visible = book_visible_to(book, user, db)
+            if not _page_visible:
+                _boards = db.conn.execute(
+                    "SELECT class_id FROM whiteboards WHERE background_book_id=?",
+                    (book["id"],)).fetchall()
+                for _board in _boards:
+                    _board_cls = get_class(db, int(_board["class_id"]))
+                    if can_enter_class(user, _board_cls):
+                        _page_visible = True
+                        break
+            if not _page_visible:
+                return self.send_html("یافت نشد", 404)
+
             full = os.path.join(UPLOADS_DIR, os.path.basename(book["stored_name"] or ""))
             if not os.path.isfile(full):
                 return self.send_html("فایل روی سرور نیست", 404)
             png = _render_pdf_page(book, int(m.group(2)))
             if png and os.path.isfile(png):
                 return self.stream_file(png, filename=f"page-{m.group(2)}.png",
-                                        cache_seconds=86400)
+                                        cache_seconds=86400, cache_private=True)
             return self.send_html(
                 "نمایش PDF در حال حاضر ممکن نیست؛ نصب بودن poppler-utils روی سرور را بررسی کنید.",
                 503,
