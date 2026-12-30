@@ -2303,7 +2303,9 @@ class PortalTest(unittest.TestCase):
                        b"object-fit', 'fill'",
                        b"inner.style.setProperty('inset', '0 auto auto 0', 'important')",
                        b"wbHost.clientWidth", b"wbHost.clientHeight",
-                       b"width', WB_LOGICAL_W + 'px'"):
+                       b"width', WB_LOGICAL_W + 'px'",
+                       b"wbZoom.tx = (parseFloat(view.txr) || 0) * width",
+                       b"wbZoom.ty = (parseFloat(view.tyr) || 0) * height"):
             self.assertIn(marker, js)
 
         status, _h, css = self.admin.request("GET", "/static/style.css?v=25")

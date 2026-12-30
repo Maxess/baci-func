@@ -1979,11 +1979,11 @@ function wbApplyView(view, version) {
     // apply those device-specific transforms to the fixed shared canvas.
     if (!view || view.space !== WB_SPACE || !wbHost) return;
     if (view.ts && view.ts === wbViewMine) return;
-    var r = wbHost.getBoundingClientRect();
-    if (!r.width || !r.height) return;
+    var width = wbHost.clientWidth, height = wbHost.clientHeight;
+    if (!width || !height) return;
     wbZoom.s = Math.min(4, Math.max(0.5, parseFloat(view.s) || 1));
-    wbZoom.tx = (parseFloat(view.txr) || 0) * r.width;
-    wbZoom.ty = (parseFloat(view.tyr) || 0) * r.height;
+    wbZoom.tx = (parseFloat(view.txr) || 0) * width;
+    wbZoom.ty = (parseFloat(view.tyr) || 0) * height;
     wbZoomClamp();
     wbApplyZoom();
     var pg = parseInt(view.page, 10) || 0;
