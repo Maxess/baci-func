@@ -370,6 +370,7 @@ def _svg_icon(name, size=19):
 # provided by the OS package manager, has a smaller Python footprint, and
 # keeps PDF parsing/rendering out of the portal process' Python heap.
 _PDF_PAGE_COUNTS = {}
+_PDF_PAGE_COUNT_LOCKS = {}
 _PDF_RENDER_LOCKS = {}
 _PDF_RENDER_LOCKS_GUARD = threading.Lock()
 
@@ -391,29 +392,33 @@ def _pdf_page_count(book):
         return None
     try:
         st = os.stat(src)
-        key = (int(book["id"]), book["stored_name"] or "", st.st_size, st.st_mtime_ns)
+        key = (os.path.realpath(src), int(book["id"]), book["stored_name"] or "",
+               st.st_size, st.st_mtime_ns)
     except (OSError, TypeError, ValueError, KeyError):
         return None
-    if key in _PDF_PAGE_COUNTS:
-        return _PDF_PAGE_COUNTS[key]
-    env = os.environ.copy()
-    env["LC_ALL"] = "C"
-    try:
-        proc = subprocess.run(
-            ["pdfinfo", src], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            text=True, encoding="utf-8", errors="replace", timeout=12,
-            check=False, env=env,
-        )
-        match = re.search(r"^Pages:\s*(\d+)\s*$", proc.stdout or "", re.MULTILINE)
-        count = int(match.group(1)) if proc.returncode == 0 and match else None
-        if count is not None and count < 1:
+    with _PDF_RENDER_LOCKS_GUARD:
+        lock = _PDF_PAGE_COUNT_LOCKS.setdefault(key, threading.Lock())
+    with lock:
+        if key in _PDF_PAGE_COUNTS:
+            return _PDF_PAGE_COUNTS[key]
+        env = os.environ.copy()
+        env["LC_ALL"] = "C"
+        try:
+            proc = subprocess.run(
+                ["pdfinfo", src], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                text=True, encoding="utf-8", errors="replace", timeout=12,
+                check=False, env=env,
+            )
+            match = re.search(r"^Pages:\s*(\d+)\s*$", proc.stdout or "", re.MULTILINE)
+            count = int(match.group(1)) if proc.returncode == 0 and match else None
+            if count is not None and count < 1:
+                count = None
+        except (OSError, subprocess.SubprocessError, ValueError):
             count = None
-    except (OSError, subprocess.SubprocessError, ValueError):
-        count = None
-    if len(_PDF_PAGE_COUNTS) >= 512:
-        _PDF_PAGE_COUNTS.pop(next(iter(_PDF_PAGE_COUNTS)))
-    _PDF_PAGE_COUNTS[key] = count
-    return count
+        if len(_PDF_PAGE_COUNTS) >= 512:
+            _PDF_PAGE_COUNTS.pop(next(iter(_PDF_PAGE_COUNTS)))
+        _PDF_PAGE_COUNTS[key] = count
+        return count
 
 
 def _render_pdf_page(book, page):
