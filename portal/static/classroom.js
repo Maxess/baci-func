@@ -1826,6 +1826,49 @@ function wbPageLabelUpdate() {
 
 var pdfDocs = {};
 
+function wbFitPdfPage(img) {
+    if (!img || !img.naturalWidth || !img.naturalHeight) return;
+    var frame = img.closest('.pdf-page-frame');
+    if (!frame) return;
+    // clientWidth/clientHeight are layout dimensions, unaffected by boardInner's zoom transform.
+    var w = frame.clientWidth, h = frame.clientHeight;
+    if (!w || !h) return;
+    var scale = Math.min(w / img.naturalWidth, h / img.naturalHeight);
+    if (!isFinite(scale) || scale <= 0) return;
+    var width = Math.max(1, Math.round(img.naturalWidth * scale));
+    var height = Math.max(1, Math.round(img.naturalHeight * scale));
+    img.style.setProperty('position', 'absolute', 'important');
+    img.style.setProperty('left', Math.round((w - width) / 2) + 'px', 'important');
+    img.style.setProperty('top', Math.round((h - height) / 2) + 'px', 'important');
+    img.style.setProperty('right', 'auto', 'important');
+    img.style.setProperty('bottom', 'auto', 'important');
+    img.style.setProperty('width', width + 'px', 'important');
+    img.style.setProperty('height', height + 'px', 'important');
+    img.style.setProperty('min-width', '0', 'important');
+    img.style.setProperty('min-height', '0', 'important');
+    img.style.setProperty('max-width', 'none', 'important');
+    img.style.setProperty('max-height', 'none', 'important');
+    img.style.setProperty('object-fit', 'fill', 'important');
+}
+
+var wbPdfFrameObserver = null;
+function wbObservePdfFrames() {
+    if (!window.ResizeObserver) return;
+    if (!wbPdfFrameObserver) {
+        wbPdfFrameObserver = new ResizeObserver(function (entries) {
+            entries.forEach(function (entry) {
+                var img = entry.target.querySelector('.pdf-page-img');
+                if (img) wbFitPdfPage(img);
+            });
+        });
+    }
+    document.querySelectorAll('.pdf-page-frame').forEach(function (frame) {
+        if (frame.__wbPdfObserved) return;
+        frame.__wbPdfObserved = true;
+        wbPdfFrameObserver.observe(frame);
+    });
+}
+
 function wbRenderPdfs() {
     /* Rendered PNG pages are the universal PDF surface. Never point an
        <img> at the raw PDF URL: an image element cannot render PDF bytes. */
@@ -1850,7 +1893,10 @@ function wbRenderPdfs() {
                 host.appendChild(note);
             }
         }
-        img.addEventListener('load', clearError);
+        img.addEventListener('load', function () {
+            clearError();
+            wbFitPdfPage(img);
+        });
         img.addEventListener('error', function () {
             if (!img.__pdfRetryCount) {
                 img.__pdfRetryCount = 1;
@@ -1861,10 +1907,12 @@ function wbRenderPdfs() {
             }
             showError();
         });
+        if (img.complete && img.naturalWidth) wbFitPdfPage(img);
         if (img.complete && !img.naturalWidth) {
             img.dispatchEvent(new Event('error'));
         }
     });
+    wbObservePdfFrames();
 }
 
 function wbReloadBgForPage() {
@@ -2054,14 +2102,21 @@ function wbInit() {
         if (zr && !zr.querySelector('svg')) zr.insertAdjacentHTML('afterbegin', icon('frame', 18));
         if (cbIcon && !cbIcon.querySelector('svg')) cbIcon.insertAdjacentHTML('afterbegin', icon('trash', 18));
 
+        function wbToolCursor(t) {
+            return t === 'laser' ? 'none' : (t === 'erase' ? 'cell' : (t === 'hand' ? 'grab' : 'crosshair'));
+        }
         function setTool(t) {
             wbTool = t;
-            [[penBtn, 'pen'], [eraseBtn, 'erase'], [laserBtn, 'laser']].forEach(function (pair) {
-                if (pair[0]) pair[0].classList.toggle('active', t === pair[1]);
+            [[handBtn, 'hand'], [penBtn, 'pen'], [eraseBtn, 'erase'], [laserBtn, 'laser']].forEach(function (pair) {
+                if (!pair[0]) return;
+                var active = t === pair[1];
+                pair[0].classList.toggle('active', active);
+                pair[0].setAttribute('aria-pressed', active ? 'true' : 'false');
             });
             wbCanvas.style.pointerEvents = 'auto';
-            wbCanvas.style.cursor = t === 'laser' ? 'none' : (t === 'erase' ? 'cell' : 'crosshair');
+            wbCanvas.style.cursor = wbToolCursor(t);
         }
+        if (handBtn) handBtn.addEventListener('click', function () { setTool('hand'); });
         if (penBtn) penBtn.addEventListener('click', function () { setTool('pen'); });
         if (eraseBtn) eraseBtn.addEventListener('click', function () { setTool('erase'); });
         if (laserBtn) laserBtn.addEventListener('click', function () { setTool('laser'); });
@@ -2080,14 +2135,22 @@ function wbInit() {
 
         var panDrag = null, spaceDown = false;
         document.addEventListener('keydown', function (e) {
-            if (e.code === 'Space' && !/INPUT|TEXTAREA|SELECT/.test(((e.target || {}).tagName) || '')) spaceDown = true;
+            var tag = ((e.target || {}).tagName || '').toUpperCase();
+            if (/INPUT|TEXTAREA|SELECT/.test(tag) || e.ctrlKey || e.metaKey || e.altKey) return;
+            if (e.code === 'Space') { spaceDown = true; return; }
+            var key = (e.key || '').toLowerCase();
+            if (key === 'h') setTool('hand');
+            else if (key === 'p') setTool('pen');
+            else if (key === 'e') setTool('erase');
+            else if (key === 'l') setTool('laser');
         });
         document.addEventListener('keyup', function (e) { if (e.code === 'Space') spaceDown = false; });
 
         wbCanvas.addEventListener('pointerdown', function (e) {
             if (e.pointerType === 'touch') e.preventDefault();
             try { wbCanvas.setPointerCapture(e.pointerId); } catch (err) { }
-            if ((e.pointerType === 'mouse' && e.button === 1) || spaceDown) {
+            if ((e.pointerType === 'mouse' && e.button === 1) || spaceDown ||
+                (wbTool === 'hand' && e.pointerType === 'mouse')) {
                 panDrag = {id: e.pointerId, x: e.clientX, y: e.clientY};
                 wbCanvas.style.cursor = 'grabbing';
                 e.preventDefault();
@@ -2100,10 +2163,16 @@ function wbInit() {
                 wbLaserCur = null;
                 var a = ptrs[ids[0]], b = ptrs[ids[1]];
                 pinch = {d: Math.hypot(a.x - b.x, a.y - b.y), cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2};
+                panDrag = null;
                 wbRender();
                 return;
             }
             if (ids.length > 1) return;
+            if (wbTool === 'hand') {
+                panDrag = {id: e.pointerId, x: e.clientX, y: e.clientY};
+                wbCanvas.style.cursor = 'grabbing';
+                return;
+            }
             var p = wbPos(e);
             if (wbTool === 'laser') {
                 wbLaserCur = wbLaserAddLocal(wbUid(), [p[0], p[1]]);
@@ -2186,7 +2255,7 @@ function wbInit() {
         function wbPointerEnd(e) {
             if (panDrag && e.pointerId === panDrag.id) {
                 panDrag = null;
-                wbCanvas.style.cursor = wbTool === 'laser' ? 'none' : (wbTool === 'erase' ? 'cell' : 'crosshair');
+                wbCanvas.style.cursor = wbToolCursor(wbTool);
             }
             wbLaserCur = null;
             delete ptrs[e.pointerId];
@@ -2421,7 +2490,18 @@ function wbInit() {
         wbCanvas.addEventListener('pointercancel', wbViewerPointerEnd);
     }
 
-    window.addEventListener('resize', function () { wbRender(); wbRenderPdfs(); });
+    window.addEventListener('resize', function () {
+        wbRender();
+        wbRenderPdfs();
+        document.querySelectorAll('.pdf-page-img').forEach(wbFitPdfPage);
+    });
+    window.addEventListener('orientationchange', function () {
+        setTimeout(function () {
+            wbRender();
+            wbRenderPdfs();
+            document.querySelectorAll('.pdf-page-img').forEach(wbFitPdfPage);
+        }, 80);
+    });
     document.addEventListener('visibilitychange', function () {
         if (!document.hidden && !joined) wbReconcile();
     });

@@ -2259,12 +2259,6 @@ body.classroom-page .board-inner .board-bg{
   display:grid!important;place-items:center!important;overflow:hidden!important;
   width:100%;height:100%;
 }
-body.classroom-page .board-bg > .pdf-page-img{
-  position:absolute!important;inset:0!important;display:block!important;
-  width:100%!important;height:100%!important;min-width:0!important;min-height:0!important;
-  max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;
-  border:0!important;object-fit:contain!important;object-position:50% 50%!important;
-}
 body.classroom-page .pdf-page-error{
   position:absolute;inset:0;z-index:5;display:flex;align-items:center;justify-content:center;
   padding:18px;text-align:center;direction:rtl;color:#8b3540;
@@ -2506,4 +2500,158 @@ body.classroom-page .board-inner .board-bg .pdf-page-frame>.pdf-page-img{
   body:not(.classroom-page) .layout.public-layout .grid{
     grid-template-columns:repeat(2,minmax(0,1fr));
   }
+}
+
+
+/* ============================================================
+   v24 — unified classroom whiteboard workspace.
+   One viewport, one scale system, explicit PDF page fitting,
+   accessible tool states, and touch-sized controls.
+   ============================================================ */
+body.classroom-page .board-section{
+  display:flex!important;flex-direction:column!important;min-width:0!important;min-height:0!important;
+  overflow:hidden!important;background:#fff!important;border:1px solid #d9e2ed!important;
+  border-radius:16px!important;box-shadow:0 8px 26px rgba(15,35,64,.06)!important;
+}
+body.classroom-page .board-toolbar{
+  position:relative!important;display:flex!important;flex-wrap:nowrap!important;
+  align-items:center!important;justify-content:space-between!important;gap:12px!important;
+  width:100%!important;min-height:58px!important;margin:0!important;padding:8px 12px!important;
+  overflow-x:auto!important;overflow-y:hidden!important;overscroll-behavior-x:contain;
+  scrollbar-width:none;background:#f8fafc!important;border:0!important;
+  border-bottom:1px solid #e2e8f0!important;border-radius:0!important;box-shadow:none!important;
+}
+body.classroom-page .board-toolbar::-webkit-scrollbar,
+body.classroom-page .board-footer::-webkit-scrollbar{display:none}
+body.classroom-page .board-primary{flex:0 0 auto!important;min-width:max-content;margin-inline-start:auto}
+body.classroom-page .board-heading{display:flex;align-items:center;gap:8px}
+body.classroom-page .board-heading h2{margin:0!important;color:#1e3552!important;font-size:13px!important;font-weight:800!important}
+body.classroom-page .board-heading svg{color:#2563eb}
+body.classroom-page .ink-tools{
+  display:flex!important;align-items:center!important;flex:0 0 auto!important;flex-wrap:nowrap!important;
+  gap:6px!important;min-width:max-content;padding:3px 5px;border:1px solid #e1e8f1;
+  border-radius:12px;background:#fff;
+}
+body.classroom-page .ink-tools .wbtn,
+body.classroom-page .board-footer .wbtn{
+  width:42px!important;height:42px!important;min-width:42px!important;min-height:42px!important;
+  display:inline-flex!important;align-items:center!important;justify-content:center!important;
+  border:1px solid #dbe4ef!important;border-radius:11px!important;background:#fff!important;
+  color:#405774!important;box-shadow:0 1px 2px rgba(15,35,64,.035)!important;
+  transition:background .14s,border-color .14s,color .14s,box-shadow .14s;
+}
+body.classroom-page .ink-tools .wbtn:hover,
+body.classroom-page .board-footer .wbtn:hover{
+  color:#1d4ed8!important;background:#f1f6ff!important;border-color:#bfd5f7!important;
+}
+body.classroom-page .ink-tools .wbtn.active{
+  color:#174ea6!important;background:#eaf2ff!important;border-color:#8cb5f3!important;
+  box-shadow:inset 0 0 0 1px #c8dcfb!important;
+}
+body.classroom-page .ink-tools .wbtn.danger{color:#b42332!important}
+body.classroom-page .ink-tools #brushColor{
+  width:40px!important;height:40px!important;min-width:40px!important;min-height:40px!important;
+  padding:4px!important;border:1px solid #d8e1eb!important;border-radius:11px!important;
+  background:#fff!important;cursor:pointer;
+}
+body.classroom-page .ink-tools #brushSize{
+  width:92px!important;min-width:76px!important;height:34px!important;min-height:34px!important;
+  margin:0 2px!important;padding:0!important;accent-color:#2563eb;cursor:pointer;
+}
+body.classroom-page .board-wrap{
+  position:relative!important;display:block!important;flex:0 0 auto!important;width:100%!important;
+  height:auto!important;aspect-ratio:16/9!important;min-height:0!important;max-height:none!important;
+  overflow:hidden!important;background:#edf2f7!important;border:0!important;border-radius:0!important;
+  box-shadow:none!important;touch-action:none!important;overscroll-behavior:contain;isolation:isolate;
+}
+body.classroom-page .board-inner{
+  position:absolute!important;transform-origin:0 0!important;background:#edf2f7!important;
+  background-image:radial-gradient(rgba(100,116,139,.17) .75px,transparent .9px)!important;
+  background-size:20px 20px!important;overflow:visible!important;
+}
+body.classroom-page .board-inner .board-bg{
+  position:absolute!important;inset:0!important;display:block!important;width:100%!important;height:100%!important;
+  z-index:0!important;overflow:hidden!important;background:transparent!important;pointer-events:none!important;
+}
+body.classroom-page .board-inner .board-bg .pdf-page-frame{
+  position:absolute!important;inset:0!important;display:block!important;width:100%!important;height:100%!important;
+  margin:0!important;padding:0!important;overflow:hidden!important;background:transparent!important;
+}
+body.classroom-page .board-inner .board-bg .pdf-page-frame>.pdf-page-img{
+  display:block!important;box-sizing:border-box!important;max-width:none!important;max-height:none!important;
+  border:1px solid #d8e1eb!important;border-radius:2px!important;background:#fff!important;
+  box-shadow:0 9px 28px rgba(15,35,64,.18)!important;object-fit:fill!important;object-position:center center!important;
+}
+body.classroom-page .board-bg iframe,
+body.classroom-page .board-bg>img:not(.pdf-page-img),
+body.classroom-page .board-bg video{
+  display:block;width:100%;height:100%;border:0;object-fit:contain;background:#fff;
+}
+body.classroom-page .board-video-layer{
+  position:absolute!important;inset:0!important;z-index:1!important;background:transparent!important;pointer-events:none!important;
+}
+body.classroom-page #boardCanvas{
+  position:absolute!important;inset:0!important;z-index:2!important;display:block!important;
+  width:100%!important;height:100%!important;pointer-events:auto!important;touch-action:none!important;
+  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
+}
+body.classroom-page .wb-laser-canvas{
+  position:absolute!important;inset:0!important;z-index:3!important;width:100%!important;height:100%!important;pointer-events:none!important;
+}
+body.classroom-page .wb-laser{position:absolute!important;z-index:4!important;pointer-events:none!important}
+body.classroom-page .board-footer{
+  display:flex!important;align-items:center!important;justify-content:space-between!important;flex-wrap:nowrap!important;
+  gap:8px!important;min-height:56px!important;padding:7px 10px!important;overflow-x:auto!important;overflow-y:hidden!important;
+  scrollbar-width:none;background:#fff!important;border-top:1px solid #e4eaf0!important;
+}
+body.classroom-page .board-footer .view-tools,
+body.classroom-page .board-footer .wb-page-group{
+  display:flex!important;align-items:center!important;gap:5px!important;flex-wrap:nowrap!important;
+}
+body.classroom-page .board-footer .view-tools{flex:0 0 auto;margin-inline-start:auto!important}
+body.classroom-page .board-footer .wb-page-group{flex:0 0 auto;margin-inline:auto!important}
+body.classroom-page .board-footer .zoom-label{
+  min-width:46px;text-align:center;color:#52657f;font-size:12px;font-variant-numeric:tabular-nums;font-weight:700;
+}
+body.classroom-page .board-footer .board-page{
+  flex:0 0 auto;min-width:54px;text-align:center;padding:5px 8px;border:1px solid #e0e7ef;
+  border-radius:9px;background:#f8fafc;color:#63748b;font-size:11px;
+}
+body.classroom-page .board-footer .present-file-btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:0 0 auto;min-height:42px;
+  padding:7px 12px;border:1px solid #d4e3f8;border-radius:10px;background:#f0f6ff;
+  color:#1d4ed8;font-weight:800;font-size:12px;
+}
+body.classroom-page .board-footer .board-fs-btn{flex:0 0 auto}
+body.classroom-page .board-viewer-hint{
+  display:none;margin:0;padding:6px 12px;color:#64748b;background:#f8fafc;
+  border-top:1px solid #edf1f6;font-size:11px;line-height:1.7;
+}
+@media(max-width:959px){
+  body.classroom-page .board-section{border-radius:13px!important}
+  body.classroom-page .board-toolbar{min-height:56px!important;justify-content:flex-start!important;gap:10px!important;padding:7px 9px!important}
+  body.classroom-page .board-primary{flex:0 0 auto!important}
+  body.classroom-page .ink-tools{gap:5px!important}
+  body.classroom-page .ink-tools .wbtn,
+  body.classroom-page .board-footer .wbtn{
+    width:44px!important;height:44px!important;min-width:44px!important;min-height:44px!important;
+  }
+  body.classroom-page .board-footer{min-height:58px!important;padding:6px 8px!important;gap:6px!important}
+  body.classroom-page .board-viewer-hint{display:block}
+}
+@media(max-width:480px){
+  body.classroom-page .board-toolbar{gap:7px!important}
+  body.classroom-page .board-heading h2{font-size:12px!important}
+  body.classroom-page .ink-tools #brushSize{width:62px!important;min-width:62px!important}
+  body.classroom-page .ink-tools #brushColor{width:38px!important;height:38px!important;min-width:38px!important}
+  body.classroom-page .board-footer .present-file-btn{padding-inline:9px}
+  body.classroom-page .board-footer .zoom-label{min-width:38px}
+}
+body.classroom-page .board-section:fullscreen{
+  width:100%!important;height:100%!important;max-width:none!important;display:flex!important;
+  flex-direction:column!important;padding:8px!important;background:#eef3f8!important;overflow:hidden!important;
+}
+body.classroom-page .board-section:fullscreen .board-wrap{
+  width:min(100%,177.78dvh)!important;max-width:100%!important;align-self:center;
+  flex:1 1 auto!important;height:auto!important;min-height:0!important;aspect-ratio:16/9!important;
 }

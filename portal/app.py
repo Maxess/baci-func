@@ -1074,7 +1074,7 @@ def layout(db, user, title, content, settings=None, extra_head=""):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)} | {school}</title>
-<link rel="stylesheet" href="/static/style.css?v=23">
+<link rel="stylesheet" href="/static/style.css?v=24">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
 <style>:root{{--primary:{esc(primary)};--accent:{esc(accent)}}}</style>
 {extra_head}
@@ -1689,7 +1689,8 @@ def classroom_page(db, user, cls):
             """
             tools_inner = f"""
             <span class="ink-tools">
-              <button class="wbtn active" id="wbToolPen" type="button" title="قلم" aria-label="قلم">{_svg_icon('pen', 19)}</button>
+              <button class="wbtn" id="wbToolHand" type="button" title="جابجایی تخته" aria-label="جابجایی تخته" aria-pressed="false">{_svg_icon('mouse', 19)}</button>
+              <button class="wbtn active" id="wbToolPen" type="button" title="قلم" aria-label="قلم" aria-pressed="true">{_svg_icon('pen', 19)}</button>
               <button class="wbtn" id="wbToolErase" type="button" title="پاک‌کن" aria-label="پاک‌کن">{_svg_icon('eraser', 19)}</button>
               <button class="wbtn" id="wbToolLaser" type="button" title="اشاره‌گر لیزری" aria-label="اشاره‌گر لیزری">{_svg_icon('laser', 19)}</button>
               <input type="color" id="brushColor" value="#facc15" title="رنگ قلم" aria-label="رنگ قلم">
@@ -1697,7 +1698,7 @@ def classroom_page(db, user, cls):
               <button class="wbtn danger" id="clearBoard" type="button" title="پاک کردن همه نوشته‌ها" aria-label="پاک کردن همه">{_svg_icon('trash', 18)}</button>
             </span>
             """
-        viewer_hint = ("" if can_draw else '<p class="board-viewer-hint">برای بزرگ‌نمایی، دو انگشت را از هم باز کنید؛ برای جابه‌جایی، پس از بزرگ‌نمایی یک انگشت را روی تخته بکشید. نوشتن قلم برای حساب دانش‌آموز غیرفعال است.</p>')
+        viewer_hint = ("" if can_draw else '<p class="board-viewer-hint">برای جابه‌جایی روی تخته بکشید و برای بزرگ‌نمایی دو انگشت را باز کنید. این حساب فقط اجازهٔ مشاهده دارد.</p>')
         toolbar_html = ('<div class="board-toolbar" id="boardToolbar">'
                         '<span class="board-primary"><span class="board-heading">'
                         + _svg_icon('board', 20) + '<h2>تختهٔ کلاس</h2></span></span>'
@@ -1797,7 +1798,7 @@ def classroom_page(db, user, cls):
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="10">
 <title>{esc(cls["title"])} | در انتظار شروع کلاس</title>
-<link rel="stylesheet" href="/static/style.css?v=23">
+<link rel="stylesheet" href="/static/style.css?v=24">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1843,7 +1844,7 @@ def classroom_page(db, user, cls):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>انتخاب زنگ | {esc(cls["title"])}</title>
-<link rel="stylesheet" href="/static/style.css?v=23">
+<link rel="stylesheet" href="/static/style.css?v=24">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1999,14 +2000,14 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
     names_script = ('<script>window.__names=' + json.dumps(
         _names_map, ensure_ascii=False) + ';</script>')
     scripts = (access_script + names_script + '<script src="/static/galene-protocol.js?v=1"></script>'
-               '<script src="/static/classroom.js?v=26" defer></script>'
+               '<script src="/static/classroom.js?v=27" defer></script>'
                '<script src="/static/app.js?v=6" defer></script>')
     return f"""<!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(cls["title"])} | کلاس زنده — {esc(s.get("school_name") or "مدرسه")}</title>
-<link rel="stylesheet" href="/static/style.css?v=23">
+<link rel="stylesheet" href="/static/style.css?v=24">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Vazirmatn-FD-Regular.woff2">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 {extra}
