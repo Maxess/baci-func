@@ -2313,7 +2313,7 @@ class PortalTest(unittest.TestCase):
         for marker in (b"v24 \xe2\x80\x94 unified classroom whiteboard workspace",
                        b"pdf-page-frame", b"aspect-ratio:16/9!important",
                        b"min-width:44px!important", b"board-footer",
-                       b"v25 — lock the transformed board",
+                       "v25 — lock the transformed board".encode("utf-8"),
                        b"body.classroom-page .board-inner #boardCanvas",
                        b"width:1600px!important;height:900px!important"):
             self.assertIn(marker, css)
