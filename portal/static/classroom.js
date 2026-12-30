@@ -948,13 +948,25 @@ function onDownStream(s) {
         entry.speaker.textContent = fullNameFor(s.username);
     }
     s.onclose = function (replace) {
-        if (s.label === 'screenshare') { remoteScreenStream = null; syncBoardVideoRemote(); }
+        if (s.label === 'screenshare') {
+            if (remoteScreenTile === entry.tile) {
+                remoteScreenStream = null;
+                remoteScreenTile = null;
+            }
+            entry.tile.classList.remove('tile-board-mirror');
+            syncBoardVideoRemote();
+        }
         if (s.username) delete qualityPcs[s.username];
         if (!replace) removeTile(key);
     };
     s.onerror = function (e) { console.error(e); };
     s.ondowntrack = function (track, transceiver, stream) {
         attach(entry, stream);
+        if (s.label === 'screenshare') {
+            remoteScreenStream = stream || s.stream || null;
+            remoteScreenTile = entry.tile;
+            syncBoardVideoRemote();
+        }
         if (track) {
             var _up = function () { updateTileVis(entry); };
             track.onmute = _up;
@@ -967,7 +979,8 @@ function onDownStream(s) {
     };
     if (s.stream) attach(entry, s.stream);
     if (s.label === 'screenshare') {
-        remoteScreenStream = s.stream || null;
+        remoteScreenStream = s.stream || remoteScreenStream || null;
+        remoteScreenTile = entry.tile;
         syncBoardVideoRemote();
     }
     if (s.label === 'screenshare' && !entry.__fsWired) {
@@ -1054,7 +1067,10 @@ function stopUpstream(kind) {
     try { s.close(); } catch (e) { }
     if (kind === 'camera') myCamera = null; else myScreen = null;
     removeTile('up:' + kind);
-    if (kind === 'screenshare') clearPresentPreview();
+    if (kind === 'screenshare') {
+        clearPresentPreview();
+        syncBoardVideoRemote();
+    }
     refreshControlStates();
 }
 
@@ -1062,13 +1078,27 @@ function stopUpstream(kind) {
    device and its frames are published as a screenshare stream — the
    file is never uploaded to or stored on the server. */
 var presentVideoEl = null;
-var boardVideoRemote = false, remoteScreenStream = null, remoteMirrorEl = null;
+var boardVideoRemote = false, remoteScreenStream = null, remoteScreenTile = null;
+var remoteMirrorEl = null, mirroredScreenTile = null;
 
 function syncBoardVideoRemote() {
     var layer = $('boardVideoLayer');
     if (!layer) return;
-    if (presentVideoEl) return;   // the presenter's own board video wins
-    if (boardVideoRemote && remoteScreenStream) {
+    // A locally presented video already owns this layer. Otherwise mirror
+    // the active screenshare stream directly; do not wait for a separate
+    // whiteboard "vid" flag (normal getDisplayMedia does not send one).
+    if (presentVideoEl) return;
+    var localEntry = tiles['up:screenshare'];
+    var stream = remoteScreenStream || (myScreen && myScreen.stream) || null;
+    var sourceTile = remoteScreenStream ? remoteScreenTile :
+        (localEntry ? localEntry.tile : null);
+    var hasVideo = !!(stream && stream.getVideoTracks && stream.getVideoTracks().length);
+    if (mirroredScreenTile && mirroredScreenTile !== sourceTile) {
+        mirroredScreenTile.classList.remove('tile-board-mirror');
+    }
+    if (sourceTile) sourceTile.classList.toggle('tile-board-mirror', hasVideo);
+    mirroredScreenTile = hasVideo ? sourceTile : null;
+    if (hasVideo) {
         if (!remoteMirrorEl || remoteMirrorEl.parentNode !== layer) {
             remoteMirrorEl = document.createElement('video');
             remoteMirrorEl.className = 'board-video-el';
