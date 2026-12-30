@@ -2317,7 +2317,8 @@ class PortalTest(unittest.TestCase):
                        b"wbZoom.s <= WB_ZOOM_MIN + 0.001",
                        b"wbZoom.s >= WB_ZOOM_MAX - 0.001",
                        b"pinch.d > 0 && d > 0",
-                       b"wbTool === 'hand' && e.pointerType !== 'touch'",
+                       b"if (wbTool === 'hand')",
+                       b"if (ptrs[e.pointerId]) ptrs[e.pointerId] = {x: e.clientX, y: e.clientY}",
                        b"wbZoom.tx += cx - pinch.cx",
                        b"wbZoom.ty += cy - pinch.cy"):
             self.assertIn(marker, js)
