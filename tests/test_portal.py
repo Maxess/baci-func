@@ -1731,7 +1731,7 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn(b".tile.local-tile video{transform:scaleX(-1)}", css)
         self.assertIn(b".tile.tile-screen video{transform:none!important}", css)
         self.assertIn(b"videos are never mirrored", css)
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=32")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=33")
         self.assertEqual(status, 200)
         # the local-tile class (self preview marker) is camera-only now
         self.assertIn(b"if (kind === 'camera') entry.tile.classList.add('local-tile')", js)
@@ -1905,7 +1905,7 @@ class PortalTest(unittest.TestCase):
     def test_fixed_whiteboard_coordinate_space_contract(self):
         # The board has one logical 16:9 coordinate plane; screen pixels
         # only affect fit-to-container, never the stored drawing coordinates.
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=32")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=33")
         self.assertEqual(status, 200)
         for marker in (b"baci-board-16x9-v1", b"WB_LOGICAL_W = 1600",
                        b"WB_LOGICAL_H = 900", b"WB_BITMAP_W = 1920",
@@ -1928,7 +1928,7 @@ class PortalTest(unittest.TestCase):
                        b".stage-burger{display:inline-flex", b".platform-clock",
                        b"backdrop-filter:blur(16px)"):
             self.assertIn(marker, css)
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=32")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=33")
         self.assertEqual(status, 200)
         self.assertIn(b"wbApplyView", js)
         self.assertIn(b"whiteboard/view", js)
@@ -2031,7 +2031,7 @@ class PortalTest(unittest.TestCase):
                      b'id="wbFullscreen"', b'window.__names',
                      b'id="deleteBoardFileBtn"'):
             self.assertIn(here, body)
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=32")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=33")
         self.assertEqual(status, 200)
         for marker_ in (b"accessall", b"accessForUser", b"acc-toggle",
                         b"presentVideoFile", b"captureStream", b"opts.stream",
@@ -2215,7 +2215,7 @@ class PortalTest(unittest.TestCase):
                        b".users-hero", b".users-stats", b".users-table-scroll"):
             self.assertIn(marker, css)
 
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=32")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=33")
         self.assertEqual(status, 200)
         self.assertIn(b"__pdfRetryCount", js)
         self.assertIn(b"pdf-page-error", js)
@@ -2251,7 +2251,7 @@ class PortalTest(unittest.TestCase):
         self.assertIn(b'class="board-viewer-hint"', student_page)
         self.assertNotIn(b'id="wbToolPen"', student_page)
 
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=32")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=33")
         self.assertEqual(status, 200)
         for marker in (b"Read-only users may navigate", b"viewPointers",
                        b"wbViewerPointerEnd", b"e.pointerType === 'touch'",
@@ -2296,7 +2296,7 @@ class PortalTest(unittest.TestCase):
         self.assertIn(b'id="boardInner"', teacher_page)
         self.assertIn(b'class="board-viewer-hint"', teacher_page)
 
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=32")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=33")
         self.assertEqual(status, 200)
         for marker in (b"function wbFitPdfPage", b"wbObservePdfFrames",
                        b"function wbToolCursor", b"setTool('hand')",
@@ -2309,10 +2309,14 @@ class PortalTest(unittest.TestCase):
                        b"wbZoom.ty = (parseFloat(view.tyr) || 0) * height",
                        b"dw > m.width", b"dh > m.height",
                        b"var rect = wbHost.getBoundingClientRect()",
-                       b"var originX = m.x + wbZoom.tx, originY = m.y + wbZoom.ty",
-                       b"wbZoom.tx = px - (px - originX) * ratio - m.x",
-                       b"wbZoom.ty = py - (py - originY) * ratio - m.y",
-                       b"m.width - dw - m.x", b"m.height - dh - m.y",
+                       b"var scaledWidth = WB_LOGICAL_W * total, scaledHeight = WB_LOGICAL_H * total",
+                       b"var x = (m.width - scaledWidth) / 2 + wbZoom.tx",
+                       b"var y = (m.height - scaledHeight) / 2 + wbZoom.ty",
+                       b"var originX = (m.width - oldWidth) / 2 + wbZoom.tx",
+                       b"var originY = (m.height - oldHeight) / 2 + wbZoom.ty",
+                       b"wbZoom.tx = px - (px - originX) * ratio - baseX",
+                       b"wbZoom.ty = py - (py - originY) * ratio - baseY",
+                       b"m.width - dw", b"m.height - dh",
                        b"var WB_ZOOM_MIN = 0.8, WB_ZOOM_MAX = 4",
                        b"Math.max(WB_ZOOM_MIN, parseFloat(view.s) || 1)",
                        b"Math.max(WB_ZOOM_MIN, wbZoom.s * factor)",
