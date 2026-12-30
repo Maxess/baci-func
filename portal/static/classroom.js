@@ -1422,6 +1422,9 @@ function onFileTransfer(f) {
 /* ------------------------------------------------------------------ */
 
 var wbCanvas = null, wbHost = null, wbCtx = null;
+var WB_SPACE = 'baci-board-16x9-v1';
+var WB_LOGICAL_W = 1600, WB_LOGICAL_H = 900;
+var WB_BITMAP_W = 1920, WB_BITMAP_H = 1080;
 var wbStrokes = [];          // finalized strokes (snapshot + Galene + own)
 var wbLive = {};             // id -> in-progress stroke received from peers
 var wbDead = {};             // ids invalidated by a clear
@@ -1637,24 +1640,22 @@ function wbScheduleRender() {
 }
 
 function wbRender() {
-    if (!wbCanvas || !wbCtx) return;
-    var r = wbHost.getBoundingClientRect();
-    var w = Math.max(600, Math.round(r.width * 2));
-    var h = Math.max(600, Math.round(r.height * 2));
-    if (wbCanvas.width !== w || wbCanvas.height !== h) {
-        wbCanvas.width = w;
-        wbCanvas.height = h;
-        var inner = $('boardInner');
-        if (inner) {
-            inner.style.width = w + 'px';
-            inner.style.height = h + 'px';
-            inner.style.left = '0px'; inner.style.right = 'auto';
-            inner.style.top = '0px'; inner.style.bottom = 'auto';
-        }
-        wbZoomClamp();
-        wbApplyZoom();
+    if (!wbCanvas || !wbCtx || !wbHost) return;
+    var inner = $('boardInner');
+    if (wbCanvas.width !== WB_BITMAP_W || wbCanvas.height !== WB_BITMAP_H) {
+        wbCanvas.width = WB_BITMAP_W;
+        wbCanvas.height = WB_BITMAP_H;
     }
-    wbCtx.clearRect(0, 0, w, h);
+    if (inner) {
+        inner.style.width = WB_LOGICAL_W + 'px';
+        inner.style.height = WB_LOGICAL_H + 'px';
+        inner.style.left = '0px'; inner.style.right = 'auto';
+        inner.style.top = '0px'; inner.style.bottom = 'auto';
+        inner.style.inset = 'auto';
+    }
+    wbZoomClamp();
+    wbApplyZoom();
+    wbCtx.clearRect(0, 0, WB_BITMAP_W, WB_BITMAP_H);
     wbStrokes.forEach(wbDrawStroke);
     Object.keys(wbLive).forEach(function (id) { wbDrawStroke(wbLive[id]); });
     if (wbDrawing) wbDrawStroke(wbDrawing);
@@ -1677,7 +1678,8 @@ function wbPersist(stroke) {
 }
 
 var wbTool = 'pen';
-var wbZoom = {s: 0.5, tx: 0, ty: 0};
+// s is a device-independent zoom multiplier over the shared 16:9 fit.
+var wbZoom = {s: 1, tx: 0, ty: 0};
 var wbLaserTimer = null, wbLastLaserSend = 0;
 
 function faDigits(n) {
@@ -1772,10 +1774,27 @@ function wbLaserRender() {
 }
 setInterval(function () { if (wbLaserStrokes.length) wbLaserRender(); }, 120);
 
+function wbFitMetrics() {
+    if (!wbHost) return null;
+    var r = wbHost.getBoundingClientRect();
+    if (!r.width || !r.height) return null;
+    var fit = Math.min(r.width / WB_LOGICAL_W, r.height / WB_LOGICAL_H);
+    return {
+        rect: r,
+        fit: fit,
+        x: (r.width - WB_LOGICAL_W * fit) / 2,
+        y: (r.height - WB_LOGICAL_H * fit) / 2
+    };
+}
+
 function wbApplyZoom() {
     var inner = $('boardInner');
-    if (!inner) return;
-    inner.style.transform = 'translate(' + wbZoom.tx + 'px,' + wbZoom.ty + 'px) scale(' + wbZoom.s + ')';
+    var m = wbFitMetrics();
+    if (!inner || !m) return;
+    var total = m.fit * wbZoom.s;
+    inner.style.transformOrigin = '0 0';
+    inner.style.transform = 'translate(' + (m.x + wbZoom.tx) + 'px,' +
+        (m.y + wbZoom.ty) + 'px) scale(' + total + ')';
     var lab = $('wbZoomLabel');
     if (lab) lab.textContent = faDigits(Math.round(wbZoom.s * 100)) + '٪';
     wbScheduleViewPost();
@@ -1842,28 +1861,29 @@ function wbPostView() {
     if (!wbIsManager() || !wbHost) return;
     var r = wbHost.getBoundingClientRect();
     if (!r.width || !r.height) return;
-    var view = {s: wbZoom.s, txr: wbZoom.tx / r.width, tyr: wbZoom.ty / r.height,
+    var view = {space: WB_SPACE, s: wbZoom.s,
+                txr: wbZoom.tx / r.width, tyr: wbZoom.ty / r.height,
                 page: wbPage, ts: Date.now()};
     wbViewMine = view.ts;
     wbSend({t: 'view', view: view});
     fetch('/api/classes/' + CLASS_ID + '/whiteboard/view', {
         method: 'POST', credentials: 'same-origin',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({s: view.s, txr: view.txr, tyr: view.tyr, page: view.page}),
+        body: JSON.stringify({space: view.space, s: view.s, txr: view.txr, tyr: view.tyr, page: view.page}),
     }).then(function (resp) { return resp.ok ? resp.json() : null; }).then(function (d) {
         if (d && typeof d.view_version === 'number') wbViewVersion = d.view_version;
     }).catch(function () { });
 }
 
 function wbApplyView(view, version) {
-    if (!view) return;
     if (typeof version === 'number' && version > 0) wbViewVersion = version;
+    // Older clients saved zoom against their own screen dimensions. Never
+    // apply those device-specific transforms to the fixed shared canvas.
+    if (!view || view.space !== WB_SPACE || !wbHost) return;
     if (view.ts && view.ts === wbViewMine) return;
-    if (!wbHost) return;
     var r = wbHost.getBoundingClientRect();
     if (!r.width || !r.height) return;
-    var s = Math.min(4, Math.max(0.5, parseFloat(view.s) || 1));
-    wbZoom.s = s;
+    wbZoom.s = Math.min(4, Math.max(0.5, parseFloat(view.s) || 1));
     wbZoom.tx = (parseFloat(view.txr) || 0) * r.width;
     wbZoom.ty = (parseFloat(view.tyr) || 0) * r.height;
     wbZoomClamp();
@@ -1885,35 +1905,42 @@ function wbPageStep(d) {
 }
 
 function wbZoomClamp() {
-    var host = wbHost;
-    if (!host) return;
-    var r = host.getBoundingClientRect();
-    if (!r.width || !r.height) return;
-    var iw = (wbCanvas && wbCanvas.width) || r.width * 2;
-    var ih = (wbCanvas && wbCanvas.height) || r.height * 2;
-    var dw = iw * wbZoom.s, dh = ih * wbZoom.s;
-    wbZoom.tx = dw >= r.width ? Math.min(0, Math.max(r.width - dw, wbZoom.tx))
-                              : (r.width - dw) / 2;
-    wbZoom.ty = dh >= r.height ? Math.min(0, Math.max(r.height - dh, wbZoom.ty))
-                               : (r.height - dh) / 2;
+    var m = wbFitMetrics();
+    if (!m) return;
+    var r = m.rect;
+    var dw = WB_LOGICAL_W * m.fit * wbZoom.s;
+    var dh = WB_LOGICAL_H * m.fit * wbZoom.s;
+    // tx/ty are offsets from the centered fit origin and are serialized
+    // as fractions of the host size, so the same view works on every device.
+    wbZoom.tx = dw > r.width
+        ? Math.min(0, Math.max(r.width - dw, wbZoom.tx)) : 0;
+    wbZoom.ty = dh > r.height
+        ? Math.min(0, Math.max(r.height - dh, wbZoom.ty)) : 0;
 }
 
 function wbZoomStep(factor, cx, cy) {
-    var host = wbHost;
-    if (!host) return;
-    var r = host.getBoundingClientRect();
+    var m = wbFitMetrics();
+    if (!m) return;
+    var r = m.rect;
     if (cx == null) { cx = r.left + r.width / 2; cy = r.top + r.height / 2; }
     var ns = Math.min(4, Math.max(0.5, wbZoom.s * factor));
-    var k = ns / wbZoom.s;
-    wbZoom.tx = (cx - r.left) - ((cx - r.left) - wbZoom.tx) * k;
-    wbZoom.ty = (cy - r.top) - ((cy - r.top) - wbZoom.ty) * k;
+    var ratio = ns / wbZoom.s;
+    var px = cx - r.left, py = cy - r.top;
+    var oldX = m.x + wbZoom.tx, oldY = m.y + wbZoom.ty;
+    var newW = WB_LOGICAL_W * m.fit * ns;
+    var newH = WB_LOGICAL_H * m.fit * ns;
+    var baseX = (r.width - newW) / 2;
+    var baseY = (r.height - newH) / 2;
+    wbZoom.tx = px - (px - oldX) * ratio - baseX;
+    wbZoom.ty = py - (py - oldY) * ratio - baseY;
     wbZoom.s = ns;
     wbZoomClamp();
     wbApplyZoom();
 }
 
 function wbZoomReset() {
-    wbZoom = {s: 0.5, tx: 0, ty: 0};
+    wbZoom = {s: 1, tx: 0, ty: 0};
+    wbZoomClamp();
     wbApplyZoom();
 }
 
@@ -1975,6 +2002,8 @@ function wbInit() {
     if (!wbCanvas || !wbHost) return;
     wbCtx = wbCanvas.getContext('2d');
     var canDraw = wbHost.getAttribute('data-can-draw') === '1';
+    // Initialize the same 1600x900 logical board before wiring pointer input.
+    wbRender();
 
     if (canDraw) {
         var penBtn = $('wbToolPen'), eraseBtn = $('wbToolErase'),
@@ -2105,7 +2134,7 @@ function wbInit() {
             if (!changed) return;
             wbRender();
             var now = Date.now();
-            if (joined && now - wbDrawing._lastPart >= 60) {
+            if (joined && now - wbDrawing._lastPart >= 33) {
                 var pts = wbDrawing.points.slice(wbDrawing._sent);
                 if (pts.length) {
                     wbSend({t: 'part', id: wbDrawing.id, color: wbDrawing.color,
