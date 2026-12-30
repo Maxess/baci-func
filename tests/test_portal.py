@@ -72,6 +72,35 @@ def make_minimal_xlsx():
     return buf.getvalue()
 
 
+def make_minimal_pdf():
+    """Create a valid one-page PDF without PyMuPDF/reportlab test dependencies."""
+    stream = b"BT /F1 18 Tf 30 250 Td (Poppler PDF test) Tj ET"
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 300] "
+        b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Length " + str(len(stream)).encode("ascii") + b" >>\nstream\n"
+        + stream + b"\nendstream",
+    ]
+    output = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets = [0]
+    for index, obj in enumerate(objects, 1):
+        offsets.append(len(output))
+        output.extend(f"{index} 0 obj\n".encode("ascii"))
+        output.extend(obj + b"\nendobj\n")
+    xref_offset = len(output)
+    output.extend(b"xref\n0 6\n0000000000 65535 f \n")
+    for offset in offsets[1:]:
+        output.extend(f"{offset:010d} 00000 n \n".encode("ascii"))
+    output.extend(
+        b"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n"
+        + str(xref_offset).encode("ascii") + b"\n%%EOF\n"
+    )
+    return bytes(output)
+
+
 class Client:
     def __init__(self, port):
         self.port = port
@@ -2059,21 +2088,14 @@ class PortalTest(unittest.TestCase):
         cls = self.create_class()
         os.makedirs(self.uploads, exist_ok=True)
         stored = "v15testbook.pdf"
-        _fitz = app._import_fitz()
-        if _fitz:
-            _doc = _fitz.open()
-            _pg = _doc.new_page(width=400, height=300)
-            _pg.insert_text((30, 40), "v16 render test")
-            _doc.save(os.path.join(self.uploads, stored))
-            _doc.close()
-        else:
-            with open(os.path.join(self.uploads, stored), "wb") as fh:
-                fh.write(b"%PDF-fake")
+        pdf_data = make_minimal_pdf()
+        with open(os.path.join(self.uploads, stored), "wb") as fh:
+            fh.write(pdf_data)
         self.db.execute(
             "INSERT INTO books(title,subject,grade,author,description,kind,"
             "original_name,stored_name,size,class_id,uploaded_by,created_at,"
             "tenant_id,period,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            ("کتاب تست", "ریاضی", "هفتم", "", "", "pdf", "t.pdf", stored, 8,
+            ("کتاب تست", "ریاضی", "هفتم", "", "", "pdf", "t.pdf", stored, len(pdf_data),
              cls["id"], 1, app.now_iso(), 1, 1, ""))
         book = self.db.conn.execute(
             "SELECT * FROM books WHERE stored_name=?", (stored,)).fetchone()
@@ -2083,12 +2105,15 @@ class PortalTest(unittest.TestCase):
         self.assertIn(f"/files/books/{book['id']}/page/2", html)
         self.assertNotIn("<iframe", html)
         self.assertNotIn("pdf-view", html)
-        # the page route renders the page to a PNG on the server
-        if _fitz:
-            status, _h, body = self.admin.request(
-                "GET", f"/files/books/{book['id']}/page/1")
-            self.assertEqual(status, 200)
-            self.assertTrue(body.startswith(b"\x89PNG"), body[:20])
+        # Poppler renders a real PNG, not a raw PDF response.
+        status, headers, body = self.admin.request(
+            "GET", f"/files/books/{book['id']}/page/1")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get("Content-Type"), "image/png")
+        self.assertTrue(body.startswith(b"\x89PNG\r\n\x1a\n"), body[:20])
+        cached = app._render_pdf_page(book, 1)
+        self.assertTrue(cached and os.path.isfile(cached))
+        self.assertEqual(app._pdf_page_count(book), 1)
         # total page count is exposed and the view page is clamped
         self.assertEqual(app._pdf_page_count(book), 1)
         app.ensure_whiteboard(self.db, cls["id"])
