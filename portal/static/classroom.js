@@ -2188,9 +2188,9 @@ function wbInit() {
                 return;
             }
             if (ids.length > 1) return;
-            // Touch input stays in the multi-pointer path even when the
-            // hand tool is selected, so two fingers can always pan and pinch.
-            if (wbTool === 'hand' && e.pointerType !== 'touch') {
+            // A first touch can pan in hand mode; a second touch switches
+            // the same pointers to the shared pinch-and-pan gesture below.
+            if (wbTool === 'hand') {
                 panDrag = {id: e.pointerId, x: e.clientX, y: e.clientY};
                 wbCanvas.style.cursor = 'grabbing';
                 return;
@@ -2215,6 +2215,9 @@ function wbInit() {
         wbCanvas.addEventListener('pointermove', function (e) {
             if (e.pointerType === 'touch') e.preventDefault();
             if (panDrag && e.pointerId === panDrag.id) {
+                // Keep the pointer map current so a second touch can take over
+                // without a jump when it starts a pinch gesture.
+                if (ptrs[e.pointerId]) ptrs[e.pointerId] = {x: e.clientX, y: e.clientY};
                 wbZoom.tx += e.clientX - panDrag.x;
                 wbZoom.ty += e.clientY - panDrag.y;
                 panDrag.x = e.clientX; panDrag.y = e.clientY;
