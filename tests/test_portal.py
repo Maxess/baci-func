@@ -2211,7 +2211,7 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(status, 200)
         for marker in (b"body:not(.classroom-page) .nav-modal-backdrop[hidden]",
                        b"position:relative!important", b"place-items:center!important",
-                       b"object-position:50% 50%!important", b".pdf-page-error",
+                       b"object-position:center center!important", b".pdf-page-error",
                        b".users-hero", b".users-stats", b".users-table-scroll"):
             self.assertIn(marker, css)
 
@@ -2305,7 +2305,7 @@ class PortalTest(unittest.TestCase):
 
         status, _h, css = self.admin.request("GET", "/static/style.css?v=24")
         self.assertEqual(status, 200)
-        for marker in (b"v24 -- unified classroom whiteboard workspace",
+        for marker in (b"v24 \u2014 unified classroom whiteboard workspace",
                        b"pdf-page-frame", b"aspect-ratio:16/9!important",
                        b"min-width:44px!important", b"board-footer"):
             self.assertIn(marker, css)
