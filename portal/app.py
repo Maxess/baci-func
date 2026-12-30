@@ -1072,7 +1072,7 @@ def layout(db, user, title, content, settings=None, extra_head=""):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)} | {school}</title>
-<link rel="stylesheet" href="/static/style.css?v=19">
+<link rel="stylesheet" href="/static/style.css?v=20">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
 <style>:root{{--primary:{esc(primary)};--accent:{esc(accent)}}}</style>
 {extra_head}
@@ -1722,7 +1722,7 @@ def classroom_page(db, user, cls):
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="10">
 <title>{esc(cls["title"])} | در انتظار شروع کلاس</title>
-<link rel="stylesheet" href="/static/style.css?v=19">
+<link rel="stylesheet" href="/static/style.css?v=20">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1768,7 +1768,7 @@ def classroom_page(db, user, cls):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>انتخاب زنگ | {esc(cls["title"])}</title>
-<link rel="stylesheet" href="/static/style.css?v=19">
+<link rel="stylesheet" href="/static/style.css?v=20">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1924,14 +1924,14 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
     names_script = ('<script>window.__names=' + json.dumps(
         _names_map, ensure_ascii=False) + ';</script>')
     scripts = (access_script + names_script + '<script src="/static/galene-protocol.js?v=1"></script>'
-               '<script src="/static/classroom.js?v=22" defer></script>'
+               '<script src="/static/classroom.js?v=23" defer></script>'
                '<script src="/static/app.js?v=6" defer></script>')
     return f"""<!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(cls["title"])} | کلاس زنده — {esc(s.get("school_name") or "مدرسه")}</title>
-<link rel="stylesheet" href="/static/style.css?v=19">
+<link rel="stylesheet" href="/static/style.css?v=20">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Vazirmatn-FD-Regular.woff2">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 {extra}
