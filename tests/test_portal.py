@@ -1701,7 +1701,7 @@ class PortalTest(unittest.TestCase):
             self.assertIn(token, css)
         status, _h, body = self.admin.request("GET", "/dashboard")
         self.assertEqual(status, 200)
-        self.assertIn(b"style.css?v=19", body)
+        self.assertIn(b"style.css?v=20", body)
         self.assertIn(b"stat-ic", body)
 
 
@@ -1713,8 +1713,8 @@ class PortalTest(unittest.TestCase):
         self.assertIn(b'id="navBurger"', body)
         self.assertIn(b'id="navModal"', body)
         self.assertIn(b'nav-modal-links', body)
-        self.assertIn(b"style.css?v=19", body)
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=19")
+        self.assertIn(b"style.css?v=20", body)
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=20")
         self.assertEqual(status, 200)
         self.assertIn(b".nav-modal-backdrop", css)
         self.assertIn(b".nav-burger{display:grid", css)
@@ -1722,12 +1722,12 @@ class PortalTest(unittest.TestCase):
     def test_no_video_mirroring(self):
         # Regression: .tile.local-tile video{transform:scaleX(-1)} mirrored
         # the teacher's own webcam AND screen-share preview.
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=19")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=20")
         self.assertEqual(status, 200)
         self.assertNotIn(b".tile.local-tile video{transform:scaleX(-1)}", css)
         self.assertIn(b".tile.tile-screen video{transform:none!important}", css)
         self.assertIn(b"videos are never mirrored", css)
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=22")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=23")
         self.assertEqual(status, 200)
         # the local-tile class (self preview marker) is camera-only now
         self.assertIn(b"if (kind === 'camera') entry.tile.classList.add('local-tile')", js)
@@ -1749,7 +1749,7 @@ class PortalTest(unittest.TestCase):
         self.assertLess(i_ctrl, i_grid)
         # board section exists after the video strip and the filmstrip CSS
         # keeps tiles compact while the board flexes to fill the stage
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=19")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=20")
         self.assertIn(b"body.classroom-page .board-wrap{flex:1 1 auto", css)
         self.assertIn(b"body.classroom-page .video-grid{flex:none;display:flex", css)
 
@@ -1867,13 +1867,14 @@ class PortalTest(unittest.TestCase):
 
     def test_board_view_sync_teacher_only(self):
         cls = self.create_class()
-        payload = json.dumps({"s": 1.5, "txr": -0.2, "tyr": 0.1, "page": 3}).encode()
+        payload = json.dumps({"space": "baci-board-16x9-v1", "s": 1.5, "txr": -0.2, "tyr": 0.1, "page": 3}).encode()
         status, _h, body = self.admin.request(
             "POST", f"/api/classes/{cls['id']}/whiteboard/view", payload,
             {"Content-Type": "application/json"})
         self.assertEqual(status, 200)
         data = json.loads(body)
         self.assertEqual(data["view"]["page"], 3)
+        self.assertEqual(data["view"]["space"], "baci-board-16x9-v1")
         self.assertIn("view_version", data)
         status, _h, body = self.admin.request(
             "GET", f"/api/classes/{cls['id']}/whiteboard")
@@ -1897,10 +1898,25 @@ class PortalTest(unittest.TestCase):
             {"Content-Type": "application/json"})
         self.assertIn(status, (403, 404))
 
+    def test_fixed_whiteboard_coordinate_space_contract(self):
+        # The board has one logical 16:9 coordinate plane; screen pixels
+        # only affect fit-to-container, never the stored drawing coordinates.
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=23")
+        self.assertEqual(status, 200)
+        for marker in (b"baci-board-16x9-v1", b"WB_LOGICAL_W = 1600",
+                       b"WB_LOGICAL_H = 900", b"WB_BITMAP_W = 1920",
+                       b"function wbFitMetrics()", b"view.space !== WB_SPACE",
+                       b"function wbZoomClamp()"):
+            self.assertIn(marker, js)
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=20")
+        self.assertEqual(status, 200)
+        self.assertIn(b"aspect-ratio:16/9", css)
+        self.assertIn(b"body.classroom-page .board-inner", css)
+
     def test_v12_design_and_mobile_classroom_css(self):
         status, _h, body = self.admin.request("GET", "/dashboard")
-        self.assertIn(b"style.css?v=19", body)
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=19")
+        self.assertIn(b"style.css?v=20", body)
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=20")
         self.assertEqual(status, 200)
         for marker in (b"Modern skeuomorphism", b".board-empty",
                        b"ClassroomVazir", b"--accent:#b5ec63",
@@ -1908,7 +1924,7 @@ class PortalTest(unittest.TestCase):
                        b".stage-burger{display:inline-flex", b".platform-clock",
                        b"backdrop-filter:blur(16px)"):
             self.assertIn(marker, css)
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=22")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=23")
         self.assertEqual(status, 200)
         self.assertIn(b"wbApplyView", js)
         self.assertIn(b"whiteboard/view", js)
@@ -1935,8 +1951,8 @@ class PortalTest(unittest.TestCase):
         for marker in (b'class="video-grid camera-strip"', b"room-indicators",
                        b"room-panel-head", b'id="boardPageLabel"',
                        b'id="tabParticipants"', b'id="partCount"',
-                       b"Vazirmatn-FD-Regular.woff2", b"style.css?v=19",
-                       b"classroom.js?v=22", b"board-heading"):
+                       b"Vazirmatn-FD-Regular.woff2", b"style.css?v=20",
+                       b"classroom.js?v=23", b"board-heading"):
             self.assertIn(marker, body)
         # toolbar bar sits above the board wrap, footer pill below it
         self.assertLess(body.index(b"board-heading"), body.index(b'id="boardWrap"'))
@@ -1947,7 +1963,7 @@ class PortalTest(unittest.TestCase):
                      b'id="stageBurger"', b'id="navModal"', b'id="chatBox"',
                      b'id="chatSend"', b'id="participants"'):
             self.assertIn(hook, body)
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=19")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=20")
         self.assertEqual(status, 200)
         for marker in (b"--accent:#b5ec63", b"ClassroomVazir", b".board-page{",
                        b"camera strip", b".room-panel{", b"tactile"):
@@ -2012,7 +2028,7 @@ class PortalTest(unittest.TestCase):
                      b'id="wbFullscreen"', b'window.__names',
                      b'id="deleteBoardFileBtn"'):
             self.assertIn(here, body)
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=22")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=23")
         self.assertEqual(status, 200)
         for marker_ in (b"accessall", b"accessForUser", b"acc-toggle",
                         b"presentVideoFile", b"captureStream", b"opts.stream",
@@ -2026,7 +2042,7 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn("ارسال اخطار".encode("utf-8"), js)
         self.assertNotIn(b"pdfjsLib", js)
         self.assertNotIn(b"60000", js)
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=19")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=20")
         self.assertEqual(status, 200)
         for marker_ in (b"width:95%", b".acc-switch", b".acc-toggle.on",
                         b".present-file-btn", b"grid-template-columns:320px",
