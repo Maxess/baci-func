@@ -2294,6 +2294,7 @@ class PortalTest(unittest.TestCase):
         self.assertIn(b'id="wbToolHand"', teacher_page)
         self.assertIn(b'id="wbToolPen"', teacher_page)
         self.assertIn(b'id="boardInner"', teacher_page)
+        self.assertIn(b'class="board-viewer-hint"', teacher_page)
 
         status, _h, js = self.admin.request("GET", "/static/classroom.js?v=29")
         self.assertEqual(status, 200)
@@ -2309,7 +2310,15 @@ class PortalTest(unittest.TestCase):
                        b"dw > m.width", b"dh > m.height",
                        b"var rect = wbHost.getBoundingClientRect()",
                        b"var baseX = (m.width - newW) / 2",
-                       b"var baseY = (m.height - newH) / 2"):
+                       b"var baseY = (m.height - newH) / 2",
+                       b"var WB_ZOOM_MIN = 0.8, WB_ZOOM_MAX = 4",
+                       b"Math.max(WB_ZOOM_MIN, parseFloat(view.s) || 1)",
+                       b"Math.max(WB_ZOOM_MIN, wbZoom.s * factor)",
+                       b"wbZoom.s <= WB_ZOOM_MIN + 0.001",
+                       b"wbZoom.s >= WB_ZOOM_MAX - 0.001",
+                       b"pinch.d > 0 && d > 0",
+                       b"wbZoom.tx += cx - pinch.cx",
+                       b"wbZoom.ty += cy - pinch.cy"):
             self.assertIn(marker, js)
 
         status, _h, css = self.admin.request("GET", "/static/style.css?v=25")
