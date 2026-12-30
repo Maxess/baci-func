@@ -1665,15 +1665,13 @@ function wbLaserSend(p) {
 }
 
 function wbLaserAddLocal(id, p) {
-    var now = Date.now();
     var st = null;
     for (var i = 0; i < wbLaserStrokes.length; i++) {
         if (wbLaserStrokes[i].id === id) { st = wbLaserStrokes[i]; break; }
     }
-    if (!st) { st = {id: id, pts: [], exp: now + 2000}; wbLaserStrokes.push(st); }
-    st.pts.push(p);
+    if (!st) { st = {id: id, pts: []}; wbLaserStrokes.push(st); }
+    st.pts.push([p[0], p[1], Date.now()]);
     if (st.pts.length > 500) st.pts.shift();
-    st.exp = now + 2000;
     return st;
 }
 
@@ -1684,9 +1682,14 @@ function wbLaserRender() {
         lc.width = wbCanvas.width; lc.height = wbCanvas.height;
     }
     var now = Date.now();
-    wbLaserStrokes = wbLaserStrokes.filter(function (st) { return st.exp > now; });
-    lc.hidden = !wbLaserStrokes.length;
-    if (lc.hidden) return;
+    var alive = false;
+    wbLaserStrokes = wbLaserStrokes.filter(function (st) {
+        st.pts = st.pts.filter(function (q) { return now - q[2] <= 2000; });
+        if (st.pts.length) alive = true;
+        return st.pts.length > 0;
+    });
+    lc.hidden = !alive;
+    if (!alive) return;
     var ctx = lc.getContext('2d');
     ctx.clearRect(0, 0, lc.width, lc.height);
     ctx.strokeStyle = '#ef4444';
@@ -1695,16 +1698,35 @@ function wbLaserRender() {
     ctx.shadowColor = 'rgba(239,68,68,.8)';
     ctx.shadowBlur = Math.max(2, lc.width / 200);
     wbLaserStrokes.forEach(function (st) {
-        if (st.pts.length < 2) return;
-        ctx.beginPath();
-        ctx.moveTo(st.pts[0][0] / 1000 * lc.width, st.pts[0][1] / 1000 * lc.height);
-        for (var i = 1; i < st.pts.length; i++) {
-            ctx.lineTo(st.pts[i][0] / 1000 * lc.width, st.pts[i][1] / 1000 * lc.height);
+        // points expire oldest-first, so the stroke unwinds gradually
+        // from its first pixel to its last (v18)
+        var run = [];
+        var flush = function () {
+            if (run.length >= 2) {
+                ctx.beginPath();
+                ctx.moveTo(run[0][0] / 1000 * lc.width, run[0][1] / 1000 * lc.height);
+                for (var i = 1; i < run.length; i++) {
+                    ctx.lineTo(run[i][0] / 1000 * lc.width, run[i][1] / 1000 * lc.height);
+                }
+                ctx.stroke();
+            } else if (run.length === 1) {
+                ctx.beginPath();
+                ctx.arc(run[0][0] / 1000 * lc.width, run[0][1] / 1000 * lc.height,
+                        Math.max(1.5, lc.width / 400), 0, 6.2832);
+                ctx.fillStyle = '#ef4444';
+                ctx.fill();
+            }
+            run = [];
+        };
+        for (var i = 0; i < st.pts.length; i++) {
+            var q = st.pts[i];
+            if (run.length && Math.hypot(q[0] - run[run.length - 1][0], q[1] - run[run.length - 1][1]) > 60) flush();
+            run.push(q);
         }
-        ctx.stroke();
+        flush();
     });
 }
-setInterval(function () { if (wbLaserStrokes.length) wbLaserRender(); }, 400);
+setInterval(function () { if (wbLaserStrokes.length) wbLaserRender(); }, 120);
 
 function wbApplyZoom() {
     var inner = $('boardInner');
@@ -2140,12 +2162,18 @@ function wbInit() {
         }
 
         var pfBtn = $('presentFileBtn'), pfPanel = $('boardFilesPanel');
-        if (pfBtn && pfPanel) {
-            pfBtn.addEventListener('click', function () {
-                pfPanel.hidden = !pfPanel.hidden;
-                pfBtn.setAttribute('aria-expanded', pfPanel.hidden ? 'false' : 'true');
-            });
+        var pfBackdrop = $('boardFilesBackdrop'), pfClose = $('boardFilesClose');
+        function pfSet(open) {
+            if (!pfPanel) return;
+            pfPanel.hidden = !open;
+            if (pfBackdrop) pfBackdrop.hidden = !open;
+            if (pfBtn) pfBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
         }
+        if (pfBtn && pfPanel) {
+            pfBtn.addEventListener('click', function () { pfSet(!!pfPanel.hidden); });
+        }
+        if (pfBackdrop) pfBackdrop.addEventListener('click', function () { pfSet(false); });
+        if (pfClose) pfClose.addEventListener('click', function () { pfSet(false); });
 
         var bvPlay = $('bvPlay'), bvSeek = $('bvSeek'), bvStop = $('bvStop');
         if (bvPlay) bvPlay.addEventListener('click', function () {
@@ -2273,7 +2301,7 @@ $('chatSend').innerHTML = icon('send', 20);
     if (b) b.setAttribute('data-label', pair[1]);
 });
 var leaveBtnEl = $('btnLeave');
-if (leaveBtnEl) leaveBtnEl.innerHTML = icon('leave', 20) + '<span>ترک کلاس</span>';
+if (leaveBtnEl) leaveBtnEl.innerHTML = icon('leave', 20);
 var tabBpEl = $('tabBtnParticipants'), tabBcEl = $('tabBtnChat');
 if (tabBpEl) {
     tabBpEl.insertAdjacentHTML('afterbegin', icon('users', 17));
@@ -2334,6 +2362,14 @@ if (btnLeave) {
             if (modal) modal.hidden = false;
             return;
         }
+        leaveRoomNow();
+        location.href = '/dashboard';
+    });
+}
+var stageLeaveBtn = $('stageLeaveBtn');
+if (stageLeaveBtn) {
+    stageLeaveBtn.addEventListener('click', function (e) {
+        e.preventDefault();
         leaveRoomNow();
         location.href = '/dashboard';
     });

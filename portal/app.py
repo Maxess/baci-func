@@ -354,6 +354,7 @@ def _svg_icon(name, size=19):
         "minus": '<line x1="5" y1="12" x2="19" y2="12"/>',
         "frame": '<path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>',
         "expand": '<path d="M8 3H4a1 1 0 0 0-1 1v4M16 3h4a1 1 0 0 1 1 1v4M8 21H4a1 1 0 0 1-1-1v-4M16 21h4a1 1 0 0 0 1-1v-4"/>',
+        "exit": '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
         "upload": '<path d="M12 16V4m-5 5 5-5 5 5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>',
         "board": '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21l4-4 4 4M7 12l3-3 3 2 3-4"/>',
         "trash": '<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
@@ -1035,7 +1036,7 @@ def layout(db, user, title, content, settings=None, extra_head=""):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)} | {school}</title>
-<link rel="stylesheet" href="/static/style.css?v=17">
+<link rel="stylesheet" href="/static/style.css?v=18">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
 <style>:root{{--primary:{esc(primary)};--accent:{esc(accent)}}}</style>
 {extra_head}
@@ -1552,7 +1553,9 @@ def classroom_page(db, user, cls):
         book_row = ""
         if manage_cls:
             book_row = f"""
-            <div class="board-book-row board-files" id="boardFilesPanel" hidden>
+            <div class="board-files-backdrop" id="boardFilesBackdrop" hidden></div>
+            <div class="board-book-row board-files board-files-popup" id="boardFilesPanel" hidden>
+              <button type="button" class="board-files-close" id="boardFilesClose" aria-label="بستن">×</button>
               <label>نمایش از فایل‌های این زنگ <select id="backgroundBook" style="max-width:320px">{book_opts}</select></label>
               <button class="btn small" id="setBackground" type="button">قرار دادن روی تخته</button>
               <button class="btn small danger" id="deleteBoardFileBtn" type="button">حذف فایل انتخاب‌شده</button>
@@ -1683,7 +1686,7 @@ def classroom_page(db, user, cls):
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="10">
 <title>{esc(cls["title"])} | در انتظار شروع کلاس</title>
-<link rel="stylesheet" href="/static/style.css?v=17">
+<link rel="stylesheet" href="/static/style.css?v=18">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1729,7 +1732,7 @@ def classroom_page(db, user, cls):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>انتخاب زنگ | {esc(cls["title"])}</title>
-<link rel="stylesheet" href="/static/style.css?v=17">
+<link rel="stylesheet" href="/static/style.css?v=18">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1802,6 +1805,10 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
         if can_manage_class(user, cls):
             actions = period_select + ('<span class="live-badge">کلاس فعال است</span>' if live_now else '')
         lesson_bar = ""  # v14: no lesson info, period switch or status badge in the classroom
+    stage_menu_btn = (
+        '<button class="nav-burger stage-burger" id="stageBurger" type="button" aria-label="منوی کلاس" aria-haspopup="dialog"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>'
+        if can_manage_class(user, cls) else
+        f'<a class="tbtn stage-leave-btn" id="stageLeaveBtn" href="{leave_href}" title="ترک کلاس" aria-label="ترک کلاس">{_svg_icon("exit", 20)}</a>')
     body = f"""
     {class_nav_modal}
     <div class="classroom-shell">
@@ -1823,7 +1830,7 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
               </div>
               <span class="presence-pill" id="presencePill" hidden>{users_svg}<span id="presencePillText"></span></span>
               <span class="platform-clock stage-clock" id="platformClock" title="ساعت ایران (تهران)"></span>
-              <button class="nav-burger stage-burger" id="stageBurger" type="button" aria-label="منوی اصلی" aria-haspopup="dialog"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+              {stage_menu_btn}
             </div>
           </div>
           <div class="alert err" id="liveError" hidden>
@@ -1881,14 +1888,14 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
     names_script = ('<script>window.__names=' + json.dumps(
         _names_map, ensure_ascii=False) + ';</script>')
     scripts = (access_script + names_script + '<script src="/static/galene-protocol.js?v=1"></script>'
-               '<script src="/static/classroom.js?v=20" defer></script>'
+               '<script src="/static/classroom.js?v=21" defer></script>'
                '<script src="/static/app.js?v=6" defer></script>')
     return f"""<!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(cls["title"])} | کلاس زنده — {esc(s.get("school_name") or "مدرسه")}</title>
-<link rel="stylesheet" href="/static/style.css?v=17">
+<link rel="stylesheet" href="/static/style.css?v=18">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Vazirmatn-FD-Regular.woff2">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 {extra}

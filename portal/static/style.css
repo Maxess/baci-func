@@ -1156,3 +1156,76 @@ body.classroom-page .stage-burger svg{width:19px;height:19px;flex:none;margin:0}
   body.classroom-page .board-video-controls button{width:1.5rem;height:1.5rem}
   body.classroom-page .board-video-controls input[type=range]{width:34vw}
 }
+
+/* ============================================================
+   v18 — icon-only stage buttons (no text labels), student
+   leave shortcut in the menu spot, present-file PANEL becomes
+   a centered popup with backdrop, smaller mobile typography
+   in chat/participants, gradual laser unwinding paint.
+   ============================================================ */
+/* 1) stage buttons: icon only, perfectly centered */
+body.classroom-page .stage-head #liveControls .tbtn{
+  width:auto;height:auto;min-width:2rem;min-height:2rem;
+  display:inline-flex;flex-direction:row;align-items:center;justify-content:center;
+  padding:6px;border-radius:10px;font-size:0;line-height:1;
+}
+body.classroom-page .stage-head #liveControls .tbtn svg{width:20px;height:20px;flex:none;margin:0}
+body.classroom-page .stage-head #liveControls .tbtn::after{display:none!important}
+body.classroom-page .stage-head #liveControls .tbtn.leave{padding:6px 9px;min-width:2.4rem;font-size:0}
+body.classroom-page .stage-burger{
+  width:2rem;height:2rem;min-width:2rem;min-height:2rem;padding:6px;
+  display:inline-flex;align-items:center;justify-content:center;
+}
+body.classroom-page .stage-burger svg{width:20px;height:20px;flex:none;margin:0}
+/* 2) student leave shortcut where the class menu button sits */
+body.classroom-page .stage-leave-btn{
+  width:2rem;height:2rem;min-width:2rem;min-height:2rem;padding:6px;border-radius:10px;
+  display:inline-flex;align-items:center;justify-content:center;
+  background:#dc2626;border:1px solid #b91c1c;color:#fff;text-decoration:none;
+}
+body.classroom-page .stage-leave-btn svg{width:20px;height:20px;flex:none;margin:0}
+/* 4) present-file popup */
+body.classroom-page .board-files-backdrop{
+  position:fixed;inset:0;z-index:118;background:rgba(4,8,16,.55);
+}
+body.classroom-page .board-files-popup{
+  position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:119;
+  width:min(560px,94vw);max-height:86dvh;overflow:auto;
+  background:var(--surface);border:1px solid var(--edge);border-radius:14px;
+  box-shadow:0 24px 60px rgba(0,0,0,.55);padding:16px 14px 14px;
+  flex-direction:column;align-items:stretch;gap:10px;
+}
+body.classroom-page .board-files-popup label{display:flex;flex-direction:column;gap:4px;font-size:.82rem}
+body.classroom-page .board-files-close{
+  position:absolute;top:8px;inset-inline-end:8px;width:1.7rem;height:1.7rem;
+  border-radius:50%;border:1px solid var(--edge);background:var(--well);
+  color:var(--ink);font-size:1rem;line-height:1;cursor:pointer;display:grid;place-items:center;
+}
+/* 3) mobile: smaller type across chat/participants and headings */
+@media(max-width:47rem){
+  body.classroom-page .stage-head #liveControls .tbtn{min-width:1.5rem;min-height:1.5rem;padding:4px;border-radius:8px}
+  body.classroom-page .stage-head #liveControls .tbtn svg{width:15px;height:15px}
+  body.classroom-page .stage-head #liveControls .tbtn.leave{min-width:1.9rem;padding:4px 6px}
+  body.classroom-page .stage-burger,body.classroom-page .stage-leave-btn{width:1.5rem;height:1.5rem;min-width:1.5rem;min-height:1.5rem;padding:4px}
+  body.classroom-page .stage-burger svg,body.classroom-page .stage-leave-btn svg{width:15px;height:15px}
+  body.classroom-page .stage-title{font-size:.72rem}
+  body.classroom-page .room-panel-head{padding:3px 6px}
+  body.classroom-page .room-panel-head h2{font-size:.68rem}
+  body.classroom-page .count-chip{font-size:.56rem;padding:0 4px}
+  body.classroom-page .uname-line{font-size:.68rem}
+  body.classroom-page .usub{font-size:.56rem}
+  body.classroom-page .ubadge{font-size:.54rem;padding:0 4px}
+  body.classroom-page .u-dur{font-size:.56rem}
+  body.classroom-page .bubble{font-size:.72rem;padding:4px 7px}
+  body.classroom-page .bubble-head{font-size:.58rem}
+  body.classroom-page .bubble-head b{font-size:.64rem}
+  body.classroom-page .bubble.sys{font-size:.6rem}
+  body.classroom-page .chat-send input{font-size:.72rem;padding:4px 6px}
+  body.classroom-page .acc-row{font-size:.7rem;padding:3px 2px}
+  body.classroom-page .acc-hint{font-size:.6rem}
+  body.classroom-page .acc-mine-title{font-size:.68rem}
+  body.classroom-page .nav-modal-head{font-size:.78rem}
+  body.classroom-page .tile-label,body.classroom-page .tile-speaker{font-size:.54rem}
+  body.classroom-page .board-files-popup{padding:12px 10px 10px}
+  body.classroom-page .board-files-popup label{font-size:.72rem}
+}
