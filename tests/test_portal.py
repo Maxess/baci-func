@@ -177,6 +177,10 @@ class PortalTest(unittest.TestCase):
         status, _h, body = anon.request("GET", "/")
         self.assertEqual(status, 200)
         self.assertIn("مدرسه من".encode("utf-8"), body)
+        self.assertIn(b'<div class="layout public-layout">', body)
+        login_status, _login_headers, login_body = anon.request("GET", "/login")
+        self.assertEqual(login_status, 200)
+        self.assertIn(b'<div class="layout public-layout">', login_body)
 
         status, headers, _b = self.admin.form("/admin/settings", {
             "school_name": "دبیرستان نمونه نور", "primary_color": "#15803d"})
@@ -1701,7 +1705,7 @@ class PortalTest(unittest.TestCase):
             self.assertIn(token, css)
         status, _h, body = self.admin.request("GET", "/dashboard")
         self.assertEqual(status, 200)
-        self.assertIn(b"style.css?v=22", body)
+        self.assertIn(b"style.css?v=23", body)
         self.assertIn(b"stat-ic", body)
 
 
@@ -1713,8 +1717,8 @@ class PortalTest(unittest.TestCase):
         self.assertIn(b'id="navBurger"', body)
         self.assertIn(b'id="navModal"', body)
         self.assertIn(b'nav-modal-links', body)
-        self.assertIn(b"style.css?v=22", body)
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=22")
+        self.assertIn(b"style.css?v=23", body)
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=23")
         self.assertEqual(status, 200)
         self.assertIn(b".nav-modal-backdrop", css)
         self.assertIn(b".nav-burger{display:grid", css)
@@ -1722,7 +1726,7 @@ class PortalTest(unittest.TestCase):
     def test_no_video_mirroring(self):
         # Regression: .tile.local-tile video{transform:scaleX(-1)} mirrored
         # the teacher's own webcam AND screen-share preview.
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=22")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=23")
         self.assertEqual(status, 200)
         self.assertNotIn(b".tile.local-tile video{transform:scaleX(-1)}", css)
         self.assertIn(b".tile.tile-screen video{transform:none!important}", css)
@@ -1749,7 +1753,7 @@ class PortalTest(unittest.TestCase):
         self.assertLess(i_ctrl, i_grid)
         # board section exists after the video strip and the filmstrip CSS
         # keeps tiles compact while the board flexes to fill the stage
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=22")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=23")
         self.assertIn(b"body.classroom-page .board-wrap{flex:1 1 auto", css)
         self.assertIn(b"body.classroom-page .video-grid{flex:none;display:flex", css)
 
@@ -1908,15 +1912,15 @@ class PortalTest(unittest.TestCase):
                        b"function wbFitMetrics()", b"view.space !== WB_SPACE",
                        b"function wbZoomClamp()"):
             self.assertIn(marker, js)
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=22")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=23")
         self.assertEqual(status, 200)
         self.assertIn(b"aspect-ratio:16/9", css)
         self.assertIn(b"body.classroom-page .board-inner", css)
 
     def test_v12_design_and_mobile_classroom_css(self):
         status, _h, body = self.admin.request("GET", "/dashboard")
-        self.assertIn(b"style.css?v=22", body)
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=22")
+        self.assertIn(b"style.css?v=23", body)
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=23")
         self.assertEqual(status, 200)
         for marker in (b"Modern skeuomorphism", b".board-empty",
                        b"ClassroomVazir", b"--accent:#b5ec63",
@@ -1951,7 +1955,7 @@ class PortalTest(unittest.TestCase):
         for marker in (b'class="video-grid camera-strip"', b"room-indicators",
                        b"room-panel-head", b'id="boardPageLabel"',
                        b'id="tabParticipants"', b'id="partCount"',
-                       b"Vazirmatn-FD-Regular.woff2", b"style.css?v=22",
+                       b"Vazirmatn-FD-Regular.woff2", b"style.css?v=23",
                        b"classroom.js?v=26", b"board-heading"):
             self.assertIn(marker, body)
         # toolbar bar sits above the board wrap, footer pill below it
@@ -1963,7 +1967,7 @@ class PortalTest(unittest.TestCase):
                      b'id="stageBurger"', b'id="navModal"', b'id="chatBox"',
                      b'id="chatSend"', b'id="participants"'):
             self.assertIn(hook, body)
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=22")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=23")
         self.assertEqual(status, 200)
         for marker in (b"--accent:#b5ec63", b"ClassroomVazir", b".board-page{",
                        b"camera strip", b".room-panel{", b"tactile"):
@@ -2042,7 +2046,7 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn("ارسال اخطار".encode("utf-8"), js)
         self.assertNotIn(b"pdfjsLib", js)
         self.assertNotIn(b"60000", js)
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=22")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=23")
         self.assertEqual(status, 200)
         for marker_ in (b"width:95%", b".acc-switch", b".acc-toggle.on",
                         b".present-file-btn", b"grid-template-columns:320px",
@@ -2116,6 +2120,7 @@ class PortalTest(unittest.TestCase):
         book = self.db.conn.execute(
             "SELECT * FROM books WHERE stored_name=?", (stored,)).fetchone()
         html = app.book_background_html(self.db, book, 2)
+        self.assertIn("pdf-page-frame", html)
         self.assertIn("pdf-page-img", html)
         self.assertIn(f'data-book="{book["id"]}"', html)
         self.assertIn(f"/files/books/{book['id']}/page/2", html)
@@ -2198,12 +2203,12 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(status, 200)
         page = body.decode("utf-8")
         self.assertLess(page.index('id="navModal"'), page.index('class="layout"'))
-        self.assertIn("style.css?v=22", page)
+        self.assertIn("style.css?v=23", page)
         status, _h, users = self.admin.request("GET", "/admin/users")
         self.assertEqual(status, 200)
         self.assertIn(b'class="users-page"', users)
 
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=22")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=23")
         self.assertEqual(status, 200)
         for marker in (b"body:not(.classroom-page) .nav-modal-backdrop[hidden]",
                        b"position:relative!important", b"place-items:center!important",
@@ -2253,13 +2258,27 @@ class PortalTest(unittest.TestCase):
                        b"wbViewerPointerEnd", b"e.pointerType === 'touch'",
                        b"e.pointerType === 'pen'", b"e.preventDefault()"):
             self.assertIn(marker, js)
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=22")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=23")
         self.assertEqual(status, 200)
         for marker in (b"body.classroom-page #boardCanvas",
                        b"touch-action:none!important",
                        b"body.classroom-page .board-viewer-hint",
                        b"grid-template-columns:220px minmax(0,1fr)",
                        b"max-width:1440px"):
+            self.assertIn(marker, css)
+
+
+    def test_v23_public_desktop_layout_and_centered_pdf_frame(self):
+        anon = Client(self.port)
+        for path in ("/", "/login"):
+            status, _h, body = anon.request("GET", path)
+            self.assertEqual(status, 200)
+            self.assertIn(b'class="layout public-layout"', body)
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=23")
+        self.assertEqual(status, 200)
+        for marker in (b".layout.public-layout", b"grid-template-columns:repeat(3,minmax(0,1fr))",
+                       b".pdf-page-frame", b"justify-content:center!important",
+                       b"object-position:center center!important"):
             self.assertIn(marker, css)
 
 if __name__ == "__main__":

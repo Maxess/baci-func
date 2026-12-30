@@ -493,9 +493,10 @@ def book_background_html(db, book, page: int = 1) -> str:
     if book["kind"] == "pdf":
         # v16: the page is rendered to an image on the server and shown
         # as a plain <img> — identical in every browser and device.
-        return (f'<img class="pdf-page-img" data-book="{int(book["id"])}" '
+        return (f'<div class="pdf-page-frame">'
+                f'<img class="pdf-page-img" data-book="{int(book["id"])}" '
                 f'src="/files/books/{int(book["id"])}/page/{max(1, int(page or 1))}" '
-                f'alt="{esc(book["title"])}">')
+                f'alt="{esc(book["title"])}"></div>')
     if book["kind"] == "image":
         return f'<img src="{url}" alt="{esc(book["title"])}">'
     if book["kind"] == "video":
@@ -1067,12 +1068,13 @@ def layout(db, user, title, content, settings=None, extra_head=""):
         nav_modal = ""
         clock = ""
         clock_script = ""
+    layout_class = "layout portal-layout" if user else "layout public-layout"
     return f"""<!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)} | {school}</title>
-<link rel="stylesheet" href="/static/style.css?v=22">
+<link rel="stylesheet" href="/static/style.css?v=23">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
 <style>:root{{--primary:{esc(primary)};--accent:{esc(accent)}}}</style>
 {extra_head}
@@ -1083,7 +1085,7 @@ def layout(db, user, title, content, settings=None, extra_head=""):
   {topnav}<nav>{nav}</nav>{clock}{burger}
 </header>
 {nav_modal}
-<div class="layout">{sidebar}<main class="main">{content}</main></div>
+<div class="{layout_class}">{sidebar}<main class="main">{content}</main></div>
 {bottomnav}
 {clock_script}
 <footer>طراحی و توسعه : سید مهدی بیات</footer>
@@ -1795,7 +1797,7 @@ def classroom_page(db, user, cls):
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="10">
 <title>{esc(cls["title"])} | در انتظار شروع کلاس</title>
-<link rel="stylesheet" href="/static/style.css?v=22">
+<link rel="stylesheet" href="/static/style.css?v=23">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1841,7 +1843,7 @@ def classroom_page(db, user, cls):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>انتخاب زنگ | {esc(cls["title"])}</title>
-<link rel="stylesheet" href="/static/style.css?v=22">
+<link rel="stylesheet" href="/static/style.css?v=23">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -2004,7 +2006,7 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(cls["title"])} | کلاس زنده — {esc(s.get("school_name") or "مدرسه")}</title>
-<link rel="stylesheet" href="/static/style.css?v=22">
+<link rel="stylesheet" href="/static/style.css?v=23">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Vazirmatn-FD-Regular.woff2">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 {extra}
