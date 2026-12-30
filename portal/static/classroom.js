@@ -2012,12 +2012,12 @@ function wbZoomClamp() {
     wbZoom.s = Math.min(WB_ZOOM_MAX, Math.max(WB_ZOOM_MIN, wbZoom.s || 1));
     var dw = WB_LOGICAL_W * m.fit * wbZoom.s;
     var dh = WB_LOGICAL_H * m.fit * wbZoom.s;
-    // tx/ty are local offsets within boardWrap, serialized as fractions
-    // of its client dimensions so the same view works on every device.
+    // Clamp the transformed origin (base fit offset + pan), not pan alone.
+    // This keeps the full board reachable while preventing empty-space drift.
     wbZoom.tx = dw > m.width
-        ? Math.min(0, Math.max(m.width - dw, wbZoom.tx)) : 0;
+        ? Math.min(-m.x, Math.max(m.width - dw - m.x, wbZoom.tx)) : 0;
     wbZoom.ty = dh > m.height
-        ? Math.min(0, Math.max(m.height - dh, wbZoom.ty)) : 0;
+        ? Math.min(-m.y, Math.max(m.height - dh - m.y, wbZoom.ty)) : 0;
 }
 
 function wbZoomStep(factor, cx, cy) {
@@ -2030,13 +2030,11 @@ function wbZoomStep(factor, cx, cy) {
     var ns = Math.min(WB_ZOOM_MAX, Math.max(WB_ZOOM_MIN, wbZoom.s * factor));
     var ratio = ns / wbZoom.s;
     var px = cx - rect.left, py = cy - rect.top;
-    var oldX = m.x + wbZoom.tx, oldY = m.y + wbZoom.ty;
-    var newW = WB_LOGICAL_W * m.fit * ns;
-    var newH = WB_LOGICAL_H * m.fit * ns;
-    var baseX = (m.width - newW) / 2;
-    var baseY = (m.height - newH) / 2;
-    wbZoom.tx = px - (px - oldX) * ratio - baseX;
-    wbZoom.ty = py - (py - oldY) * ratio - baseY;
+    var originX = m.x + wbZoom.tx, originY = m.y + wbZoom.ty;
+    // The rendered transform is translate(m.x + tx, m.y + ty) scale(...).
+    // Keep the exact board point under the chosen focal point stationary.
+    wbZoom.tx = px - (px - originX) * ratio - m.x;
+    wbZoom.ty = py - (py - originY) * ratio - m.y;
     wbZoom.s = ns;
     wbZoomClamp();
     wbApplyZoom();
