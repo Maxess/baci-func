@@ -2005,30 +2005,31 @@ function wbPageStep(d) {
 function wbZoomClamp() {
     var m = wbFitMetrics();
     if (!m) return;
-    var r = m.rect;
     var dw = WB_LOGICAL_W * m.fit * wbZoom.s;
     var dh = WB_LOGICAL_H * m.fit * wbZoom.s;
-    // tx/ty are offsets from the centered fit origin and are serialized
-    // as fractions of the host size, so the same view works on every device.
-    wbZoom.tx = dw > r.width
-        ? Math.min(0, Math.max(r.width - dw, wbZoom.tx)) : 0;
-    wbZoom.ty = dh > r.height
-        ? Math.min(0, Math.max(r.height - dh, wbZoom.ty)) : 0;
+    // tx/ty are local offsets within boardWrap, serialized as fractions
+    // of its client dimensions so the same view works on every device.
+    wbZoom.tx = dw > m.width
+        ? Math.min(0, Math.max(m.width - dw, wbZoom.tx)) : 0;
+    wbZoom.ty = dh > m.height
+        ? Math.min(0, Math.max(m.height - dh, wbZoom.ty)) : 0;
 }
 
 function wbZoomStep(factor, cx, cy) {
     var m = wbFitMetrics();
     if (!m) return;
-    var r = m.rect;
-    if (cx == null) { cx = r.left + r.width / 2; cy = r.top + r.height / 2; }
+    // Pointer coordinates are viewport-relative; convert them to boardWrap's
+    // local coordinate space while keeping all scaling based on client size.
+    var rect = wbHost.getBoundingClientRect();
+    if (cx == null) { cx = rect.left + m.width / 2; cy = rect.top + m.height / 2; }
     var ns = Math.min(4, Math.max(0.5, wbZoom.s * factor));
     var ratio = ns / wbZoom.s;
-    var px = cx - r.left, py = cy - r.top;
+    var px = cx - rect.left, py = cy - rect.top;
     var oldX = m.x + wbZoom.tx, oldY = m.y + wbZoom.ty;
     var newW = WB_LOGICAL_W * m.fit * ns;
     var newH = WB_LOGICAL_H * m.fit * ns;
-    var baseX = (r.width - newW) / 2;
-    var baseY = (r.height - newH) / 2;
+    var baseX = (m.width - newW) / 2;
+    var baseY = (m.height - newH) / 2;
     wbZoom.tx = px - (px - oldX) * ratio - baseX;
     wbZoom.ty = py - (py - oldY) * ratio - baseY;
     wbZoom.s = ns;
