@@ -2022,11 +2022,10 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn(b'id="stageBurger"', sbody)
         pg = body[body.index(b'id="wbPageGroup"'):body.index(b'id="wbPageGroup"') + 40]
         self.assertIn(b"hidden", pg)
-        # v15: screen-share stage button, session timer and the separate
-        # hand tool are gone; video layer + controls, fullscreen button,
-        # full-name map and PDF.js ship with the page.
-        for gone in (b'id="btnScreen"', b'id="sessionTimer"', b'id="wbToolHand"',
-                     b'id="presentPreview"'):
+        # v15: screen-share stage button, session timer and present preview
+        # are gone; the explicit hand tool is part of the refreshed board UI.
+        self.assertIn(b'id="wbToolHand"', body)
+        for gone in (b'id="btnScreen"', b'id="sessionTimer"', b'id="presentPreview"'):
             self.assertNotIn(gone, body)
         for here in (b'id="boardVideoLayer"', b'id="boardVideoControls"',
                      b'id="wbFullscreen"', b'window.__names',
@@ -2285,6 +2284,11 @@ class PortalTest(unittest.TestCase):
     def test_v24_whiteboard_page_fit_hand_tool_and_mobile_toolbar(self):
         cls = self.create_class()
         self.db.set_setting("whiteboard_enabled", "1")
+        now = datetime.now().astimezone()
+        end = (now + timedelta(hours=1)).isoformat(timespec="seconds")
+        self.db.execute(
+            "UPDATE classes SET live_started_at=?, live_ends_at=?, live_period=1 WHERE id=?",
+            (now.isoformat(timespec="seconds"), end, cls["id"]))
         status, _h, teacher_page = self.admin.request("GET", f"/classroom/{cls['id']}")
         self.assertEqual(status, 200)
         self.assertIn(b'id="wbToolHand"', teacher_page)
