@@ -6,8 +6,8 @@ set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 rm -rf /tmp/pkgbuild-school-portal
 mkdir -p /tmp/pkgbuild-school-portal/school-portal
-tar -C . -cf - --exclude=.git --exclude='./data' --exclude='./school-portal.tar.gz' \\
-    --exclude='./portal/_vendor' --exclude='__pycache__' --exclude='*.pyc' \\
+tar -C . -cf - --exclude=.git --exclude='./data' --exclude='./school-portal.tar.gz' \
+    --exclude='./portal/_vendor' --exclude='__pycache__' --exclude='*.pyc' \
     --exclude='./galene/groups/*.json' \
     --exclude='./galene/static/school-branding.css' . \
     | tar -C /tmp/pkgbuild-school-portal/school-portal -xf -
