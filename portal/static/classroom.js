@@ -1108,8 +1108,8 @@ function syncBoardVideoRemote() {
             layer.innerHTML = '';
             layer.appendChild(remoteMirrorEl);
         }
-        if (remoteMirrorEl.srcObject !== remoteScreenStream) {
-            remoteMirrorEl.srcObject = remoteScreenStream;
+        if (remoteMirrorEl.srcObject !== stream) {
+            remoteMirrorEl.srcObject = stream;
             remoteMirrorEl.play().catch(function () { });
         }
         layer.hidden = false;
