@@ -135,9 +135,9 @@ command -v apt-get >/dev/null 2>&1 || {
 }
 
 # ---------------------------------------------------------------- packages
-log "Installing base packages (python3, ffmpeg, curl, git, ...)"
+log "Installing base packages (python3, ffmpeg, poppler-utils, curl, git, ...)"
 export DEBIAN_FRONTEND=noninteractive
-PKGS="python3 ffmpeg ca-certificates curl git"
+PKGS="python3 ffmpeg poppler-utils ca-certificates curl git"
 [ "$SKIP_FIREWALL" = "1" ] || PKGS="$PKGS ufw"
 [ "$SKIP_CADDY" = "1" ] || PKGS="$PKGS gnupg debian-archive-keyring debian-keyring apt-transport-https"
 # shellcheck disable=SC2086
