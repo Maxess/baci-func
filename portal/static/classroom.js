@@ -2230,7 +2230,7 @@ function wbInit() {
                 var a = ptrs[ids[0]], b = ptrs[ids[1]];
                 var d = Math.hypot(a.x - b.x, a.y - b.y);
                 var cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
-                if (pinch.d > 0 && d > 0) wbZoomStep(d / pinch.d, cx, cy);
+                if (pinch.d > 0 && d > 0) wbZoomStep(d / pinch.d, pinch.cx, pinch.cy);
                 wbZoom.tx += cx - pinch.cx;
                 wbZoom.ty += cy - pinch.cy;
                 wbZoomClamp();
@@ -2487,7 +2487,9 @@ function wbInit() {
                 var distance = Math.hypot(p1.x - p2.x, p1.y - p2.y);
                 var centerX = (p1.x + p2.x) / 2, centerY = (p1.y + p2.y) / 2;
                 if (viewPinch.d > 0 && distance > 0) {
-                    wbZoomStep(distance / viewPinch.d, centerX, centerY);
+                    // Zoom around the previous midpoint, then translate it
+                    // to the new midpoint so content stays under both fingers.
+                    wbZoomStep(distance / viewPinch.d, viewPinch.cx, viewPinch.cy);
                 }
                 wbZoom.tx += centerX - viewPinch.cx;
                 wbZoom.ty += centerY - viewPinch.cy;
