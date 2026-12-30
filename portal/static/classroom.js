@@ -1530,7 +1530,7 @@ function wbApplySnapshot(d) {
     if (!d) return;
     if (typeof d.view_version === 'number') wbViewVersion = d.view_version;
     if (d.view) wbApplyView(d.view, d.view_version);
-    if (!d.changed) return;
+    if (!d.changed) { wbViewReady = true; return; }
     if (d.full) {
         wbStrokes = (d.strokes || []).map(function (s) {
             return {seq: s.seq, uid: s.uid || '', id: s.uid || ('srv-' + s.seq),
@@ -1571,6 +1571,9 @@ function wbApplySnapshot(d) {
     wbLastSeq = d.last_seq;
     wbBgVersion = d.bg_version;
     wbStrokeGen = d.stroke_gen;
+    // Do not publish the default page/zoom before the real shared snapshot
+    // (and its PDF page) has arrived.
+    wbViewReady = true;
     wbRender();
 }
 
@@ -1803,7 +1806,7 @@ function wbApplyZoom() {
 /* Shared board view (v12): the teacher's zoom/pan/PDF page is posted to
    the server and broadcast, so students see exactly the teacher's board. */
 var wbViewVersion = -1, wbViewTimer = null, wbViewMine = 0, wbPage = 1, wbBgId = null;
-var wbBgPages = null;
+var wbBgPages = null, wbViewReady = false;
 
 function wbIsManager() {
     var w = $('boardWrap');
@@ -1852,7 +1855,7 @@ function wbReloadBgForPage() {
 }
 
 function wbScheduleViewPost() {
-    if (!wbIsManager()) return;
+    if (!wbIsManager() || !wbViewReady) return;
     if (wbViewTimer) clearTimeout(wbViewTimer);
     wbViewTimer = setTimeout(wbPostView, 350);
 }
