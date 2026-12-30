@@ -1056,6 +1056,7 @@ async function startUpstream(kind, opts) {
     s.onerror = function (e) { console.error(e); };
 
     if (kind === 'camera') myCamera = s; else myScreen = s;
+    if (kind === 'screenshare' && !opts.noTile) syncBoardVideoRemote();
     refreshControlStates();
     return s;
 }
@@ -1456,7 +1457,7 @@ function wbHandle(msg, privileged, sourceId) {
         syncBoardVideoRemote();
         break;
     case 'cancel':
-        if (msg.id) { delete wbLive[msg.id]; wbRender(); }
+        if (msg.id) { delete wbLive[msg.id]; wbScheduleRender(); }
         break;
     case 'part': {
         if (own || !msg.id || wbDead[msg.id] ||
@@ -1467,7 +1468,7 @@ function wbHandle(msg, privileged, sourceId) {
                                     width: msg.width || 3, erase: msg.erase ? 1 : 0, points: []};
         }
         msg.pts.forEach(function (p) { cur.points.push(p); });
-        wbRender();
+        wbScheduleRender();
         break;
     }
     case 'stroke': {
@@ -1480,7 +1481,7 @@ function wbHandle(msg, privileged, sourceId) {
         if (fp && wbFp[fp]) return;          // already in the snapshot
         wbStrokes.push(st);
         if (fp) wbFp[fp] = true;
-        wbRender();
+        wbScheduleRender();
         break;
     }
     case 'erase': {
@@ -1489,7 +1490,7 @@ function wbHandle(msg, privileged, sourceId) {
             return !(eids.indexOf(s.id) >= 0 || (s.seq && eseqs.indexOf(s.seq) >= 0));
         });
         eids.forEach(function (id) { wbDead[id] = true; });
-        wbRender();
+        wbScheduleRender();
         break;
     }
     case 'laser':
@@ -1620,6 +1621,19 @@ function wbDrawStroke(s) {
     }
     ctx.stroke();
     ctx.globalCompositeOperation = 'source-over';
+}
+
+var wbRenderQueued = false;
+function wbScheduleRender() {
+    if (wbRenderQueued) return;
+    wbRenderQueued = true;
+    var raf = window.requestAnimationFrame || function (fn) {
+        return window.setTimeout(fn, 16);
+    };
+    raf(function () {
+        wbRenderQueued = false;
+        wbRender();
+    });
 }
 
 function wbRender() {
