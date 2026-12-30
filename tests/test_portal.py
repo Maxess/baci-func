@@ -2202,7 +2202,7 @@ class PortalTest(unittest.TestCase):
         status, _h, body = self.admin.request("GET", "/dashboard")
         self.assertEqual(status, 200)
         page = body.decode("utf-8")
-        self.assertLess(page.index('id="navModal"'), page.index('class="layout"'))
+        self.assertLess(page.index('id="navModal"'), page.index('class="layout portal-layout"'))
         self.assertIn("style.css?v=23", page)
         status, _h, users = self.admin.request("GET", "/admin/users")
         self.assertEqual(status, 200)
