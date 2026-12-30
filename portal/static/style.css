@@ -2655,3 +2655,31 @@ body.classroom-page .board-section:fullscreen .board-wrap{
   width:min(100%,177.78dvh)!important;max-width:100%!important;align-self:center;
   flex:1 1 auto!important;height:auto!important;min-height:0!important;aspect-ratio:16/9!important;
 }
+
+
+/* v25 — lock the transformed board and drawing canvas to the board viewport,
+   never to the page or the surrounding participant/chat flex columns. */
+body.classroom-page .board-wrap{
+  position:relative!important;
+  contain:layout paint;
+}
+body.classroom-page .board-inner{
+  position:absolute!important;
+  inset:0 auto auto 0!important;
+  left:0!important;top:0!important;right:auto!important;bottom:auto!important;
+  width:1600px!important;height:900px!important;
+  transform-origin:0 0!important;
+}
+body.classroom-page .board-inner #boardCanvas{
+  position:absolute!important;
+  inset:0 auto auto 0!important;
+  left:0!important;top:0!important;right:auto!important;bottom:auto!important;
+  width:1600px!important;height:900px!important;
+  max-width:none!important;max-height:none!important;
+}
+body.classroom-page .board-inner .board-bg,
+body.classroom-page .board-inner .board-video-layer,
+body.classroom-page .board-inner .wb-laser-canvas{
+  position:absolute!important;inset:0!important;
+  width:1600px!important;height:900px!important;
+}

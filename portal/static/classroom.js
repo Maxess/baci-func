@@ -1650,12 +1650,22 @@ function wbRender() {
         wbCanvas.height = WB_BITMAP_H;
     }
     if (inner) {
+        // Keep the logical board's origin locked to the board viewport itself.
+        // Do not set inset:auto after left/top: the inset shorthand would erase
+        // those offsets and let RTL static-position rules choose the origin.
+        inner.style.position = 'absolute';
         inner.style.width = WB_LOGICAL_W + 'px';
         inner.style.height = WB_LOGICAL_H + 'px';
-        inner.style.left = '0px'; inner.style.right = 'auto';
-        inner.style.top = '0px'; inner.style.bottom = 'auto';
-        inner.style.inset = 'auto';
+        inner.style.setProperty('inset', '0 auto auto 0', 'important');
+        inner.style.transformOrigin = '0 0';
     }
+    // The input canvas is the same logical 16:9 surface as the PDF and ink.
+    // Explicit dimensions avoid percentage sizing against an unexpected
+    // containing block when a classroom has side panels in its flex layout.
+    wbCanvas.style.setProperty('position', 'absolute', 'important');
+    wbCanvas.style.setProperty('inset', '0 auto auto 0', 'important');
+    wbCanvas.style.setProperty('width', WB_LOGICAL_W + 'px', 'important');
+    wbCanvas.style.setProperty('height', WB_LOGICAL_H + 'px', 'important');
     wbZoomClamp();
     wbApplyZoom();
     wbCtx.clearRect(0, 0, WB_BITMAP_W, WB_BITMAP_H);
@@ -1779,14 +1789,18 @@ setInterval(function () { if (wbLaserStrokes.length) wbLaserRender(); }, 120);
 
 function wbFitMetrics() {
     if (!wbHost) return null;
-    var r = wbHost.getBoundingClientRect();
-    if (!r.width || !r.height) return null;
-    var fit = Math.min(r.width / WB_LOGICAL_W, r.height / WB_LOGICAL_H);
+    // clientWidth/clientHeight are local to boardWrap (excluding its border).
+    // Never measure from window/screen coordinates: the classroom uses
+    // adjacent flex columns for participants, stage and chat.
+    var width = wbHost.clientWidth, height = wbHost.clientHeight;
+    if (!width || !height) return null;
+    var fit = Math.min(width / WB_LOGICAL_W, height / WB_LOGICAL_H);
     return {
-        rect: r,
+        width: width,
+        height: height,
         fit: fit,
-        x: (r.width - WB_LOGICAL_W * fit) / 2,
-        y: (r.height - WB_LOGICAL_H * fit) / 2
+        x: (width - WB_LOGICAL_W * fit) / 2,
+        y: (height - WB_LOGICAL_H * fit) / 2
     };
 }
 
@@ -1943,10 +1957,10 @@ function wbScheduleViewPost() {
 
 function wbPostView() {
     if (!wbIsManager() || !wbHost) return;
-    var r = wbHost.getBoundingClientRect();
-    if (!r.width || !r.height) return;
+    var width = wbHost.clientWidth, height = wbHost.clientHeight;
+    if (!width || !height) return;
     var view = {space: WB_SPACE, s: wbZoom.s,
-                txr: wbZoom.tx / r.width, tyr: wbZoom.ty / r.height,
+                txr: wbZoom.tx / width, tyr: wbZoom.ty / height,
                 page: wbPage, ts: Date.now()};
     wbViewMine = view.ts;
     wbSend({t: 'view', view: view});
