@@ -1698,7 +1698,7 @@ def classroom_page(db, user, cls):
               <button class="wbtn danger" id="clearBoard" type="button" title="پاک کردن همه نوشته‌ها" aria-label="پاک کردن همه">{_svg_icon('trash', 18)}</button>
             </span>
             """
-        viewer_hint = ("" if can_draw else '<p class="board-viewer-hint">برای جابه‌جایی روی تخته بکشید و برای بزرگ‌نمایی دو انگشت را باز کنید. این حساب فقط اجازهٔ مشاهده دارد.</p>')
+        viewer_hint = ('<p class="board-viewer-hint">برای جابه‌جایی و پیمایش، دو انگشت را روی تخته حرکت دهید؛ برای زوم، فاصلهٔ دو انگشت را باز یا بسته کنید. دکمه‌های بزرگ‌نمایی هم از مرکز قاب تخته زوم می‌کنند.</p>')
         toolbar_html = ('<div class="board-toolbar" id="boardToolbar">'
                         '<span class="board-primary"><span class="board-heading">'
                         + _svg_icon('board', 20) + '<h2>تختهٔ کلاس</h2></span></span>'
@@ -2000,7 +2000,7 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
     names_script = ('<script>window.__names=' + json.dumps(
         _names_map, ensure_ascii=False) + ';</script>')
     scripts = (access_script + names_script + '<script src="/static/galene-protocol.js?v=1"></script>'
-               '<script src="/static/classroom.js?v=29" defer></script>'
+               '<script src="/static/classroom.js?v=30" defer></script>'
                '<script src="/static/app.js?v=6" defer></script>')
     return f"""<!DOCTYPE html>
 <html lang="fa" dir="rtl">
