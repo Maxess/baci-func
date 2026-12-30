@@ -1956,7 +1956,7 @@ class PortalTest(unittest.TestCase):
                        b"room-panel-head", b'id="boardPageLabel"',
                        b'id="tabParticipants"', b'id="partCount"',
                        b"Vazirmatn-FD-Regular.woff2", b"style.css?v=25",
-                       b"classroom.js?v=29", b"board-heading"):
+                       b"classroom.js?v=34", b"board-heading"):
             self.assertIn(marker, body)
         # toolbar bar sits above the board wrap, footer pill below it
         self.assertLess(body.index(b"board-heading"), body.index(b'id="boardWrap"'))
