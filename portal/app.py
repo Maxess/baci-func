@@ -19,6 +19,7 @@ import hashlib
 import hmac
 import secrets
 import shutil
+import subprocess
 import time
 import sys
 import tempfile
@@ -365,87 +366,117 @@ def _svg_icon(name, size=19):
             % (size, size, paths.get(name, "")))
 
 
-_VENDOR_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_vendor")
-if os.path.isdir(_VENDOR_DIR) and _VENDOR_DIR not in sys.path:
-    sys.path.insert(0, _VENDOR_DIR)
-_FITZ = None
+# Poppler is deliberately used instead of a vendored PyMuPDF wheel.  It is
+# provided by the OS package manager, has a smaller Python footprint, and
+# keeps PDF parsing/rendering out of the portal process' Python heap.
+_PDF_PAGE_COUNTS = {}
+_PDF_RENDER_LOCKS = {}
+_PDF_RENDER_LOCKS_GUARD = threading.Lock()
 
 
-def _import_fitz():
-    global _FITZ
-    if _FITZ is not None:
-        return _FITZ
+def _pdf_source(book):
+    if not book or book["kind"] != "pdf":
+        return None
+    stored = os.path.basename(book["stored_name"] or "")
+    if not stored:
+        return None
+    src = os.path.join(UPLOADS_DIR, stored)
+    return src if os.path.isfile(src) else None
+
+
+def _pdf_page_count(book):
+    """Return the number of pages, cached against the PDF file identity."""
+    src = _pdf_source(book)
+    if not src:
+        return None
     try:
-        import fitz as _f
-        _FITZ = _f
-    except Exception:
-        _FITZ = False
-    return _FITZ
+        st = os.stat(src)
+        key = (int(book["id"]), book["stored_name"] or "", st.st_size, st.st_mtime_ns)
+    except (OSError, TypeError, ValueError, KeyError):
+        return None
+    if key in _PDF_PAGE_COUNTS:
+        return _PDF_PAGE_COUNTS[key]
+    env = os.environ.copy()
+    env["LC_ALL"] = "C"
+    try:
+        proc = subprocess.run(
+            ["pdfinfo", src], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, encoding="utf-8", errors="replace", timeout=12,
+            check=False, env=env,
+        )
+        match = re.search(r"^Pages:\s*(\d+)\s*$", proc.stdout or "", re.MULTILINE)
+        count = int(match.group(1)) if proc.returncode == 0 and match else None
+        if count is not None and count < 1:
+            count = None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        count = None
+    if len(_PDF_PAGE_COUNTS) >= 512:
+        _PDF_PAGE_COUNTS.pop(next(iter(_PDF_PAGE_COUNTS)))
+    _PDF_PAGE_COUNTS[key] = count
+    return count
 
 
 def _render_pdf_page(book, page):
-    """Render one PDF page to a cached PNG on the server (v16).
+    """Render a single PDF page to a bounded-size, atomically cached PNG.
 
-    The board then shows a plain <img>, which works in every browser
-    and device — no client-side PDF viewer is involved."""
-    fitz = _import_fitz()
-    if not fitz:
+    Each cache miss for a page is serialized so a class opening the same
+    document on many devices cannot spawn a burst of identical renderers.
+    """
+    src = _pdf_source(book)
+    if not src:
         return None
     try:
         page = max(1, int(page or 1))
-    except (TypeError, ValueError):
-        page = 1
+        st = os.stat(src)
+    except (TypeError, ValueError, OSError):
+        return None
+    pages = _pdf_page_count(book)
+    if not pages:
+        return None
+    if page > pages:
+        page = pages
     cache_dir = os.path.join(UPLOADS_DIR, "rendered")
     try:
         os.makedirs(cache_dir, exist_ok=True)
     except OSError:
         return None
-    out = os.path.join(cache_dir, f"{int(book['id'])}_{page}.png")
-    if os.path.isfile(out) and os.path.getsize(out) > 0:
+    stem = f"{int(book['id'])}_{st.st_size}_{st.st_mtime_ns}_{page}"
+    out = os.path.join(cache_dir, stem + ".png")
+    if os.path.isfile(out) and os.path.getsize(out) > 8:
         return out
-    src = os.path.join(UPLOADS_DIR, os.path.basename(book["stored_name"] or ""))
-    if not os.path.isfile(src):
-        return None
-    try:
-        doc = fitz.open(src)
-        if doc.page_count == 0:
+    with _PDF_RENDER_LOCKS_GUARD:
+        lock = _PDF_RENDER_LOCKS.setdefault(out, threading.Lock())
+    with lock:
+        if os.path.isfile(out) and os.path.getsize(out) > 8:
+            return out
+        tmp_prefix = os.path.join(
+            cache_dir, f".{stem}.{os.getpid()}.{threading.get_ident()}"
+        )
+        tmp_png = tmp_prefix + ".png"
+        env = os.environ.copy()
+        env["LC_ALL"] = "C"
+        try:
+            proc = subprocess.run(
+                ["pdftoppm", "-q", "-f", str(page), "-l", str(page),
+                 "-singlefile", "-scale-to", "1800", "-png", src, tmp_prefix],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=30, check=False, env=env,
+            )
+            if proc.returncode != 0 or not os.path.isfile(tmp_png):
+                return None
+            with open(tmp_png, "rb") as fh:
+                if fh.read(8) != b"\x89PNG\r\n\x1a\n":
+                    return None
+            os.replace(tmp_png, out)
+            return out
+        except (OSError, subprocess.SubprocessError):
             return None
-        pg = doc[min(page, doc.page_count) - 1]
-        pix = pg.get_pixmap(dpi=180)
-        tmp = out + f".{os.getpid()}.tmp.png"
-        pix.save(tmp)
-        os.replace(tmp, out)
-        doc.close()
-        return out
-    except Exception:
-        return None
-
-
-_PDF_PAGE_COUNTS = {}
-
-
-def _pdf_page_count(book):
-    """Total pages of a PDF book (cached by stored name + size)."""
-    if not book or book["kind"] != "pdf":
-        return None
-    fitz = _import_fitz()
-    if not fitz:
-        return None
-    src = os.path.join(UPLOADS_DIR, os.path.basename(book["stored_name"] or ""))
-    try:
-        key = (int(book["id"]), book["stored_name"] or "", int(os.path.getsize(src)))
-    except OSError:
-        return None
-    if key in _PDF_PAGE_COUNTS:
-        return _PDF_PAGE_COUNTS[key]
-    try:
-        doc = fitz.open(src)
-        n = int(doc.page_count) or None
-        doc.close()
-    except Exception:
-        n = None
-    _PDF_PAGE_COUNTS[key] = n
-    return n
+        finally:
+            try:
+                if os.path.exists(tmp_png):
+                    os.unlink(tmp_png)
+            except OSError:
+                pass
 
 
 def book_background_html(db, book, page: int = 1) -> str:
@@ -1036,7 +1067,7 @@ def layout(db, user, title, content, settings=None, extra_head=""):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)} | {school}</title>
-<link rel="stylesheet" href="/static/style.css?v=18">
+<link rel="stylesheet" href="/static/style.css?v=19">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
 <style>:root{{--primary:{esc(primary)};--accent:{esc(accent)}}}</style>
 {extra_head}
@@ -1686,7 +1717,7 @@ def classroom_page(db, user, cls):
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="10">
 <title>{esc(cls["title"])} | در انتظار شروع کلاس</title>
-<link rel="stylesheet" href="/static/style.css?v=18">
+<link rel="stylesheet" href="/static/style.css?v=19">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1732,7 +1763,7 @@ def classroom_page(db, user, cls):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>انتخاب زنگ | {esc(cls["title"])}</title>
-<link rel="stylesheet" href="/static/style.css?v=18">
+<link rel="stylesheet" href="/static/style.css?v=19">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1888,14 +1919,14 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
     names_script = ('<script>window.__names=' + json.dumps(
         _names_map, ensure_ascii=False) + ';</script>')
     scripts = (access_script + names_script + '<script src="/static/galene-protocol.js?v=1"></script>'
-               '<script src="/static/classroom.js?v=21" defer></script>'
+               '<script src="/static/classroom.js?v=22" defer></script>'
                '<script src="/static/app.js?v=6" defer></script>')
     return f"""<!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(cls["title"])} | کلاس زنده — {esc(s.get("school_name") or "مدرسه")}</title>
-<link rel="stylesheet" href="/static/style.css?v=18">
+<link rel="stylesheet" href="/static/style.css?v=19">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Vazirmatn-FD-Regular.woff2">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 {extra}
@@ -2887,15 +2918,17 @@ class Handler(BaseHTTPRequestHandler):
             book = db.conn.execute("SELECT * FROM books WHERE id=?", (int(m.group(1)),)).fetchone()
             if not book or book["kind"] != "pdf" or not book_visible_to(book, user, db):
                 return self.send_html("یافت نشد", 404)
+            full = os.path.join(UPLOADS_DIR, os.path.basename(book["stored_name"] or ""))
+            if not os.path.isfile(full):
+                return self.send_html("فایل روی سرور نیست", 404)
             png = _render_pdf_page(book, int(m.group(2)))
             if png and os.path.isfile(png):
                 return self.stream_file(png, filename=f"page-{m.group(2)}.png",
                                         cache_seconds=86400)
-            full = os.path.join(UPLOADS_DIR, os.path.basename(book["stored_name"]))
-            if not os.path.isfile(full):
-                return self.send_html("فایل روی سرور نیست", 404)
-            return self.stream_file(full, filename=book["original_name"],
-                                    cache_seconds=3600)
+            return self.send_html(
+                "نمایش PDF در حال حاضر ممکن نیست؛ نصب بودن poppler-utils روی سرور را بررسی کنید.",
+                503,
+            )
 
         m = re.match(r"^/files/books/(\d+)$", path)
         if m:
