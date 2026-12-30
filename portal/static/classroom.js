@@ -2013,12 +2013,13 @@ function wbZoomClamp() {
     wbZoom.s = Math.min(WB_ZOOM_MAX, Math.max(WB_ZOOM_MIN, wbZoom.s || 1));
     var dw = WB_LOGICAL_W * m.fit * wbZoom.s;
     var dh = WB_LOGICAL_H * m.fit * wbZoom.s;
-    // Clamp the transformed origin (base fit offset + pan), not pan alone.
-    // This keeps the full board reachable while preventing empty-space drift.
+    // Pan is relative to the centered origin at this scale. Clamp it so
+    // the board can reach each edge but cannot drift beyond the viewport.
+    var baseX = (m.width - dw) / 2, baseY = (m.height - dh) / 2;
     wbZoom.tx = dw > m.width
-        ? Math.min(0, Math.max(m.width - dw, wbZoom.tx)) : 0;
+        ? Math.min(-baseX, Math.max(baseX, wbZoom.tx)) : 0;
     wbZoom.ty = dh > m.height
-        ? Math.min(0, Math.max(m.height - dh, wbZoom.ty)) : 0;
+        ? Math.min(-baseY, Math.max(baseY, wbZoom.ty)) : 0;
 }
 
 function wbZoomStep(factor, cx, cy) {
