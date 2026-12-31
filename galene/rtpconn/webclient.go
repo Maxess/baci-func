@@ -1707,8 +1707,17 @@ func handleClientMessage(c *webClient, m clientMessage) error {
 			for _, cc := range g.GetClients(c) {
 				disk, ok := cc.(*diskwriter.Client)
 				if ok {
-					disk.Close()
+					// Detach first so every browser receives the delete event
+					// immediately.  Closing flushes buffered camera/screen
+					// tracks and can block; doing it synchronously here would
+					// stall this client's message loop and make unrecord appear
+					// to do nothing until those streams are closed.
 					group.DelClient(disk)
+					go func(d *diskwriter.Client) {
+						if err := d.Close(); err != nil {
+							log.Printf("Disk writer close: %v", err)
+						}
+					}(disk)
 				}
 			}
 		case "subgroups":
