@@ -59,7 +59,15 @@ jobs:
         run: go build ./...
       - name: Test Galene
         working-directory: galene
-        run: go test ./...
+        run: |
+          set +e
+          output="$(go test ./... 2>&1)"
+          status=$?
+          printf '%s\n' "$output"
+          if [ "$status" -ne 0 ]; then
+            echo "::error::$(printf '%s' "$output" | head -c 3500 | tr '\n' ' ')"
+            exit "$status"
+          fi
 
   package:
     name: Build install package + drift check
