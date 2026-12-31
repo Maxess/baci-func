@@ -1,6 +1,6 @@
 # نقشه راه پلتفرم — از تک‌مدرسه‌ای تا SaaS چندمدرسه‌ای
 
-آخرین به‌روزرسانی: ۱۴۰۵/۱۰/۰۷ (۲۸ دسامبر ۲۰۲۶) — برنچ `arena/7dbccf56-baci-func`
+آخرین به‌روزرسانی: ۱۴۰۵/۱۰/۱۰ (۳۱ دسامبر ۲۰۲۶) — برنچ `arena/5252f254-baci-func`
 
 ## وضعیت امروز (فاز ۰ و ۱ انجام شده)
 
@@ -74,9 +74,9 @@ sudo cp /opt/school/data/portal.db /root/portal-backup-$(date +%F).db
 
 # 1) بسته و نصب‌کننده جدید را بگیرید (همان دو دامنه‌ای که نصب اول داشتید):
 curl -L -o /tmp/school-portal.tar.gz \
-  https://raw.githubusercontent.com/Maxess/baci-func/arena/7dbccf56-baci-func/school-portal.tar.gz
+  https://raw.githubusercontent.com/Maxess/baci-func/arena/5252f254-baci-func/school-portal.tar.gz
 curl -L -o /tmp/install.sh \
-  https://raw.githubusercontent.com/Maxess/baci-func/arena/7dbccf56-baci-func/install.sh
+  https://raw.githubusercontent.com/Maxess/baci-func/arena/5252f254-baci-func/install.sh
 sudo sh /tmp/install.sh \
   --portal-domain class.example.ir \
   --meet-domain media.example.ir
@@ -91,7 +91,7 @@ curl -s http://127.0.0.1:8000/healthz
 # سپس در مرورگر: «مانیتورینگ» و «لاگ‌های سیستم» را باز کنید
 ```
 
-روش git هم همان است: `git clone -b arena/7dbccf56-baci-func ...` روی پوشه‌ای جدا و اجرای
+روش git هم همان است: `git clone -b arena/5252f254-baci-func ...` روی پوشه‌ای جدا و اجرای
 `deploy/install.sh` با همان دو دامنه. برای Docker: `docker compose pull` کافی نیست (بیلد لازم است)؛
 `docker compose up -d --build` اجرا کنید.
 

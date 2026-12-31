@@ -68,16 +68,16 @@ Danger Zone ← Change visibility ← Public):
 
 ```bash
 curl -L -o /tmp/school-portal.tar.gz \
-  https://raw.githubusercontent.com/Maxess/baci-func/arena/7dbccf56-baci-func/school-portal.tar.gz
+  https://raw.githubusercontent.com/Maxess/baci-func/arena/5252f254-baci-func/school-portal.tar.gz
 curl -L -o /tmp/install.sh \
-  https://raw.githubusercontent.com/Maxess/baci-func/arena/7dbccf56-baci-func/install.sh
+  https://raw.githubusercontent.com/Maxess/baci-func/arena/5252f254-baci-func/install.sh
 sudo sh /tmp/install.sh \
   --portal-domain class.example.ir \
   --meet-domain media.example.ir
 ```
 
 (معادل فشرده‌ی کل برنچ با codeload هم ممکن است:
-`https://codeload.github.com/Maxess/baci-func/tar.gz/refs/heads/arena/7dbccf56-baci-func`)
+`https://codeload.github.com/Maxess/baci-func/tar.gz/refs/heads/arena/5252f254-baci-func`)
 
 **ب) ریپو Private می‌ماند** — در مرورگر (با ورود به گیت‌هاب خودتان) هر دو فایل
 `school-portal.tar.gz` و `install.sh` را از ریشه‌ی ریپو دانلود کنید و از
@@ -94,7 +94,7 @@ sudo sh install.sh \
 
 `install.sh` بسته را extract می‌کند و نصب‌کننده‌ی `deploy/install.sh` را اجرا می‌کند.
 روش clone هم به قوت خود باقی است
-(`git clone -b arena/7dbccf56-baci-func https://github.com/Maxess/baci-func.git`
+(`git clone -b arena/5252f254-baci-func https://github.com/Maxess/baci-func.git`
 سپس همان دستور نصب بالا)؛ بسته‌ی tar.gz اسنپ‌شات همین درخت کد است — بعد از
 هر تغییر کد، قبل از کامیت باید دوباره ساخته شود:
 
