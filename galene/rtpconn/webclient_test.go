@@ -81,8 +81,8 @@ func (u *blockingDiskUp) DelLocal(conn.Down) bool {
 	u.returnOnce.Do(func() { close(u.delLocalReturned) })
 	return true
 }
-func (u *blockingDiskUp) Id() string           { return "camera" }
-func (u *blockingDiskUp) Label() string        { return "camera" }
+func (u *blockingDiskUp) Id() string             { return "camera" }
+func (u *blockingDiskUp) Label() string          { return "camera" }
 func (u *blockingDiskUp) User() (string, string) { return "user", "teacher" }
 func (u *blockingDiskUp) release() {
 	u.releaseOnce.Do(func() { close(u.releaseDelLocal) })
@@ -90,14 +90,105 @@ func (u *blockingDiskUp) release() {
 
 type diskTestUpTrack struct{}
 
-func (*diskTestUpTrack) AddLocal(conn.DownTrack) error    { return nil }
-func (*diskTestUpTrack) DelLocal(conn.DownTrack) bool     { return true }
-func (*diskTestUpTrack) Kind() webrtc.RTPCodecType        { return webrtc.RTPCodecTypeAudio }
-func (*diskTestUpTrack) Label() string                    { return "audio" }
+func (*diskTestUpTrack) AddLocal(conn.DownTrack) error         { return nil }
+func (*diskTestUpTrack) DelLocal(conn.DownTrack) bool          { return true }
+func (*diskTestUpTrack) Kind() webrtc.RTPCodecType             { return webrtc.RTPCodecTypeAudio }
+func (*diskTestUpTrack) Label() string                         { return "audio" }
 func (*diskTestUpTrack) GetPacket(uint16, []byte, bool) uint16 { return 0 }
-func (*diskTestUpTrack) RequestKeyframe() error           { return nil }
+func (*diskTestUpTrack) RequestKeyframe() error                { return nil }
 func (*diskTestUpTrack) Codec() webrtc.RTPCodecCapability {
 	return webrtc.RTPCodecCapability{MimeType: "audio/opus", ClockRate: 48000}
+}
+
+func TestEmptyReplacementRetainsPendingForViewer(t *testing.T) {
+	old := &rtpDownConnection{id: "old", requested: []string{"video"}}
+	c := &webClient{
+		down:      map[string]*rtpDownConnection{"old": old},
+		requested: make(map[string][]string),
+	}
+	up := &blockingDiskUp{}
+	track := []conn.UpTrack{&diskTestUpTrack{}}
+	if err := pushDownConn(c, up.Id(), up, track, "old"); err != nil {
+		t.Fatalf("empty replacement: %v", err)
+	}
+	if got := pendingReplaceFor(c, up.Id()); got != "old" {
+		t.Fatalf("replacement id was not retained: %q", got)
+	}
+	if getDownConn(c, "old") != old {
+		t.Fatal("empty replacement removed the healthy downstream")
+	}
+	// rtpconn clears its own replacement id after the first push.  A later
+	// empty push must recover the id from this viewer's pending state.
+	if err := pushDownConn(c, up.Id(), up, nil, ""); err != nil {
+		t.Fatalf("second empty replacement: %v", err)
+	}
+	if got := pendingReplaceFor(c, up.Id()); got != "old" {
+		t.Fatalf("replacement id was lost on the next push: %q", got)
+	}
+}
+
+func TestNegotiatePendingClearsAfterOffer(t *testing.T) {
+	pc, err := webrtc.NewAPI().NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	up := &blockingDiskUp{}
+	down := &rtpDownConnection{id: up.Id(), pc: pc, remote: up}
+	c := &webClient{
+		writeCh:        make(chan interface{}, 1),
+		pendingReplace: map[string]string{up.Id(): "old"},
+	}
+	if err := negotiatePending(c, down, false); err != nil {
+		t.Fatalf("negotiate pending replacement: %v", err)
+	}
+	if got := pendingReplaceFor(c, up.Id()); got != "" {
+		t.Fatalf("replacement remained pending after offer: %q", got)
+	}
+	select {
+	case message := <-c.writeCh:
+		offer, ok := message.(clientMessage)
+		if !ok || offer.Type != "offer" || offer.Replace != "old" {
+			t.Fatalf("unexpected negotiation message: %#v", message)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("replacement offer was not sent")
+	}
+}
+
+func TestNegotiatePendingKeepsReplacementWhileOfferIsInFlight(t *testing.T) {
+	pc, err := webrtc.NewAPI().NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	offer, err := pc.CreateOffer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pc.SetLocalDescription(offer); err != nil {
+		t.Fatal(err)
+	}
+	up := &blockingDiskUp{}
+	down := &rtpDownConnection{id: up.Id(), pc: pc, remote: up}
+	c := &webClient{
+		writeCh:        make(chan interface{}, 1),
+		pendingReplace: map[string]string{up.Id(): "old"},
+	}
+	if err := negotiatePending(c, down, false); err != nil {
+		t.Fatalf("defer pending replacement: %v", err)
+	}
+	if got := pendingReplaceFor(c, up.Id()); got != "old" {
+		t.Fatalf("replacement was cleared before the offer was sent: %q", got)
+	}
+	if down.negotiationNeeded != negotiationNeeded {
+		t.Fatal("deferred replacement did not mark negotiation needed")
+	}
+	select {
+	case message := <-c.writeCh:
+		t.Fatalf("unexpected duplicate offer: %#v", message)
+	default:
+	}
 }
 
 func TestUnrecordDetachesBeforeDiskWriterClose(t *testing.T) {

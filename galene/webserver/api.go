@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/jech/galene/diskwriter"
 	"github.com/jech/galene/group"
 	"github.com/jech/galene/stats"
 	"github.com/jech/galene/token"
@@ -113,6 +114,32 @@ func checkAdminOrExplicitPassword(w http.ResponseWriter, r *http.Request, groupn
 		return false
 	}
 	return true
+}
+
+// checkRecording accepts an administrator or a portal token/password with
+// the record permission.  The portal uses a short-lived record token when
+// ending a class, so it does not need Galene's administrator password.
+func checkRecording(w http.ResponseWriter, r *http.Request, groupname string) bool {
+	var creds group.ClientCredentials
+	username, password, ok := r.BasicAuth()
+	if ok {
+		creds.Username = &username
+		creds.Password = password
+	}
+	creds.Token = parseBearerToken(r.Header.Get("Authorization"))
+
+	if isAdminOrExplicitPassword(groupname, "", creds) {
+		return true
+	}
+	desc, err := group.GetDescription(groupname)
+	if err == nil {
+		_, perms, err := desc.GetPermission(groupname, creds)
+		if err == nil && slices.Contains(perms, "record") {
+			return true
+		}
+	}
+	failAuthentication(w, "/galene-api/")
+	return false
 }
 
 func sendJSON(w http.ResponseWriter, r *http.Request, v any) {
@@ -257,6 +284,9 @@ func apiGroupHandler(w http.ResponseWriter, r *http.Request, pth string) {
 	} else if kind == ".tokens" {
 		tokensHandler(w, r, g, rest)
 		return
+	} else if kind == ".recording" && rest == "" && g != "" {
+		recordingHandler(w, r, g)
+		return
 	} else if kind != "" {
 		if !checkAdmin(w, r, g) {
 			return
@@ -340,6 +370,24 @@ func apiGroupHandler(w http.ResponseWriter, r *http.Request, pth string) {
 	}
 	methodNotAllowed(w, "HEAD, GET, PUT, DELETE")
 	return
+}
+
+// recordingHandler finalizes the group's disk recorder when the portal
+// ends the class for everyone.  It is idempotent: a repeated class-end
+// request is harmless and an already stopped recorder is simply ignored.
+func recordingHandler(w http.ResponseWriter, r *http.Request, g string) {
+	if apiCORS(w, r, "POST") {
+		return
+	}
+	if !checkRecording(w, r, g) {
+		return
+	}
+	if r.Method != "POST" {
+		methodNotAllowed(w, "POST")
+		return
+	}
+	diskwriter.Stop(group.Get(g))
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func usersHandler(w http.ResponseWriter, r *http.Request, g, pth string) {

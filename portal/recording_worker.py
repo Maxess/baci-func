@@ -623,10 +623,96 @@ def render_job(db, job, out_dir: str) -> bool:
 
 
 
+def refresh_expired_classes(db):
+    """Apply the same five-minute teacher-return rule without HTTP traffic.
+
+    The import is local because portal.app imports this worker for queue
+    helpers.  By the time run_loop calls this function both modules are
+    initialized; keeping the lifecycle rule in one place avoids two
+    different auto-close implementations drifting apart.
+    """
+    from portal.app import refresh_class_live
+    rows = db.conn.execute(
+        "SELECT * FROM classes WHERE live_ends_at <> ''").fetchall()
+    for cls in rows:
+        try:
+            refresh_class_live(db, cls)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[worker] class refresh failed for {cls['id']}: {exc}", flush=True)
+
+
+_recording_stop_succeeded = set()
+_recording_stop_last_attempt = {}
+
+
+def stop_closed_class_recorders(db):
+    """Retry the Galene stop request for closed classes after an outage.
+
+    The web request makes a best-effort stop as well.  The worker repeats
+    unsuccessful requests without hammering a media service that is down;
+    successful class/end pairs are remembered only for this worker process.
+    """
+    from portal.app import class_is_live
+    from portal.galene_sync import stop_class_recording
+
+    rows = db.conn.execute(
+        "SELECT * FROM classes WHERE live_ends_at <> ''").fetchall()
+    now = time.monotonic()
+    closed_keys = set()
+    for cls in rows:
+        if class_is_live(cls):
+            continue
+        key = (int(cls["id"]), cls["live_ends_at"])
+        closed_keys.add(key)
+        if key in _recording_stop_succeeded:
+            continue
+        if now - _recording_stop_last_attempt.get(key, -30) < 30:
+            continue
+        _recording_stop_last_attempt[key] = now
+        if stop_class_recording(db, cls):
+            _recording_stop_succeeded.add(key)
+    # A reactivated class gets a new live_ends_at key; discard old entries
+    # so a long-running worker does not grow them without bound.
+    for key in list(_recording_stop_succeeded):
+        if key not in closed_keys:
+            _recording_stop_succeeded.discard(key)
+    for key in list(_recording_stop_last_attempt):
+        if key not in closed_keys:
+            _recording_stop_last_attempt.pop(key, None)
+
+
+def scan_closed_recordings(db, root: str = None) -> dict:
+    """Retry render discovery for classes whose live period has ended.
+
+    This is intentionally separate from the normal due-job lookup: a raw
+    file may still be open just after a teacher disconnects, and the
+    stability check in ``scan_recordings`` keeps it out of the queue until
+    Galene has finalized it.
+    """
+    refresh_expired_classes(db)
+    stop_closed_class_recorders(db)
+    from portal.session_recordings import scan_recordings
+    root = root or os.environ.get(
+        "GALENE_RECORDINGS_DIR",
+        os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                     "galene", "recordings"))
+    return scan_recordings(db, root, stable_sec=120, only_closed=True)
+
+
 def run_loop(db_path: str, out_dir: str, once: bool = False, poll: int = 5):
     db = DB(db_path)
     requeue_stale_render(db, out_dir)
+    last_scan = 0.0
     while True:
+        now = time.monotonic()
+        if now - last_scan >= 30:
+            try:
+                scan_closed_recordings(db)
+            except Exception as exc:  # noqa: BLE001
+                # A transient filesystem/DB error must not stop rendering
+                # jobs that are already in the queue.
+                print(f"[worker] closed-class scan failed: {exc}", flush=True)
+            last_scan = now
         job = next_due_job(db)
         if job is not None:
             print(f"[worker] rendering job #{job['id']}: {job['title']}", flush=True)

@@ -156,6 +156,11 @@ class PortalTest(unittest.TestCase):
         self.db.set_setting("galene_groups_dir", self.groups)
         self.db.set_setting("galene_base_url", "https://meet.example.org:8443")
         self.db.set_setting("portal_public_url", "https://portal.example.org")
+        # Class-end tests must not depend on a real media service.  The
+        # Galene control request itself is covered separately with a mock.
+        stop_patcher = mock.patch.object(app, "stop_class_recording", return_value=True)
+        self.stop_recording = stop_patcher.start()
+        self.addCleanup(stop_patcher.stop)
         self.admin = Client(self.port)
         self.admin.login("admin", "admin123")
 
@@ -1576,6 +1581,8 @@ class PortalTest(unittest.TestCase):
         self.assertIsNotNone(ordered["screen"])
         self.assertEqual(ordered["screen"]["counter"], 1)
         self.assertEqual([m["username"] for m in ordered["students"]], ["student"])
+        reconnect = group_session_files(paths[:2] + [paths[2]], gap_minutes=1)
+        self.assertEqual(len(reconnect), 1, "five-minute reconnect must stay one session")
 
     def test_mux_command_structure(self):
         from portal.session_recordings import build_mux_command, _file_meta
@@ -1635,6 +1642,96 @@ class PortalTest(unittest.TestCase):
         self.db.set_setting("recording_render_mode", "copy")
         result2 = scan_recordings(self.db, root2, created_by=1)
         self.assertEqual(result2["jobs"], 2)
+
+    def test_closed_class_recording_scan_waits_for_stable_files(self):
+        from portal.session_recordings import scan_recordings
+        cls = self.create_class()
+        root = os.path.join(self.tmp.name, "closed-recordings")
+        group = app.galene_slug_for(cls)
+        path = os.path.join(root, group, "2026-01-01T10:00:00.000-teacher.webm")
+        self._write_old_file(path)
+        self.db.set_setting("recording_render_mode", "copy")
+
+        # No live period has ended yet; an old file in an active/never-ended
+        # group must not be queued by the worker's closed-class scan.
+        self.assertEqual(scan_recordings(
+            self.db, root, stable_sec=0, only_closed=True)["jobs"], 0)
+        self.db.execute("UPDATE classes SET live_ends_at=? WHERE id=?",
+                        ((datetime.now().astimezone() - timedelta(minutes=1)).isoformat(), cls["id"]))
+        self.assertEqual(scan_recordings(
+            self.db, root, stable_sec=0, only_closed=True)["jobs"], 1)
+        self.assertEqual(scan_recordings(
+            self.db, root, stable_sec=0, only_closed=True)["jobs"], 0)
+
+        # A newly finalized file is retried later, rather than being lost or
+        # queued while Galene is still writing it.
+        other = os.path.join(root, group, "2026-01-01T10:05:00.000-teacher.webm")
+        self._write_old_file(other)
+        now = datetime.now().timestamp()
+        os.utime(other, (now, now))
+        self.assertEqual(scan_recordings(
+            self.db, root, stable_sec=120, only_closed=True)["jobs"], 0)
+        old = now - 121
+        os.utime(other, (old, old))
+        self.assertEqual(scan_recordings(
+            self.db, root, stable_sec=120, only_closed=True)["jobs"], 1)
+
+    def test_closed_class_recorder_stop_retries_after_failure(self):
+        from portal import recording_worker as worker
+        cls = self.create_class()
+        ended = (datetime.now().astimezone() - timedelta(minutes=1)).isoformat()
+        self.db.execute("UPDATE classes SET live_ends_at=? WHERE id=?", (ended, cls["id"]))
+        key = (cls["id"], ended)
+        worker._recording_stop_succeeded.discard(key)
+        worker._recording_stop_last_attempt.pop(key, None)
+        self.addCleanup(worker._recording_stop_succeeded.discard, key)
+        self.addCleanup(worker._recording_stop_last_attempt.pop, key, None)
+        with mock.patch("portal.galene_sync.stop_class_recording",
+                        side_effect=[False, True]) as stop:
+            worker.stop_closed_class_recorders(self.db)
+            worker.stop_closed_class_recorders(self.db)
+            self.assertEqual(stop.call_count, 1, "failed request must back off")
+            worker._recording_stop_last_attempt[key] = time.monotonic() - 31
+            worker.stop_closed_class_recorders(self.db)
+            self.assertEqual(stop.call_count, 2)
+            worker.stop_closed_class_recorders(self.db)
+            self.assertEqual(stop.call_count, 2, "successful stop must be cached")
+
+    def test_end_class_queues_existing_raw_recording(self):
+        cls = self.create_class()
+        root = os.path.join(self.tmp.name, "end-recordings")
+        group = app.galene_slug_for(cls)
+        path = os.path.join(root, group, "2026-01-01T10:00:00.000-teacher.webm")
+        self._write_old_file(path)
+        self.db.set_setting("recording_render_mode", "copy")
+        teacher = Client(self.port)
+        teacher.login("teacher", "teacher123")
+        with mock.patch.dict(os.environ, {"GALENE_RECORDINGS_DIR": root}):
+            status, _headers, _body = teacher.request(
+                "POST", f"/api/classes/{cls['id']}/end", b"")
+        self.assertEqual(status, 200)
+        job = self.db.conn.execute(
+            "SELECT * FROM recordings WHERE class_id=?", (cls["id"],)).fetchone()
+        self.assertIsNotNone(job)
+        self.assertEqual(job["source_path"], path)
+        self.assertEqual(job["status"], "scheduled")
+        self.stop_recording.assert_called_once()
+        self.assertEqual(self.stop_recording.call_args.args[1]["id"], cls["id"])
+
+    def test_stop_class_recording_uses_short_lived_record_token(self):
+        from portal.galene_sync import stop_class_recording
+        cls = self.create_class()
+        with mock.patch("portal.galene_sync._api_request",
+                        return_value=(204, {}, "")) as request:
+            self.assertTrue(stop_class_recording(self.db, cls))
+        args, kwargs = request.call_args
+        self.assertEqual(args[1], "POST")
+        self.assertEqual(args[2], f"/galene-api/v0/.groups/{app.galene_slug_for(cls)}/.recording")
+        token = kwargs["extra_headers"]["Authorization"].split(" ", 1)[1]
+        payload = verify_jwt(get_or_create_secret(self.db), token)
+        self.assertEqual(payload["permissions"], ["record"])
+        self.assertEqual(payload["aud"], app.group_url(
+            self.db.get_settings(), cls))
 
     def _fake_ffmpeg(self, dirname, fail_on_mux=False):
         ff = os.path.join(dirname, "ffmpeg")
@@ -1935,7 +2032,7 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn(b".tile.local-tile video{transform:scaleX(-1)}", css)
         self.assertIn(b".tile.tile-screen video{transform:none!important}", css)
         self.assertIn(b"videos are never mirrored", css)
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=38")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=39")
         self.assertEqual(status, 200)
         # the local-tile class (self preview marker) is camera-only now
         self.assertIn(b"if (kind === 'camera') entry.tile.classList.add('local-tile')", js)
@@ -2109,7 +2206,7 @@ class PortalTest(unittest.TestCase):
     def test_fixed_whiteboard_coordinate_space_contract(self):
         # The board has one logical 16:9 coordinate plane; screen pixels
         # only affect fit-to-container, never the stored drawing coordinates.
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=38")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=39")
         self.assertEqual(status, 200)
         for marker in (b"baci-board-16x9-v1", b"WB_LOGICAL_W = 1600",
                        b"WB_LOGICAL_H = 900", b"WB_BITMAP_W = 1920",
@@ -2132,7 +2229,7 @@ class PortalTest(unittest.TestCase):
                        b".stage-burger{display:inline-flex", b".platform-clock",
                        b"backdrop-filter:blur(16px)"):
             self.assertIn(marker, css)
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=38")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=39")
         self.assertEqual(status, 200)
         self.assertIn(b"wbApplyView", js)
         self.assertIn(b"whiteboard/view", js)
@@ -2160,7 +2257,7 @@ class PortalTest(unittest.TestCase):
                        b"room-panel-head", b'id="boardPageLabel"',
                        b'id="tabParticipants"', b'id="partCount"',
                        b"Vazirmatn-FD-Regular.woff2", b"style.css?v=25",
-                       b"classroom.js?v=38", b"board-heading"):
+                       b"classroom.js?v=39", b"board-heading"):
             self.assertIn(marker, body)
         # toolbar bar sits above the board wrap, footer pill below it
         self.assertLess(body.index(b"board-heading"), body.index(b'id="boardWrap"'))
@@ -2239,7 +2336,7 @@ class PortalTest(unittest.TestCase):
         self.assertIn(b'id="btnScreen"', sbody)
         self.assertLess(body.index(b'id="btnMic"'), body.index(b'id="btnScreen"'))
         self.assertLess(body.index(b'id="btnScreen"'), body.index(b'id="btnRaise"'))
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=38")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=39")
         self.assertEqual(status, 200)
         for marker_ in (b"accessall", b"accessForUser", b"acc-toggle",
                         b"presentVideoFile", b"captureStream", b"opts.stream",
@@ -2424,7 +2521,7 @@ class PortalTest(unittest.TestCase):
                        b".users-hero", b".users-stats", b".users-table-scroll"):
             self.assertIn(marker, css)
 
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=38")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=39")
         self.assertEqual(status, 200)
         self.assertIn(b"__pdfRetryCount", js)
         self.assertIn(b"pdf-page-error", js)
@@ -2460,7 +2557,7 @@ class PortalTest(unittest.TestCase):
         self.assertIn(b'class="board-viewer-hint"', student_page)
         self.assertNotIn(b'id="wbToolPen"', student_page)
 
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=38")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=39")
         self.assertEqual(status, 200)
         for marker in (b"Read-only users may navigate", b"viewPointers",
                        b"wbViewerPointerEnd", b"e.pointerType === 'touch'",
@@ -2505,7 +2602,7 @@ class PortalTest(unittest.TestCase):
         self.assertIn(b'id="boardInner"', teacher_page)
         self.assertIn(b'class="board-viewer-hint"', teacher_page)
 
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=38")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=39")
         self.assertEqual(status, 200)
         for marker in (b"function wbFitPdfPage", b"wbObservePdfFrames",
                        b"function wbToolCursor", b"setTool('hand')",

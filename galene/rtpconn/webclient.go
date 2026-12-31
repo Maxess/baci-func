@@ -75,6 +75,14 @@ type webClient struct {
 	mu   sync.Mutex
 	down map[string]*rtpDownConnection
 	up   map[string]*rtpUpConnection
+
+	// A replacement offer can arrive before the first RTP track.  Keep the
+	// old downstream connection until a track the viewer requested arrives.
+	// The replacement id is consumed by rtpconn after the first push, so
+	// retain it here until this viewer has successfully negotiated the new
+	// connection.  Access is protected by mu; push/answer handling is also
+	// serialized by the client's action loop.
+	pendingReplace map[string]string
 }
 
 func (c *webClient) Group() *group.Group {
@@ -259,6 +267,36 @@ func getDownConn(c *webClient, id string) *rtpDownConnection {
 		return nil
 	}
 	return conn
+}
+
+func pendingReplaceFor(c *webClient, id string) string {
+	if id == "" {
+		return ""
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.pendingReplace[id]
+}
+
+func setPendingReplace(c *webClient, id, replace string) {
+	if id == "" || replace == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.pendingReplace == nil {
+		c.pendingReplace = make(map[string]string)
+	}
+	c.pendingReplace[id] = replace
+}
+
+func clearPendingReplace(c *webClient, id string) {
+	if id == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.pendingReplace, id)
 }
 
 func getConn(c *webClient, id string) iceConnection {
@@ -1032,7 +1070,33 @@ func clientLoop(c *webClient, ws *websocket.Conn, versionError bool) error {
 	}
 }
 
+// negotiatePending finishes a replacement negotiation.  If another offer
+// is already in progress, negotiate only marks it as needed; keep the
+// replacement id until the answer arrives and the actual offer is sent.
+func negotiatePending(c *webClient, down *rtpDownConnection, restartIce bool) error {
+	replace := pendingReplaceFor(c, down.id)
+	before := down.pc.SignalingState()
+	err := negotiate(c, down, restartIce, replace)
+	// SetLocalDescription(offer) leaves the state at HaveLocalOffer, so
+	// inspect the state before negotiating to distinguish a sent offer from
+	// one that was merely postponed behind another offer.
+	if err == nil && replace != "" && before != webrtc.SignalingStateHaveLocalOffer {
+		clearPendingReplace(c, down.id)
+	}
+	return err
+}
+
 func pushDownConn(c *webClient, id string, up conn.Up, tracks []conn.UpTrack, replace string) error {
+	// rtpconn clears its replacement id after the first push.  Recover the
+	// id for this viewer from the pending map on subsequent track pushes
+	// and on the close notification.
+	if replace == "" {
+		replace = pendingReplaceFor(c, id)
+	}
+	if replace != "" {
+		setPendingReplace(c, id, replace)
+	}
+
 	var requested []conn.UpTrack
 	limitSid := false
 	if up != nil {
@@ -1056,6 +1120,14 @@ func pushDownConn(c *webClient, id string, up conn.Up, tracks []conn.UpTrack, re
 		requested, limitSid = requestedTracks(c, req, tracks)
 	}
 
+	// A replacement offer can be negotiated before its first RTP track
+	// arrives.  Keep the current downstream connection until there is a
+	// track that the viewer actually requested; the disk writer has its own
+	// pending-replacement handling for the same transient offer.
+	if up != nil && len(requested) == 0 && replace != "" {
+		return nil
+	}
+
 	if replace != "" {
 		err := delDownConn(c, replace)
 		if err != nil {
@@ -1071,6 +1143,9 @@ func pushDownConn(c *webClient, id string, up conn.Up, tracks []conn.UpTrack, re
 	}()
 
 	if len(requested) == 0 {
+		if up == nil {
+			clearPendingReplace(c, id)
+		}
 		closeDownConn(c, id, "")
 		return nil
 	}
@@ -1083,12 +1158,19 @@ func pushDownConn(c *webClient, id string, up conn.Up, tracks []conn.UpTrack, re
 		return err
 	}
 	done, err := replaceTracks(down, requested, limitSid)
-	if err != nil || !done {
+	if err != nil {
 		return err
 	}
-	err = negotiate(c, down, false, replace)
+	// With no track changes there is normally nothing to do.  During a
+	// replacement we still need to send the offer carrying Replace, since
+	// the old downstream connection may not have been created yet.
+	if !done && replace == "" {
+		return nil
+	}
+	err = negotiatePending(c, down, false)
 	if err != nil {
 		log.Printf("Negotiation failed: %v", err)
+		clearPendingReplace(c, id)
 		closeDownConn(c, down.id, err.Error())
 		return err
 	}
@@ -1128,7 +1210,7 @@ func handleAction(c *webClient, a any) error {
 		}
 	case connectionFailedAction:
 		if down := getDownConn(c, a.id); down != nil {
-			err := negotiate(c, down, true, "")
+			err := negotiatePending(c, down, true)
 			if err != nil {
 				return err
 			}
@@ -1155,8 +1237,8 @@ func handleAction(c *webClient, a any) error {
 
 	case pushClientAction:
 		if c.group == nil {
-		    return nil
-		}		
+			return nil
+		}
 		if a.group != c.group.Name() {
 			log.Printf("got client for wrong group")
 			return nil
@@ -1517,10 +1599,9 @@ func handleClientMessage(c *webClient, m clientMessage) error {
 			return ErrUnknownId
 		}
 		if down.negotiationNeeded > negotiationUnneeded {
-			err := negotiate(
+			err := negotiatePending(
 				c, down,
 				down.negotiationNeeded == negotiationRestartIce,
-				"",
 			)
 			if err != nil {
 				return closeDownConn(c, m.Id, err.Error())
@@ -1532,7 +1613,7 @@ func handleClientMessage(c *webClient, m clientMessage) error {
 		}
 		down := getDownConn(c, m.Id)
 		if down != nil {
-			err := negotiate(c, down, true, "")
+			err := negotiatePending(c, down, true)
 			if err != nil {
 				return closeDownConn(c, m.Id, err.Error())
 			}
@@ -1722,6 +1803,26 @@ func handleClientMessage(c *webClient, m clientMessage) error {
 					}(disk)
 				}
 			}
+		case "pause-record", "resume-record":
+			if !slices.Contains(c.permissions, "record") {
+				return c.error(group.UserError("not authorised"))
+			}
+			for _, cc := range g.GetClients(c) {
+				disk, ok := cc.(*diskwriter.Client)
+				if !ok {
+					continue
+				}
+				var err error
+				if m.Kind == "pause-record" {
+					err = disk.PauseRecording(c.username)
+				} else {
+					err = disk.ResumeRecording(c.username)
+				}
+				if err != nil {
+					log.Printf("Recording pause/resume: %v", err)
+					return c.error(group.UserError("could not update recording"))
+				}
+			}
 		case "subgroups":
 			if !slices.Contains(c.permissions, "op") {
 				return c.error(group.UserError("not authorised"))
@@ -1729,11 +1830,11 @@ func handleClientMessage(c *webClient, m clientMessage) error {
 
 			sg := group.GetSubGroups(g.Name())
 			c.write(clientMessage{
-				Type:       "usermessage",
-				Kind:       "subgrouplist",
-				Dest:       c.id,
-				Time:       time.Now().Format(time.RFC3339),
-				Value:      sg,
+				Type:  "usermessage",
+				Kind:  "subgrouplist",
+				Dest:  c.id,
+				Time:  time.Now().Format(time.RFC3339),
+				Value: sg,
 			})
 		case "setdata":
 			if !slices.Contains(c.permissions, "op") {

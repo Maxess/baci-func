@@ -355,6 +355,10 @@ ServerConnection.prototype.connect = function(url) {
         }
     };
     this.socket.onclose = function(e) {
+        // Let the integrated classroom snapshot recording/media state before
+        // the protocol removes users and closes their upstream streams.
+        if (sc.ondisconnect)
+            sc.ondisconnect.call(sc, e);
         sc.permissions = [];
         for(let id in sc.up) {
             let c = sc.up[id];
@@ -427,6 +431,10 @@ ServerConnection.prototype.connect = function(url) {
             break;
         case 'joined':
             if(m.kind === 'leave' || m.kind === 'fail') {
+                // Preserve the recording/media state before the protocol
+                // removes the user list and closes all streams.
+                if(m.kind === 'leave' && sc.onleave)
+                    sc.onleave.call(sc);
                 for(let id in sc.users) {
                     delete(sc.users[id]);
                     if(sc.onuser)

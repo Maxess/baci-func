@@ -77,10 +77,15 @@ def _file_meta(path):
 
 
 def group_session_files(paths, gap_minutes: int = 15):
-    """Cluster recording files into sessions by time gap (per group dir)."""
+    """Cluster recording files into sessions by time gap (per group dir).
+
+    The minimum gap is five minutes so a teacher reconnect inside Galene's
+    pause window remains one logical lesson even when an administrator has
+    configured a shorter ordinary session gap.
+    """
     metas = sorted((_file_meta(p) for p in paths),
                    key=lambda m: (m["started_at"] or m["mtime"]))
-    gap = timedelta(minutes=max(1, int(gap_minutes or 15)))
+    gap = timedelta(minutes=max(1, int(gap_minutes or 15), 5))
     sessions, current = [], []
     for meta in metas:
         if current:
@@ -240,12 +245,16 @@ def _class_for_group_dir(db, parent):
 
 
 def scan_recordings(db, root, created_by=None, stable_sec: int = 120,
-                    settings=None) -> dict:
+                    settings=None, only_closed: bool = False,
+                    group_name: str = None) -> dict:
     """Queue one render job per session (mux mode) or per file (copy mode).
 
     Files modified within ``stable_sec`` are skipped (still recording).
     ``settings`` should be the caller's effective (tenant-aware) settings;
-    defaults to global settings for worker/CLI callers.
+    defaults to global settings for worker/CLI callers.  ``only_closed``
+    limits the scan to classes whose live period has ended, and
+    ``group_name`` limits it to one Galene group.  The worker uses these
+    options to retry finalization without picking up an active classroom.
     Returns {'jobs': n, 'files': m}.
     """
     from portal.recording_worker import queue_recording
@@ -272,10 +281,41 @@ def scan_recordings(db, root, created_by=None, stable_sec: int = 120,
     jobs = files_count = 0
     if not root or not os.path.isdir(root):
         return {"jobs": 0, "files": 0}
-    for group_name in sorted(os.listdir(root)):
-        group_dir = os.path.join(root, group_name)
+    for group in sorted(os.listdir(root)):
+        if group_name is not None and group != group_name:
+            continue
+        group_dir = os.path.join(root, group)
         if not os.path.isdir(group_dir):
             continue
+        cls = _class_for_group_dir(db, group)
+        if only_closed:
+            # An active class must never be rendered underneath its
+            # participants.  A non-empty, past live_ends_at is the portal's
+            # durable "class ended" marker; the worker retries until the
+            # final Galene files pass the stability check above.
+            if cls is None or not cls["live_ends_at"]:
+                continue
+            try:
+                ends = datetime.fromisoformat(cls["live_ends_at"])
+                if ends.tzinfo is None:
+                    ends = ends.astimezone()
+                if ends > now:
+                    continue
+            except (TypeError, ValueError, OverflowError):
+                continue
+        group_settings = settings
+        group_mode = mode
+        group_gap = gap
+        if cls is not None:
+            try:
+                tenant_id = int(cls["tenant_id"] or 1) if "tenant_id" in cls.keys() else 1
+                tenant_settings = db.get_tenant_settings(tenant_id)
+                if tenant_settings:
+                    group_settings = {**settings, **tenant_settings}
+                    group_mode = group_settings.get("recording_render_mode") or "copy"
+                    group_gap = int(group_settings.get("recording_session_gap_minutes") or 15)
+            except (TypeError, ValueError):
+                pass
         paths = []
         for fn in sorted(os.listdir(group_dir)):
             if os.path.splitext(fn.lower())[1] not in RECORDING_EXTS:
@@ -292,9 +332,8 @@ def scan_recordings(db, root, created_by=None, stable_sec: int = 120,
             paths.append(full)
         if not paths:
             continue
-        cls = _class_for_group_dir(db, group_name)
-        if mode == "mux":
-            sessions = group_session_files(paths, gap)
+        if group_mode == "mux":
+            sessions = group_session_files(paths, group_gap)
         else:
             sessions = [[_file_meta(p)] for p in paths]
         for metas in sessions:
@@ -302,11 +341,11 @@ def scan_recordings(db, root, created_by=None, stable_sec: int = 120,
                 continue
             finished = max((m["mtime"] for m in metas if m["mtime"]), default=None)
             queue_recording(
-                db, title=session_title(group_name, metas),
+                db, title=session_title(group, metas),
                 source_path=metas[0]["path"],
-                tracks=[m["path"] for m in metas] if mode == "mux" else None,
+                tracks=[m["path"] for m in metas] if group_mode == "mux" else None,
                 class_id=cls["id"] if cls else None,
-                created_by=created_by, finished_at=finished, settings=settings)
+                created_by=created_by, finished_at=finished, settings=group_settings)
             jobs += 1
             files_count += len(metas)
     return {"jobs": jobs, "files": files_count}

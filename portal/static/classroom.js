@@ -53,6 +53,10 @@ var myScreen = null;             // upstream Stream, label 'screenshare'
 var recording = false;
 var recordingUserIds = {};
 var recordingPending = null;       // {want, timer}; cleared by confirmation, error, timeout or cleanup
+var canRecord = false;
+var resumeRecordingOnJoin = false; // reconnect within Galene's five-minute grace window
+var restoreCameraOnJoin = false;
+var restoreCameraAudioOnly = false;
 var raised = false;
 
 // Galene's disk recorder is a system client, not a class participant.  Keep
@@ -445,9 +449,21 @@ function cleanupLocalStreams() {
     removeTile('up:screenshare');
 }
 
+function noteRecordingDisconnect() {
+    if (!recording || !canRecord || intentionalClose) return;
+    resumeRecordingOnJoin = true;
+    if (myCamera) {
+        restoreCameraOnJoin = true;
+        var videoTracks = myCamera.stream ? myCamera.stream.getVideoTracks() : [];
+        restoreCameraAudioOnly = videoTracks.length === 0 ||
+            !videoTracks.some(function (track) { return track.enabled; });
+    }
+}
+
 function cleanupConnection() {
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
     var old = sc;
+    if (old) noteRecordingDisconnect();
     sc = null;                     // stale onclose handlers check identity
     joined = false;
     clearRecordingPending();
@@ -563,8 +579,15 @@ async function connectOnce() {
     };
     conn.ondownstream = function (s) { if (sc === conn) onDownStream(s); };
     conn.onfiletransfer = function (f) { if (sc === conn) onFileTransfer(f); };
+    conn.ondisconnect = function () {
+        if (sc === conn) noteRecordingDisconnect();
+    };
+    conn.onleave = function () {
+        if (sc === conn) noteRecordingDisconnect();
+    };
     conn.onclose = function () {
         if (sc !== conn) return;   // stale connection, ignore
+        noteRecordingDisconnect();
         joined = false;
         clearRecordingPending();
         recording = false;
@@ -589,7 +612,15 @@ function onJoined(kind, group, perms, status, data, error, message) {
         startQualityLoop();
         hideError();
         setStatus('متصل هستید', 'on');
+        canRecord = (perms || []).indexOf('record') >= 0;
         syncRecordingState(conn);
+        if (resumeRecordingOnJoin && canRecord) {
+            resumeRecordingOnJoin = false;
+            // The recorder is a group-level client and survives a media
+            // disconnect.  Cancel only this teacher's five-minute pause;
+            // the next camera/screen offer starts the resumed segment.
+            try { conn.groupAction('resume-record'); } catch (e) { }
+        }
         if (recordingPending && recording === recordingPending.want) {
             confirmRecordingPending();
         }
@@ -598,8 +629,15 @@ function onJoined(kind, group, perms, status, data, error, message) {
             addSystem('این کلاس قفل است؛ در حال حاضر فقط می‌توانید ببینید و بشنوید.');
         }
         if (elRecord) {
-            var canRecord = (perms || []).indexOf('record') >= 0;
             elRecord.hidden = !canRecord;
+        }
+        if (restoreCameraOnJoin) {
+            var audioOnly = restoreCameraAudioOnly;
+            restoreCameraOnJoin = false;
+            restoreCameraAudioOnly = false;
+            startUpstream('camera', {audioOnly: audioOnly, replace: true}).catch(function (e) {
+                console.error('Could not restore camera after reconnect', e);
+            });
         }
         renderParticipants();
         refreshControlStates();
@@ -623,6 +661,7 @@ function onJoined(kind, group, perms, status, data, error, message) {
         break;
     }
     case 'leave':
+        noteRecordingDisconnect();
         joined = false;
         clearRecordingPending();
         recording = false;
@@ -1094,8 +1133,8 @@ function onDownStream(s) {
 async function startUpstream(kind, opts) {
     opts = opts || {};
     if (!sc || !joined) return null;
-    if (kind === 'camera' && myCamera) return myCamera;
-    if (kind === 'screenshare' && myScreen) return myScreen;
+    if (kind === 'camera' && myCamera && !opts.replace) return myCamera;
+    if (kind === 'screenshare' && myScreen && !opts.replace) return myScreen;
     if (!opts.stream && (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)) {
         showError('این مرورگر از دوربین/میکروفون پشتیبانی نمی‌کند یا صفحه روی HTTPS امن نیست.');
         return null;
@@ -1258,9 +1297,46 @@ function bvWire(v) {
     bvSync();
 }
 
+// captureStream() does not include the element's audio in every browser.
+// Add a WebAudio destination when necessary so a presented lesson keeps its
+// sound in the recording as well as on the teacher's own screen.
+function capturePresentStream(v) {
+    var ms = v.captureStream();
+    if (ms.getAudioTracks().length) return ms;
+    var AudioContext = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContext) return ms;
+    try {
+        var ctx = new AudioContext();
+        var source = ctx.createMediaElementSource(v);
+        var destination = ctx.createMediaStreamDestination();
+        source.connect(destination);
+        source.connect(ctx.destination);
+        destination.stream.getAudioTracks().forEach(function (track) {
+            ms.addTrack(track);
+        });
+        v.__presentAudio = {context: ctx, source: source, destination: destination};
+        if (ctx.state === 'suspended') ctx.resume().catch(function () { });
+    } catch (e) {
+        // Video capture still works if WebAudio is unavailable or this
+        // element has already been connected to an audio graph.
+        console.warn('Could not capture presented video audio', e);
+    }
+    return ms;
+}
+
+function disposePresentAudio(v) {
+    var audio = v && v.__presentAudio;
+    if (!audio) return;
+    try { audio.source.disconnect(); } catch (e) { }
+    try { audio.destination.disconnect(); } catch (e) { }
+    try { audio.context.close(); } catch (e) { }
+    v.__presentAudio = null;
+}
+
 function clearPresentPreview() {
     if (presentVideoEl) {
         try { presentVideoEl.pause(); } catch (e) { }
+        disposePresentAudio(presentVideoEl);
         try { URL.revokeObjectURL(presentVideoEl.src); } catch (e) { }
         presentVideoEl = null;
     }
@@ -1291,13 +1367,18 @@ async function presentVideoFile(file) {
         clearPresentPreview();
         return false;
     }
-    var ms = pv.captureStream();
+    var ms = capturePresentStream(pv);
     if (!ms.getVideoTracks().length) { clearPresentPreview(); return false; }
-    if (myScreen) stopUpstream('screenshare');
-    var up = await startUpstream('screenshare', {stream: ms, noTile: true});
-    if (!up) { clearPresentPreview(); return false; }
+
+    // Keep the old media stream alive until the replacement offer is
+    // negotiated, but release the previous preview's audio graph and URL.
+    clearPresentPreview();
     presentVideoEl = pv;
     pv.onended = function () { stopPresentVideo(); };
+    var up = await startUpstream('screenshare', {
+        stream: ms, noTile: true, replace: !!myScreen,
+    });
+    if (!up) { clearPresentPreview(); return false; }
     bvWire(pv);
     wbSend({t: 'vid', on: 1});
     addSystem('فایل ویدیویی روی تخته در حال ارائهٔ جریانی است (مستقیم از دستگاه شما، بدون ذخیره روی سرور).');
@@ -2739,6 +2820,9 @@ if (btnReconnect) {
 var btnLeave = $('btnLeave');
 function leaveRoomNow() {
     intentionalClose = true;
+    resumeRecordingOnJoin = false;
+    restoreCameraOnJoin = false;
+    restoreCameraAudioOnly = false;
     cleanupLocalStreams();
     if (sc) {
         try { sc.leave(GROUP); } catch (e) { }

@@ -175,6 +175,40 @@ def _api_request(settings, method, path, body=None, extra_headers=None):
         return resp.status, resp.headers, raw
 
 
+def stop_class_recording(db, cls) -> bool:
+    """Ask Galene to finalize a class recorder when the class ends.
+
+    A short-lived token with the same record permission as a teacher is
+    sufficient; no Galene administrator password is required.  Class end
+    must still succeed if the media service is temporarily unreachable, so
+    failures are logged and the normal closed-class retry scan continues.
+    """
+    if cls is None:
+        return False
+    try:
+        tenant_id = int(cls["tenant_id"] or 1) if "tenant_id" in cls.keys() else 1
+    except (TypeError, ValueError):
+        tenant_id = 1
+    settings = db.get_settings(tenant_id=tenant_id)
+    slug = galene_slug_for(cls)
+    if not slug:
+        return False
+    try:
+        token = make_jwt(
+            get_or_create_secret(db),
+            settings.get("galene_jwt_kid") or "school-portal-1",
+            "portal-class-controller", group_url(settings, cls), ["record"], ttl=30,
+        )
+        status, _headers, _raw = _api_request(
+            settings, "POST", f"/galene-api/v0/.groups/{slug}/.recording",
+            extra_headers={"Authorization": "Bearer " + token},
+        )
+        return 200 <= status < 300
+    except Exception as exc:  # noqa: BLE001 - media outage must not block class end
+        print(f"[portal] could not stop recording for class {cls['id']}: {exc}", flush=True)
+        return False
+
+
 def sync_class_to_galene(db, cls) -> dict:
     """Create/update the Galene group for a portal class.
 

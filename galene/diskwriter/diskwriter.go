@@ -35,14 +35,54 @@ const (
 
 var Directory string
 
+// RecordingPauseWindow is the grace period in which a disconnected
+// participant can reconnect and continue the same logical recording.
+// Each disconnected segment is closed immediately so its WebM/MKV file is
+// readable and cannot be corrupted by a later reconnect.  A resumed
+// participant starts a new segment; the portal groups segments into one
+// lesson render.
+const RecordingPauseWindow = 5 * time.Minute
+
+type recordingConnection struct {
+	owner string
+	label string
+}
+
+type pausedRecording struct {
+	connection recordingConnection
+	pausedAt   time.Time
+	timer      *time.Timer
+}
+
+func pauseKey(connection recordingConnection) string {
+	// WebSocket client IDs change on reconnect; the portal username is
+	// stable and is therefore the recording owner key.
+	return connection.owner + "\x00" + connection.label
+}
+
 type Client struct {
 	group *group.Group
 	id    string
 	root  *os.Root
 
-	mu     sync.Mutex
-	down   map[string]*diskConn
-	closed bool
+	mu             sync.Mutex
+	down           map[string]*diskConn
+	paused         map[string]*pausedRecording
+	pendingReplace map[string]string
+	closed         bool
+
+	// operators maps each recording-capable WebSocket id to its stable
+	// portal username.  Multiple connections for one username are counted
+	// independently, so a reconnect cannot leave a stale operator behind.
+	// If the last operator leaves, a five-minute timer finalizes the complete
+	// recording; an operator returning cancels that timer.
+	operators       map[string]string
+	hadOperator     bool
+	groupPauseTimer *time.Timer
+
+	// pauseWindow is a field (rather than a constant use) so tests can use
+	// a short grace period without sleeping for five minutes.
+	pauseWindow time.Duration
 }
 
 func newId() string {
@@ -63,7 +103,13 @@ func New(g *group.Group) (*Client, error) {
 		return nil, err
 	}
 
-	return &Client{group: g, id: newId(), root: root}, nil
+	return &Client{
+		group: g, id: newId(), root: root,
+		paused:         make(map[string]*pausedRecording),
+		pendingReplace: make(map[string]string),
+		operators:      make(map[string]string),
+		pauseWindow:    RecordingPauseWindow,
+	}, nil
 }
 
 func (client *Client) Group() *group.Group {
@@ -90,24 +136,327 @@ func (client *Client) Data() map[string]interface{} {
 	return nil
 }
 
-func (client *Client) PushClient(group, kind, id, username string, perms []string, data map[string]interface{}) error {
+func hasRecordingPermission(perms []string) bool {
+	for _, permission := range perms {
+		if permission == "op" || permission == "record" {
+			return true
+		}
+	}
+	return false
+}
+
+func hasSystemPermission(perms []string) bool {
+	for _, permission := range perms {
+		if permission == "system" {
+			return true
+		}
+	}
+	return false
+}
+
+func (client *Client) PushClient(groupName, kind, id, username string, perms []string, data map[string]interface{}) error {
+	if id == client.id || hasSystemPermission(perms) {
+		return nil
+	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if client.closed {
+		return nil
+	}
+	if client.operators == nil {
+		client.operators = make(map[string]string)
+	}
+	if kind == "delete" {
+		delete(client.operators, id)
+	} else if hasRecordingPermission(perms) {
+		// Replace any previous state for this id before adding it.  This
+		// also handles a permission change without double-counting it.
+		// The id fallback keeps the group timer safe for non-portal clients
+		// that do not supply a username.
+		owner := username
+		if owner == "" {
+			owner = id
+		}
+		if owner != "" {
+			client.operators[id] = owner
+			client.hadOperator = true
+		} else {
+			delete(client.operators, id)
+		}
+	} else {
+		delete(client.operators, id)
+	}
+	client.updateGroupPauseLocked()
 	return nil
+}
+
+func (client *Client) hasOperatorsLocked() bool {
+	for _, username := range client.operators {
+		if username != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// updateGroupPauseLocked arms one timer when the last operator leaves.
+// Student add/delete/change events do not postpone the five-minute window.
+// client.mu must be held by the caller.
+func (client *Client) updateGroupPauseLocked() {
+	if client.closed || !client.hadOperator || client.hasOperatorsLocked() {
+		if client.groupPauseTimer != nil {
+			client.groupPauseTimer.Stop()
+			client.groupPauseTimer = nil
+		}
+		return
+	}
+	if client.groupPauseTimer != nil {
+		return
+	}
+	window := client.pauseWindow
+	if window <= 0 {
+		window = RecordingPauseWindow
+	}
+	client.groupPauseTimer = time.AfterFunc(window, client.finalizeGroupRecording)
+}
+
+func (client *Client) finalizeGroupRecording() {
+	client.mu.Lock()
+	if client.closed || !client.hadOperator || client.hasOperatorsLocked() {
+		client.groupPauseTimer = nil
+		client.mu.Unlock()
+		return
+	}
+	client.groupPauseTimer = nil
+	// Close while still holding client.mu so a simultaneous operator join
+	// cannot cancel the timer after the check and then be finalized anyway.
+	// DelClient is deliberately done after the lock is released; it
+	// notifies the other group clients.
+	err := client.closeLocked()
+	client.mu.Unlock()
+	group.DelClient(client)
+	if err != nil {
+		log.Printf("Finalize class recording: %v", err)
+	}
 }
 
 func (client *Client) RequestConns(target group.Client, g *group.Group, id string) error {
 	return nil
 }
 
-func (client *Client) Close() error {
-	client.mu.Lock()
-	defer client.mu.Unlock()
+// closeLocked closes the recorder and all of its resources.  client.mu
+// must be held by the caller.  Keeping the state transition here lets the
+// timer finalizer atomically reject a concurrent operator rejoin.
+func (client *Client) closeLocked() error {
+	if client.closed {
+		return nil
+	}
+	client.closed = true
+	if client.groupPauseTimer != nil {
+		client.groupPauseTimer.Stop()
+		client.groupPauseTimer = nil
+	}
+	for _, paused := range client.paused {
+		if paused.timer != nil {
+			paused.timer.Stop()
+		}
+	}
+	client.paused = nil
+	client.pendingReplace = nil
 	for _, down := range client.down {
 		down.Close()
 	}
 	client.down = nil
 	client.root.Close()
-	client.closed = true
 	return nil
+}
+
+func (client *Client) Close() error {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	return client.closeLocked()
+}
+
+// pauseConnectionLocked remembers one camera/screen connection's grace
+// period.  It does not touch any other connection belonging to the user:
+// stopping a screenshare must not stop the teacher's camera recording.
+// client.mu must be held by the caller.
+func (client *Client) pauseConnectionLocked(connection recordingConnection) {
+	if connection.owner == "" || client.closed {
+		return
+	}
+	// A delayed close event from the old WebSocket must not pause a
+	// replacement that has already started recording with the same owner
+	// and label.
+	for _, active := range client.down {
+		if active != nil && active.owner == connection.owner &&
+			active.label == connection.label {
+			return
+		}
+	}
+	if client.paused == nil {
+		client.paused = make(map[string]*pausedRecording)
+	}
+	key := pauseKey(connection)
+	if _, exists := client.paused[key]; exists {
+		return
+	}
+	paused := &pausedRecording{connection: connection, pausedAt: time.Now()}
+	client.paused[key] = paused
+	window := client.pauseWindow
+	if window <= 0 {
+		window = RecordingPauseWindow
+	}
+	paused.timer = time.AfterFunc(window, func() {
+		client.mu.Lock()
+		defer client.mu.Unlock()
+		// A reconnect may have replaced this timer while it was due.
+		if client.paused[key] == paused {
+			delete(client.paused, key)
+		}
+	})
+}
+
+// pauseRecordingLocked is the explicit, whole-user pause operation.  The
+// automatic disconnect path uses pauseConnectionLocked instead, so closing
+// one stream cannot finalize another healthy stream.
+// client.mu must be held by the caller.
+func (client *Client) pauseRecordingLocked(owner string) {
+	if owner == "" || client.closed {
+		return
+	}
+	found := false
+	var paused []recordingConnection
+	for id, down := range client.down {
+		if down.owner == owner {
+			found = true
+			delete(client.down, id)
+			// Close flushes buffered packets and finalizes the file.  An
+			// open WebM file is not a safe rendering input after an abrupt
+			// disconnect.
+			down.Close()
+			paused = append(paused, recordingConnection{
+				owner: down.owner, label: down.label,
+			})
+		}
+	}
+	// Mark pauses only after removing the active entries.  Otherwise the
+	// stale-close guard in pauseConnectionLocked sees the entry being
+	// paused and incorrectly suppresses it.
+	for _, connection := range paused {
+		client.pauseConnectionLocked(connection)
+	}
+	if !found {
+		// Keep an explicit pause meaningful even when the user currently
+		// has no upstream; resume-record can then cancel it idempotently.
+		client.pauseConnectionLocked(recordingConnection{owner: owner})
+	}
+}
+
+// PauseRecording pauses one participant without stopping the class's
+// recorder.  It is used both for network disconnects and for an explicit
+// teacher pause request.  owner is the stable portal username.
+func (client *Client) PauseRecording(owner string) error {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if client.closed {
+		return errors.New("disk client is closed")
+	}
+	client.pauseRecordingLocked(owner)
+	return nil
+}
+
+// resumeConnectionLocked cancels one stream's grace timer.  The next
+// PushConn with usable tracks creates the resumed segment.
+// client.mu must be held by the caller.
+func (client *Client) resumeConnectionLocked(connection recordingConnection) bool {
+	resumed := false
+	keys := []string{pauseKey(connection)}
+	if connection.label != "" {
+		// A whole-user pause made while there were no active streams has
+		// an empty label.  A new offer is also a valid resume for it.
+		keys = append(keys, pauseKey(recordingConnection{owner: connection.owner}))
+	}
+	for _, key := range keys {
+		paused := client.paused[key]
+		if paused == nil {
+			continue
+		}
+		if paused.timer != nil {
+			paused.timer.Stop()
+		}
+		delete(client.paused, key)
+		resumed = true
+	}
+	return resumed
+}
+
+// resumeRecordingLocked cancels all of a user's grace timers when the
+// whole WebSocket connection returns.
+// client.mu must be held by the caller.
+func (client *Client) resumeRecordingLocked(owner string) bool {
+	resumed := false
+	for key, paused := range client.paused {
+		if paused.connection.owner != owner {
+			continue
+		}
+		if paused.timer != nil {
+			paused.timer.Stop()
+		}
+		delete(client.paused, key)
+		resumed = true
+	}
+	return resumed
+}
+
+// ResumeRecording marks a participant as present again.  It is idempotent:
+// a reconnect can race with the automatic resume in PushConn.
+func (client *Client) ResumeRecording(owner string) error {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if client.closed {
+		return errors.New("disk client is closed")
+	}
+	client.resumeRecordingLocked(owner)
+	return nil
+}
+
+// PausedRecording returns the earliest current grace period for a user.
+// It is useful to monitoring and to tests; an empty result means not paused.
+func (client *Client) PausedRecording(owner string) (time.Time, bool) {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	var earliest time.Time
+	for _, paused := range client.paused {
+		if paused.connection.owner == owner &&
+			(earliest.IsZero() || paused.pausedAt.Before(earliest)) {
+			earliest = paused.pausedAt
+		}
+	}
+	return earliest, !earliest.IsZero()
+}
+
+// Stop finalizes every recorder in g.  It is used when the portal ends a
+// class for everyone: detaching first tells browsers that recording ended,
+// while closing in a goroutine keeps the HTTP request responsive during a
+// large final flush.  The portal's closed-class scanner retries until the
+// resulting files are stable.
+func Stop(g *group.Group) {
+	if g == nil {
+		return
+	}
+	for _, c := range g.GetClients(nil) {
+		disk, ok := c.(*Client)
+		if !ok || g.GetClient(disk.Id()) != disk {
+			continue
+		}
+		group.DelClient(disk)
+		go func(d *Client) {
+			if err := d.Close(); err != nil {
+				log.Printf("Disk writer close: %v", err)
+			}
+		}(disk)
+	}
 }
 
 func (client *Client) Kick(id string, user *string, message string) error {
@@ -124,6 +473,22 @@ func (client *Client) Joined(group, kind string) error {
 	return nil
 }
 
+func hasUsableDiskTrack(tracks []conn.UpTrack) bool {
+	for _, track := range tracks {
+		if track == nil {
+			continue
+		}
+		codec := track.Codec().MimeType
+		if strings.EqualFold(codec, "audio/opus") ||
+			strings.EqualFold(codec, "video/vp8") ||
+			strings.EqualFold(codec, "video/vp9") ||
+			strings.EqualFold(codec, "video/h264") {
+			return true
+		}
+	}
+	return false
+}
+
 func (client *Client) PushConn(g *group.Group, id string, up conn.Up, tracks []conn.UpTrack, replace string) error {
 	if client.group != g {
 		return nil
@@ -136,26 +501,75 @@ func (client *Client) PushConn(g *group.Group, id string, up conn.Up, tracks []c
 		return errors.New("disk client is closed")
 	}
 
+	pendingKey := id
+	if up != nil {
+		pendingKey = up.Id()
+	}
+	if replace == "" {
+		// The replacement id is also needed when the new upstream closes
+		// before any usable track arrives.
+		replace = client.pendingReplace[pendingKey]
+	}
+
+	// An offer can be negotiated before its first RTP track arrives.  Do
+	// not tear down the previous recording (or emit a spurious error) for
+	// that transient empty/unsupported push; the next track notification
+	// will retry.  A close notification (up == nil) is different and must
+	// still finalize the old segment.
+	if up != nil && !hasUsableDiskTrack(tracks) {
+		if replace != "" {
+			if client.pendingReplace == nil {
+				client.pendingReplace = make(map[string]string)
+			}
+			client.pendingReplace[pendingKey] = replace
+		}
+		return nil
+	}
 	if replace != "" {
-		rp := client.down[replace]
-		if rp != nil {
-			rp.Close()
-			delete(client.down, replace)
+		delete(client.pendingReplace, pendingKey)
+	}
+
+	// Close replaced/old connections while holding the client lock, just
+	// as before.  Remember users only for a real disconnect (up == nil);
+	// an intentional stream replacement must not start a pause window.
+	disconnectedConnections := make([]recordingConnection, 0, 2)
+	closeDown := func(connectionID string) {
+		down := client.down[connectionID]
+		if down == nil {
+			return
+		}
+		delete(client.down, connectionID)
+		if up == nil {
+			disconnectedConnections = append(disconnectedConnections, recordingConnection{
+				owner: down.owner, label: down.label,
+			})
+		}
+		down.Close()
+	}
+	if replace != "" {
+		if client.down[replace] != nil {
+			closeDown(replace)
 		} else {
 			log.Printf("Disk writer: replacing unknown connection")
 		}
 	}
-
-	old := client.down[id]
-	if old != nil {
-		old.Close()
-		delete(client.down, id)
-	}
+	closeDown(id)
 
 	if up == nil {
+		for _, connection := range disconnectedConnections {
+			client.pauseConnectionLocked(connection)
+		}
 		return nil
 	}
 
+	userID, username := up.User()
+	owner := username
+	if owner == "" {
+		owner = userID
+	}
+	client.resumeConnectionLocked(recordingConnection{
+		owner: owner, label: up.Label(),
+	})
 	if client.down == nil {
 		client.down = make(map[string]*diskConn)
 	}
@@ -172,7 +586,9 @@ func (client *Client) PushConn(g *group.Group, id string, up conn.Up, tracks []c
 
 type diskConn struct {
 	client   *Client
+	owner    string
 	username string
+	label    string
 	hasVideo bool
 
 	mu            sync.Mutex
@@ -324,6 +740,9 @@ func newDiskConn(client *Client, up conn.Up, remoteTracks []conn.UpTrack) (*disk
 	var audio, video conn.UpTrack
 
 	for _, remote := range remoteTracks {
+		if remote == nil {
+			continue
+		}
 		codec := remote.Codec().MimeType
 		if strings.EqualFold(codec, "audio/opus") {
 			if audio == nil {
@@ -356,10 +775,16 @@ func newDiskConn(client *Client, up conn.Up, remoteTracks []conn.UpTrack) (*disk
 		tracks = append(tracks, video)
 	}
 
-	_, username := up.User()
+	userID, username := up.User()
+	owner := username
+	if owner == "" {
+		owner = userID
+	}
 	conn := diskConn{
 		client:   client,
+		owner:    owner,
 		username: username,
+		label:    up.Label(),
 		tracks:   make([]*diskTrack, 0, len(tracks)),
 		remote:   up,
 	}

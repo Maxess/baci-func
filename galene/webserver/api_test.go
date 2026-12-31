@@ -1,6 +1,7 @@
 package webserver
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"mime"
@@ -12,8 +13,11 @@ import (
 
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
+
+	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/jech/galene/group"
 	"github.com/jech/galene/token"
@@ -477,4 +481,90 @@ func TestApiBadAuth(t *testing.T) {
 	do("GET", "/galene-api/v0/.groups/test/.tokens/token")
 	do("PUT", "/galene-api/v0/.groups/test/.tokens/token")
 	do("DELETE", "/galene-api/v0/.groups/test/.tokens/token")
+}
+
+func TestRecordingEndpointAuthorization(t *testing.T) {
+	oldDirectory, oldDataDirectory := group.Directory, group.DataDirectory
+	dir, dataDir := t.TempDir(), t.TempDir()
+	group.Directory, group.DataDirectory = dir, dataDir
+	t.Cleanup(func() {
+		group.Directory, group.DataDirectory = oldDirectory, oldDataDirectory
+	})
+	if err := os.WriteFile(filepath.Join(dataDir, "config.json"), []byte("{}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	name := fmt.Sprintf("recording-auth-%d", time.Now().UnixNano())
+	secret := []byte("0123456789abcdef0123456789abcdef")
+	key := base64.RawURLEncoding.EncodeToString(secret)
+	description := fmt.Sprintf(`{
+		"allow-recording": true,
+		"authKeys": [{"kty":"oct", "alg":"HS256", "kid":"test", "k":%q}],
+		"users": {
+			"teacher": {"password":"pw", "permissions":["record"]},
+			"student": {"password":"pw", "permissions":["present"]}
+		}
+	}`, key)
+	if err := os.WriteFile(filepath.Join(dir, name+".json"), []byte(description), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	conf, err := group.GetConfiguration()
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := conf.CanonicalHost
+	if host == "" {
+		host = "localhost"
+	}
+	claims := jwt.MapClaims{
+		"sub":         "portal-class-controller",
+		"aud":         "https://" + host + "/group/" + name + "/",
+		"permissions": []string{"record"},
+		"iat":         time.Now().Unix(),
+		"exp":         time.Now().Add(time.Minute).Unix(),
+	}
+	unsigned := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	unsigned.Header["kid"] = "test"
+	bearer, err := unsigned.SignedString(secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	request := func(method, username, password, authorization string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method,
+			"/galene-api/v0/.groups/"+name+"/.recording", nil)
+		if username != "" {
+			req.SetBasicAuth(username, password)
+		}
+		if authorization != "" {
+			req.Header.Set("Authorization", authorization)
+		}
+		recorder := httptest.NewRecorder()
+		apiHandler(recorder, req)
+		return recorder
+	}
+
+	for _, test := range []struct {
+		name          string
+		method        string
+		username      string
+		password      string
+		authorization string
+		want          int
+	}{
+		{name: "record user", method: http.MethodPost, username: "teacher", password: "pw", want: http.StatusNoContent},
+		{name: "record bearer", method: http.MethodPost, authorization: "Bearer " + bearer, want: http.StatusNoContent},
+		{name: "repeated stop", method: http.MethodPost, authorization: "Bearer " + bearer, want: http.StatusNoContent},
+		{name: "student denied", method: http.MethodPost, username: "student", password: "pw", want: http.StatusUnauthorized},
+		{name: "anonymous denied", method: http.MethodPost, want: http.StatusUnauthorized},
+		{name: "wrong method", method: http.MethodGet, authorization: "Bearer " + bearer, want: http.StatusMethodNotAllowed},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			recorder := request(test.method, test.username, test.password, test.authorization)
+			if recorder.Code != test.want {
+				t.Fatalf("got %d, want %d: %s", recorder.Code, test.want, recorder.Body.String())
+			}
+		})
+	}
 }

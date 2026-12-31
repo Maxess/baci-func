@@ -44,7 +44,7 @@ from portal.db import (  # noqa: E402
 from portal.excel_import import parse_spreadsheet, rows_to_dicts  # noqa: E402
 from portal.galene_sync import (  # noqa: E402
     galene_slug_for, get_or_create_secret, make_jwt, permissions_for_role,
-    sync_class_to_galene, group_url, sync_school_branding,
+    sync_class_to_galene, group_url, sync_school_branding, stop_class_recording,
 )
 from portal.tenancy import (  # noqa: E402
     TENANT_SCOPED_SETTING_KEYS, resolve_tenant, tenant_of,
@@ -954,6 +954,31 @@ def class_is_live(cls, now=None) -> bool:
         return False
 
 
+def prepare_class_recording(db, cls, stable_sec: int = 120) -> dict:
+    """Queue raw tracks belonging to an ended class for delayed rendering.
+
+    Galene finalizes a participant's segment when that participant
+    disconnects.  A file can still be inside the stability window when the
+    class ends, so this is only the first attempt; recording_worker retries
+    closed classes until every raw track is ready.  Active classes are never
+    scanned by this helper.
+    """
+    if cls is None or not cls["live_ends_at"] or class_is_live(cls):
+        return {"jobs": 0, "files": 0}
+    # Closing the portal class must also close Galene's writer.  Otherwise
+    # a teacher who stays connected keeps appending to the raw file and the
+    # stability check can never prepare it for rendering.
+    stop_class_recording(db, cls)
+    from portal.session_recordings import scan_recordings
+    root = os.environ.get(
+        "GALENE_RECORDINGS_DIR", os.path.join(BASE_DIR, "galene", "recordings"))
+    tenant_id = int(cls["tenant_id"] or 1) if "tenant_id" in cls.keys() else 1
+    return scan_recordings(
+        db, root, created_by=cls["live_by"] or cls["teacher_id"],
+        stable_sec=stable_sec, settings=db.get_settings(tenant_id=tenant_id),
+        only_closed=True, group_name=galene_slug_for(cls))
+
+
 def refresh_class_live(db, cls):
     """Auto-close a live class whose activating teacher has been offline
     for more than 5 minutes; returns the (possibly fresh) class row."""
@@ -980,7 +1005,9 @@ def refresh_class_live(db, cls):
     ref = max(stamps) if stamps else None
     if ref is not None and (now - ref).total_seconds() > 300:
         db.execute("UPDATE classes SET live_ends_at=? WHERE id=?", (now_iso(), cls["id"]))
-        return get_class(db, cls["id"])
+        updated = get_class(db, cls["id"])
+        prepare_class_recording(db, updated)
+        return updated
     return cls
 
 
@@ -2008,8 +2035,8 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
         pass
     names_script = ('<script>window.__names=' + json.dumps(
         _names_map, ensure_ascii=False) + ';</script>')
-    scripts = (access_script + names_script + '<script src="/static/galene-protocol.js?v=1"></script>'
-               '<script src="/static/classroom.js?v=38" defer></script>'
+    scripts = (access_script + names_script + '<script src="/static/galene-protocol.js?v=2"></script>'
+               '<script src="/static/classroom.js?v=39" defer></script>'
                '<script src="/static/app.js?v=6" defer></script>')
     return f"""<!DOCTYPE html>
 <html lang="fa" dir="rtl">
@@ -4296,6 +4323,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 db.execute("UPDATE classes SET live_ends_at=?, live_by=NULL, live_period=0 WHERE id=?",
                            (now_iso(), cls["id"]))
+                prepare_class_recording(db, get_class(db, cls["id"]))
                 msg = "کلاس برای همه پایان یافت"
             return self.redirect(f"/classes/{cls['id']}?msg=" + urllib.parse.quote(msg))
 
@@ -4315,6 +4343,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 db.execute("UPDATE classes SET live_ends_at=?, live_by=NULL, live_period=0 WHERE id=?",
                            (now_iso(), cls["id"]))
+                prepare_class_recording(db, get_class(db, cls["id"]))
             _row = get_class(db, cls["id"])
             return self.send_json({"ok": True, "live": class_is_live(_row),
                                    "period": (_row["live_period"] if _row and "live_period" in _row.keys() else 0) or 0})
