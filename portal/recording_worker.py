@@ -1,14 +1,14 @@
-"""Delayed / off-peak recording render queue.
+"""Delayed recording render queue — immediate, full-speed render after Delay.
 
-Recordings made in Galene are *not* rendered immediately. Each finished
-recording becomes a job scheduled at::
+Recordings made in Galene become a job scheduled at::
 
     scheduled_at = finished_at + recording_delay_minutes
 
-(optionally clamped to an off-peak window such as 22:00-06:00, and
-optionally deferred while any class is live). A single worker process
-renders one job at a time with low CPU priority (``nice``/``ionice``),
-so live classes are never slowed down by transcoding.
+As soon as that Delay passes, the worker renders the job at full server
+resources (all CPU threads, normal scheduling priority, no off-peak or
+live-class gate) so the lesson video is ready at the earliest opportunity.
+One job runs at a time; a job left in ``rendering`` by a crashed worker is
+automatically requeued on startup so the queue can never get stuck.
 
 Run:  python3 -m portal.recording_worker [--db data/portal.db] [--once]
 In production run it as its own systemd service (deploy/systemd/).
@@ -35,40 +35,33 @@ def parse_dt(value: str):
         return None
 
 
-def _time_in_window(now: datetime, start: str, end: str) -> bool:
-    """HH:MM window, may wrap midnight (e.g. 22:00 -> 06:00)."""
-    def to_min(v):
-        h, m = v.split(":")[:2]
-        return int(h) * 60 + int(m)
-    cur = now.hour * 60 + now.minute
-    s, e = to_min(start), to_min(end)
-    if s <= e:
-        return s <= cur < e
-    return cur >= s or cur < e
+def compute_scheduled_at(finished_at: datetime, delay_minutes: int, settings: dict = None) -> datetime:
+    """Delay after the class; after that the job is due immediately.
+
+    ``settings`` is accepted for backwards compatibility with older callers
+    and stored off-peak settings; it no longer defers rendering.
+    """
+    return finished_at + timedelta(minutes=max(0, int(delay_minutes or 0)))
 
 
-def compute_scheduled_at(finished_at: datetime, delay_minutes: int, settings: dict) -> datetime:
-    """Delay after the class, then (if configured) wait for off-peak window."""
-    when = finished_at + timedelta(minutes=max(0, int(delay_minutes or 0)))
-    start = (settings.get("recording_offpeak_start") or "").strip()
-    end = (settings.get("recording_offpeak_end") or "").strip()
-    if start and end and not _time_in_window(when, start, end):
-        # push to the next window start
-        h, m = (int(x) for x in start.split(":")[:2])
-        candidate = when.replace(hour=h, minute=m, second=0, microsecond=0)
-        if candidate <= when:
-            candidate += timedelta(days=1)
-        when = candidate
-    return when
+def requeue_stale_render(db) -> int:
+    """Requeue any 'rendering' job left behind by a previous worker process.
 
-
-def active_class_count(db) -> int:
-    """Classes with a heartbeat in the last 2 minutes count as live."""
-    cutoff = (datetime.now().astimezone() - timedelta(minutes=2)).isoformat(timespec="seconds")
-    row = db.conn.execute(
-        "SELECT COUNT(DISTINCT class_id) c FROM attendance WHERE last_seen >= ?", (cutoff,)
-    ).fetchone()
-    return row["c"] or 0
+    There is only one worker, so at startup every 'rendering' row belongs to
+    a dead/crashed run. Resetting it to 'scheduled' makes it render at once
+    instead of staying in the queue forever.
+    """
+    rows = db.conn.execute(
+        "SELECT id, log FROM recordings WHERE status='rendering'"
+    ).fetchall()
+    for row in rows:
+        note = (row["log"] or "") + "\nworker restart: رندر ناتمام دوباره به صف بازگشت"
+        db.execute(
+            "UPDATE recordings SET status='scheduled', scheduled_at=?, "
+            "started_at='', log=? WHERE id=?",
+            (now_iso(), note[-4000:], row["id"]),
+        )
+    return len(rows)
 
 
 def queue_recording(db, *, title, source_path, class_id=None, created_by=None,
@@ -110,25 +103,25 @@ def queue_recording(db, *, title, source_path, class_id=None, created_by=None,
 
 
 def next_due_job(db, now=None):
+    """Return the oldest due job, regardless of off-peak window or live class."""
     now = now or datetime.now().astimezone()
-    settings = db.get_settings()
-    start = (settings.get("recording_offpeak_start") or "").strip()
-    end = (settings.get("recording_offpeak_end") or "").strip()
-    if start and end and not _time_in_window(now, start, end):
-        return None
-    if settings.get("recording_only_when_no_class") == "1" and active_class_count(db) > 0:
-        return None
     # one at a time: never pick a job while another is rendering
     busy = db.conn.execute(
         "SELECT COUNT(*) c FROM recordings WHERE status='rendering'"
     ).fetchone()["c"]
     if busy:
         return None
-    return db.conn.execute(
-        "SELECT * FROM recordings WHERE status='scheduled' AND scheduled_at <= ? "
-        "ORDER BY scheduled_at, id LIMIT 1",
-        (now.isoformat(timespec="seconds"),),
-    ).fetchone()
+    rows = db.conn.execute(
+        "SELECT * FROM recordings WHERE status='scheduled' "
+        "ORDER BY scheduled_at, id"
+    ).fetchall()
+    for row in rows:
+        due = parse_dt(row["scheduled_at"])
+        # Unparseable/empty scheduled_at is treated as due immediately so a
+        # bad timestamp can never strand a recording in the queue.
+        if due is None or due <= now:
+            return row
+    return None
 
 
 def _run_ffmpeg(cmd, log_lines) -> bool:
@@ -140,12 +133,10 @@ def _run_ffmpeg(cmd, log_lines) -> bool:
 
 
 def _transcode_one(db, ffmpeg, src, dst, log_lines) -> bool:
+    # Full server resources: all CPU threads, ultrafast preset, no nice/ionice.
     cmd = [ffmpeg, "-nostdin", "-y", "-i", src,
-           "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+           "-c:v", "libx264", "-preset", "ultrafast", "-threads", "0", "-crf", "23",
            "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", dst]
-    nice = shutil.which("nice")
-    if nice:
-        cmd = [nice, "-n", "10"] + cmd
     if not _run_ffmpeg(cmd, log_lines) or not os.path.isfile(dst) \
             or os.path.getsize(dst) == 0:
         raise RuntimeError("ffmpeg تبدیل ناموفق بود")
@@ -252,8 +243,9 @@ def render_job(db, job, out_dir: str) -> bool:
                      f"رندر ضبط ناموفق: {job['title']} — {exc}")
         return False
 
-def run_loop(db_path: str, out_dir: str, once: bool = False, poll: int = 20):
+def run_loop(db_path: str, out_dir: str, once: bool = False, poll: int = 5):
     db = DB(db_path)
+    requeue_stale_render(db)
     while True:
         job = next_due_job(db)
         if job is not None:
@@ -271,7 +263,7 @@ def main(argv=None):
     ap.add_argument("--db", default=os.environ.get("PORTAL_DB", "data/portal.db"))
     ap.add_argument("--out-dir", default=os.environ.get("RECORDINGS_OUT", "data/recordings-out"))
     ap.add_argument("--once", action="store_true")
-    ap.add_argument("--poll", type=int, default=20)
+    ap.add_argument("--poll", type=int, default=5)
     args = ap.parse_args(argv)
     run_loop(args.db, args.out_dir, once=args.once, poll=args.poll)
 

@@ -1095,23 +1095,20 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(len(sent), 3)
         self.assertIn("قسمت 1 از 3", sent[0][1])
 
-    def test_recording_delay_and_offpeak(self):
+    def test_recording_immediate_render_after_delay(self):
+        from portal.recording_worker import requeue_stale_render
         finished = datetime.now().astimezone().replace(second=0, microsecond=0)
-        settings = {"recording_offpeak_start": "", "recording_offpeak_end": ""}
+        settings = {"recording_offpeak_start": "22:00", "recording_offpeak_end": "06:00",
+                    "recording_only_when_no_class": "1"}
         scheduled = compute_scheduled_at(finished, 45, settings)
-        self.assertGreaterEqual((scheduled - finished).total_seconds(), 44 * 60)
+        self.assertEqual((scheduled - finished).total_seconds(), 45 * 60)
 
-        # off-peak window: 22:00-06:00; finished 10:00 + 0 delay -> next 22:00
-        settings2 = {"recording_offpeak_start": "22:00", "recording_offpeak_end": "06:00"}
-        morning = finished.replace(hour=10, minute=0)
-        scheduled2 = compute_scheduled_at(morning, 0, settings2)
-        self.assertEqual(scheduled2.hour, 22)
-        self.assertGreater(scheduled2, morning)
-
-        # queue: not due before its time; deferred while a class is live
+        # queue: not due before the Delay; as soon as it passes, render starts
+        # immediately even with legacy off-peak settings and a live class.
         self.db.set_setting("recording_delay_minutes", "30")
-        self.db.set_setting("recording_offpeak_start", "")
-        self.db.set_setting("recording_offpeak_end", "")
+        self.db.set_setting("recording_offpeak_start", "22:00")
+        self.db.set_setting("recording_offpeak_end", "06:00")
+        self.db.set_setting("recording_only_when_no_class", "1")
         src = os.path.join(self.tmp.name, "lesson.webm")
         open(src, "wb").write(b"fake-webm")  # test fixture file
         job_id = queue_recording(self.db, title="lesson", source_path=src)
@@ -1119,16 +1116,12 @@ class PortalTest(unittest.TestCase):
         self.db.execute(
             "UPDATE recordings SET scheduled_at=? WHERE id=?",
             ((datetime.now().astimezone() - timedelta(minutes=1)).isoformat(), job_id))
-        # simulate a live class heartbeat -> must defer
         cls = self.create_class()
         student = self.db.get_user_by_username("student")
         self.db.execute(
             "INSERT INTO attendance(class_id,user_id,date,first_seen,last_seen) VALUES(?,?,?,?,?)",
             (cls["id"], student["id"], today_str(),
              datetime.now().astimezone().isoformat(), datetime.now().astimezone().isoformat()))
-        self.assertIsNone(next_due_job(self.db))
-        # class ended (stale heartbeat) -> job is due
-        self.db.execute("UPDATE attendance SET last_seen='2000-01-01T00:00:00+00:00'")
         job = next_due_job(self.db)
         self.assertIsNotNone(job)
         self.assertEqual(job["id"], job_id)
@@ -1137,6 +1130,15 @@ class PortalTest(unittest.TestCase):
         done = self.db.conn.execute("SELECT * FROM recordings WHERE id=?", (job_id,)).fetchone()
         self.assertEqual(done["status"], "done")
         self.assertTrue(os.path.isfile(done["output_path"]))
+
+        # A 'rendering' job left by a crashed worker is requeued on startup.
+        self.db.execute("UPDATE recordings SET status='rendering' WHERE id=?", (job_id,))
+        self.assertEqual(requeue_stale_render(self.db), 1)
+        recovered = self.db.conn.execute(
+            "SELECT * FROM recordings WHERE id=?", (job_id,)).fetchone()
+        self.assertEqual(recovered["status"], "scheduled")
+        self.assertIn("worker restart", recovered["log"])
+        self.assertIsNotNone(next_due_job(self.db))
 
     def test_school_db_sync(self):
         from portal.sync_school_db import sync
@@ -1359,6 +1361,14 @@ class PortalTest(unittest.TestCase):
 
 
     # ---- Phase 3: integrated session recording (mux) ----
+
+    def test_session_title_uses_tehran_jalali(self):
+        from portal.db import fa_datetime_str
+        from portal.session_recordings import session_title, _file_meta
+        meta = _file_meta("/r/2026-01-01T10:00:00.000-teacher.webm")
+        title = session_title("math7", [meta])
+        self.assertIn(fa_datetime_str(meta["started_at"].isoformat()), title)
+        self.assertNotIn("2026-01-01 10:00", title)
 
     def test_galene_recording_name_parsing(self):
         from portal.session_recordings import parse_galene_recording_name as parse

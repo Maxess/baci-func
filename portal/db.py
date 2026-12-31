@@ -45,11 +45,8 @@ DEFAULT_SETTINGS = {
     "whiteboard_enabled": "1",
     "allow_student_draw": "0",
     "heartbeat_seconds": "15",
-    # --- Recording render queue (delayed, off-peak rendering) ---
+    # --- Recording render queue (delay, then immediate full-speed render) ---
     "recording_delay_minutes": "30",
-    "recording_offpeak_start": "",   # HH:MM, empty = no window restriction
-    "recording_offpeak_end": "",     # HH:MM
-    "recording_only_when_no_class": "1",
     "recording_render_mode": "copy",  # copy (fast remux) | transcode (ffmpeg)
     "max_upload_mb": "200",
     # --- Messenger bots (Bale/Telegram/Rubika); tokens live only on the server ---

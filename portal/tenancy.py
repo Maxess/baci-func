@@ -26,9 +26,8 @@ TENANT_SCOPED_SETTING_KEYS = {
     # whiteboard / attendance behaviour
     "whiteboard_enabled", "allow_student_draw", "heartbeat_seconds",
     # recording
-    "recording_delay_minutes", "recording_offpeak_start",
-    "recording_offpeak_end", "recording_only_when_no_class",
-    "recording_render_mode", "recording_session_gap_minutes",
+    "recording_delay_minutes", "recording_render_mode",
+    "recording_session_gap_minutes",
     "max_upload_mb",
     # messenger bots (tokens are per school)
     "bot_bale_token", "bot_telegram_token", "bot_rubika_token",

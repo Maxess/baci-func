@@ -39,7 +39,7 @@ mimetypes.add_type("font/ttf", ".ttf")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from portal.db import (  # noqa: E402
     DB, ROLE_LABELS, verify_password, verify_serial_proof, now_iso, today_str,
-    tehran_now, fa_date_str, fa_datetime_str,
+    tehran_now, fa_date_str, fa_datetime_str, _parse_iso_dt,
 )
 from portal.excel_import import parse_spreadsheet, rows_to_dicts  # noqa: E402
 from portal.galene_sync import (  # noqa: E402
@@ -1267,15 +1267,11 @@ def settings_page(db, user, query):
       </div>
 
       <h2>ضبط و رندر با تأخیر (Delay)</h2>
-      <p class="muted">ضبط‌ها بلافاصله رندر نمی‌شوند تا کلاس‌ها کند نشوند. بعد از تأخیر زیر
-      (و در صورت فعال بودن، فقط خارج از ساعت کلاس / در بازه کم‌ترافیک) صف رندر فعال می‌شود.</p>
+      <p class="muted">هر ضبط بعد از تأخیر زیر، بلافاصله و با حداکثر منابع سرور (همهٔ هسته‌های CPU، بدون محدودیت زمانی یا اولویت پایین) رندر می‌شود تا در اولین فرصت آماده باشد.</p>
       <div class="field-row">
         {field("recording_delay_minutes","تأخیر شروع رندر (دقیقه)")}
         {select_field("recording_render_mode","حالت رندر ضبط‌ها",[("mux","Mux یکپارچه جلسه — یک MP4 واحد (پیشنهادی)"),("copy","Copy سریع بدون تبدیل (هر فایل جدا)"),("transcode","تبدیل با ffmpeg به MP4 (هر فایل جدا)")])}
         {field("recording_session_gap_minutes","فاصله گروه‌بندی جلسه در اسکن ضبط (دقیقه)")}
-        {field("recording_offpeak_start","شروع بازه کم‌ترافیک (HH:MM)")}
-        {field("recording_offpeak_end","پایان بازه کم‌ترافیک (HH:MM)")}
-        {select_field("recording_only_when_no_class","رندر فقط وقتی کلاسی زنده نیست",[("1","بله"),("0","خیر")])}
         {field("max_upload_mb","حداکثر حجم آپلود (MB)")}
       </div>
       <h2>همگام‌سازی با سایت مدرسه (پلاگین کلاس سایت)</h2>
@@ -2217,7 +2213,12 @@ def recordings_page(db, user, query):
         remaining = ""
         if r["status"] == "scheduled":
             sched = r["scheduled_at"] or ""
-            remaining = f'<br><span class="muted">رندر از: {esc(fa_datetime_str(sched))}</span>'
+            due = _parse_iso_dt(sched)
+            if due is not None and due <= tehran_now():
+                remaining = (f'<br><span class="muted">آماده برای رندر (از '
+                             f'{esc(fa_datetime_str(sched))}) — در انتظار worker</span>')
+            else:
+                remaining = f'<br><span class="muted">رندر از: {esc(fa_datetime_str(sched))}</span>'
         out = ""
         if r["status"] == "done" and r["output_path"]:
             out = f'<a href="/recording-output/{r["id"]}">{esc(os.path.basename(r["output_path"]))}</a>'
@@ -2313,9 +2314,8 @@ def recordings_page(db, user, query):
     content = f"""
     <h1>ضبط کلاس‌ها و صف رندر با تأخیر</h1>{flash(query)}
     <div class="alert warn">تنظیم فعلی: رندر هر ضبط <b>{esc(s.get("recording_delay_minutes"))} دقیقه</b> بعد از پایان کلاس
-    به صف می‌رود{(" و فقط در بازه کم‌ترافیک " + esc(s.get("recording_offpeak_start")) + " تا " + esc(s.get("recording_offpeak_end"))) if s.get("recording_offpeak_start") else ""}؛
-    حداکثر یک رندر هم‌زمان و با اولویت پایین CPU اجرا می‌شود تا کلاس‌های زنده کند نشوند.
-    این تنظیمات را مدیر از «تنظیمات و برندینگ» تغییر می‌دهد.</div>
+    آغاز می‌شود و بلافاصله با حداکثر منابع سرور (همهٔ هسته‌های CPU، بدون بازه کم‌ترافیک یا اولویت پایین) در اولین فرصت آماده می‌شود.
+    تاریخ‌ها به وقت تهران و تقویم جلالی نمایش داده می‌شوند. مدت Delay را مدیر از «تنظیمات و برندینگ» تغییر می‌دهد.</div>
     <div class="alert">وضعیت توکن بات‌های پیام‌رسان — {esc(token_status)}.
     فیلم‌های بزرگ‌تر از {esc(s.get("bot_send_chunk_mb") or "45")} مگابایت به‌صورت خودکار به قطعه‌های هم‌اندازه تقسیم و هر قطعه جداگانه ارسال می‌شود.</div>
     <form method="post" action="/recordings/queue" class="card">

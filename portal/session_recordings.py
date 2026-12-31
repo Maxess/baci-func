@@ -187,7 +187,7 @@ def build_mux_command(ffmpeg_path, *, primary, screen, students, probes, dst):
                      f"dropout_transition=0[aout]")
     cmd += ["-filter_complex", ";".join(filters),
             "-map", f"[{chain}]", "-map", "[aout]",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+            "-c:v", "libx264", "-preset", "ultrafast", "-threads", "0", "-crf", "23",
             "-c:a", "aac", "-b:a", "96k",
             "-movflags", "+faststart", "-shortest", dst]
     return cmd
@@ -210,8 +210,11 @@ def existing_tracks(tracks_json: str):
 
 
 def session_title(group_name: str, metas) -> str:
+    # Galene names files in the server's local timezone; show the exact same
+    # moment in Tehran/Jalali as "رندر از" and the rest of the UI clock.
+    from portal.db import fa_datetime_str
     first = metas[0]["started_at"] if metas else None
-    when = first.strftime("%Y-%m-%d %H:%M") if first else ""
+    when = fa_datetime_str(first.isoformat()) if first else ""
     label = group_name or "class"
     return f"جلسه {label}" + (f" — {when}" if when else "")
 
