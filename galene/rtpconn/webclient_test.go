@@ -3,6 +3,8 @@ package rtpconn
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"sync"
 	"testing"
@@ -103,8 +105,17 @@ func TestUnrecordDetachesBeforeDiskWriterClose(t *testing.T) {
 	diskwriter.Directory = t.TempDir()
 	t.Cleanup(func() { diskwriter.Directory = oldDirectory })
 
+	oldGroupDirectory := group.Directory
+	groupDirectory := t.TempDir()
+	group.Directory = groupDirectory
+	t.Cleanup(func() { group.Directory = oldGroupDirectory })
+
 	groupName := fmt.Sprintf("recording-unrecord-test-%d", time.Now().UnixNano())
-	g, err := group.Add(groupName, &group.Description{})
+	descriptionPath := filepath.Join(groupDirectory, groupName+".json")
+	if err := os.WriteFile(descriptionPath, []byte("{}\n"), 0600); err != nil {
+		t.Fatalf("Write group description: %v", err)
+	}
+	g, err := group.Add(groupName, nil)
 	if err != nil {
 		t.Fatalf("Add group: %v", err)
 	}
