@@ -2022,15 +2022,19 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn(b'id="stageBurger"', sbody)
         pg = body[body.index(b'id="wbPageGroup"'):body.index(b'id="wbPageGroup"') + 40]
         self.assertIn(b"hidden", pg)
-        # v15: screen-share stage button, session timer and present preview
-        # are gone; the explicit hand tool is part of the refreshed board UI.
+        # v15+: session timer and present preview are gone; the explicit hand
+        # tool and the restored screen-share button are part of the toolbar.
         self.assertIn(b'id="wbToolHand"', body)
-        for gone in (b'id="btnScreen"', b'id="sessionTimer"', b'id="presentPreview"'):
+        for gone in (b'id="sessionTimer"', b'id="presentPreview"'):
             self.assertNotIn(gone, body)
-        for here in (b'id="boardVideoLayer"', b'id="boardVideoControls"',
-                     b'id="wbFullscreen"', b'window.__names',
-                     b'id="deleteBoardFileBtn"'):
+        for here in (b'id="btnScreen"', b'id="boardVideoLayer"',
+                     b'id="boardVideoControls"', b'id="wbFullscreen"',
+                     b'window.__names', b'id="deleteBoardFileBtn"'):
             self.assertIn(here, body)
+        # Screen sharing is available to both teachers and students.
+        self.assertIn(b'id="btnScreen"', sbody)
+        self.assertLess(body.index(b'id="btnMic"'), body.index(b'id="btnScreen"'))
+        self.assertLess(body.index(b'id="btnScreen"'), body.index(b'id="btnRaise"'))
         status, _h, js = self.admin.request("GET", "/static/classroom.js?v=34")
         self.assertEqual(status, 200)
         for marker_ in (b"accessall", b"accessForUser", b"acc-toggle",
@@ -2040,7 +2044,8 @@ class PortalTest(unittest.TestCase):
                         b"board-video-el", b"'cancel'", b"getCoalescedEvents",
                         b"<= 2000", b"noTile", b"tile-screen",
                         b"updateTileVis", b"tile-hidden", b"syncBoardVideoRemote",
-                        b"wbBgPages", b"'vid'", b"pfSet", b"stageLeaveBtn"):
+                        b"wbBgPages", b"'vid'", b"pfSet", b"stageLeaveBtn",
+                        b"toggleScreen", b"getDisplayMedia", b"btnScreen"):
             self.assertIn(marker_, js)
         self.assertNotIn("ارسال اخطار".encode("utf-8"), js)
         self.assertNotIn(b"pdfjsLib", js)
