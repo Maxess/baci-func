@@ -2188,7 +2188,13 @@ def recordings_page(db, user, query):
             (tenant_of(user),)).fetchall()
     status_label = {"scheduled": "در صف (زمان‌بندی‌شده)", "rendering": "در حال رندر",
                     "done": "آماده", "failed": "ناموفق", "cancelled": "لغوشده"}
-    s = db.get_settings()
+    # Recording mode/delay are tenant-scoped: use the effective settings of
+    # this school so the banner and new jobs match what the admin selected.
+    s = user_settings(db, user)
+    mode_label = {"mux": "Mux یکپارچه جلسه (MP4)",
+                  "transcode": "تبدیل با ffmpeg (MP4)",
+                  "copy": "Copy سریع بدون تبدیل (فرمت اصلی webm)"}.get(
+        s.get("recording_render_mode"), s.get("recording_render_mode"))
     groups = db.conn.execute(
         "SELECT g.*, c.title class_title FROM class_bot_groups g "
         "LEFT JOIN classes c ON c.id=g.class_id ORDER BY c.title, g.platform, g.id").fetchall()
@@ -2228,6 +2234,9 @@ def recordings_page(db, user, query):
                 pass
         cancel = (f'<form method="post" action="/recordings/{r["id"]}/cancel"><button class="btn small danger">لغو</button></form>'
                   if r["status"] == "scheduled" else "")
+        rerender = (f'<form method="post" action="/recordings/{r["id"]}/rerender">'
+                    f'<button class="btn small secondary">بازرندر با تنظیم فعلی</button></form>'
+                    if r["status"] in ("done", "failed", "cancelled") else "")
         delete_btn = ""
         if r["status"] != "rendering":
             delete_btn = (f'<form method="post" action="/recordings/{r["id"]}/delete" '
@@ -2254,7 +2263,7 @@ def recordings_page(db, user, query):
                         + esc(r["log"]) + "</pre></details>")
         body += (f'<tr><td>{esc(r["title"])}</td><td>{esc(r["class_title"] or "—")}</td>'
                  f'<td><span class="badge {badge_cls}">{esc(status_label.get(r["status"], r["status"]))}</span>{remaining}{tracks_badge}</td>'
-                 f'<td>{out}</td><td>{send_cell}</td><td>{cancel}{delete_btn}{log_html}</td></tr>')
+                 f'<td>{out}</td><td>{send_cell}</td><td>{rerender}{cancel}{delete_btn}{log_html}</td></tr>')
 
     grows = ""
     for g in groups:
@@ -2313,9 +2322,10 @@ def recordings_page(db, user, query):
                            f'<td dir="ltr" style="text-align:left">{esc(g["chat_id"])}</td></tr>')
     content = f"""
     <h1>ضبط کلاس‌ها و صف رندر با تأخیر</h1>{flash(query)}
-    <div class="alert warn">تنظیم فعلی: رندر هر ضبط <b>{esc(s.get("recording_delay_minutes"))} دقیقه</b> بعد از پایان کلاس
-    آغاز می‌شود و بلافاصله با حداکثر منابع سرور (همهٔ هسته‌های CPU، بدون بازه کم‌ترافیک یا اولویت پایین) در اولین فرصت آماده می‌شود.
-    تاریخ‌ها به وقت تهران و تقویم جلالی نمایش داده می‌شوند. مدت Delay را مدیر از «تنظیمات و برندینگ» تغییر می‌دهد.</div>
+    <div class="alert warn">تنظیم فعلی مدرسه: <b>{esc(mode_label)}</b> · تأخیر <b>{esc(s.get("recording_delay_minutes"))} دقیقه</b>
+    بعد از پایان کلاس؛ رندر بلافاصله و با حداکثر منابع سرور (همهٔ هسته‌های CPU) در اولین فرصت آماده می‌شود.
+    تاریخ‌ها به وقت تهران و تقویم جلالی نمایش داده می‌شوند. حالت رندر و Delay را مدیر از «تنظیمات و برندینگ» تغییر می‌دهد.
+    برای تبدیل ضبط‌های قبلی به تنظیم جدید، روی «بازرندر با تنظیم فعلی» کلیک کنید.</div>
     <div class="alert">وضعیت توکن بات‌های پیام‌رسان — {esc(token_status)}.
     فیلم‌های بزرگ‌تر از {esc(s.get("bot_send_chunk_mb") or "45")} مگابایت به‌صورت خودکار به قطعه‌های هم‌اندازه تقسیم و هر قطعه جداگانه ارسال می‌شود.</div>
     <form method="post" action="/recordings/queue" class="card">
@@ -3991,7 +4001,8 @@ class Handler(BaseHTTPRequestHandler):
             class_id = form.get("class_id") or None
             queue_recording(db, title=form.get("title", "ضبط کلاس"),
                             source_path=form.get("source_path", ""),
-                            class_id=int(class_id) if class_id else None, created_by=user["id"])
+                            class_id=int(class_id) if class_id else None, created_by=user["id"],
+                            settings=user_settings(db, user))
             db.log_event("info", "recording",
                          f"ضبط به صف رندر افزوده شد: {form.get('title', '')}", user["id"])
             return self.redirect("/recordings?msg=" + urllib.parse.quote("ضبط به صف رندر با تأخیر افزوده شد"))
@@ -4001,7 +4012,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.forbidden()
             root = os.environ.get("GALENE_RECORDINGS_DIR", os.path.join(BASE_DIR, "galene", "recordings"))
             from portal.session_recordings import scan_recordings
-            result = scan_recordings(db, root, created_by=user["id"])
+            result = scan_recordings(db, root, created_by=user["id"],
+                                     settings=user_settings(db, user))
             db.log_event("info", "recording",
                          f"اسکن ضبط‌ها: {result['jobs']} جلسه/فایل جدید ({result['files']} فایل)", user["id"])
             return self.redirect("/recordings?msg=" + urllib.parse.quote(
@@ -4014,6 +4026,54 @@ class Handler(BaseHTTPRequestHandler):
                 return self.forbidden()
             db.execute("UPDATE recordings SET status='cancelled' WHERE id=? AND status='scheduled'", (int(m.group(1)),))
             return self.redirect("/recordings")
+
+        m = re.match(r"^/recordings/(\d+)/rerender$", path)
+        if m:
+            if user["role"] == "student":
+                return self.forbidden()
+            rec = db.conn.execute("SELECT * FROM recordings WHERE id=?", (int(m.group(1)),)).fetchone()
+            if not rec or rec["status"] == "rendering":
+                return self.redirect("/recordings?err=" + urllib.parse.quote("بازرندر ممکن نیست"))
+            cls = get_class(db, rec["class_id"]) if rec["class_id"] else None
+            if not (user["role"] == "admin" or rec["created_by"] == user["id"]
+                    or (cls and can_manage_class(user, cls))):
+                return self.forbidden()
+            s = user_settings(db, user)
+            mode = s.get("recording_render_mode") or "copy"
+            from portal.session_recordings import (
+                RECORDING_EXTS, existing_tracks, group_session_files,
+            )
+            tracks = [t for t in existing_tracks(rec["tracks_json"] or "")
+                      if os.path.isfile(t)]
+            if not tracks and rec["source_path"] and os.path.isfile(rec["source_path"]):
+                tracks = [rec["source_path"]]
+            # In mux mode, re-discover all tracks of the same session on disk
+            # so an old single-track webm job can become a full-session MP4.
+            if mode == "mux" and rec["source_path"]:
+                folder = os.path.dirname(rec["source_path"])
+                try:
+                    candidates = [os.path.join(folder, fn) for fn in os.listdir(folder)
+                                  if os.path.splitext(fn.lower())[1] in RECORDING_EXTS]
+                    gap = int(s.get("recording_session_gap_minutes") or 15)
+                    for sess in group_session_files(candidates, gap):
+                        if any(t["path"] == rec["source_path"] for t in sess):
+                            found = [t["path"] for t in sess]
+                            if len(found) >= len(tracks):
+                                tracks = found
+                            break
+                except OSError:
+                    pass
+            db.execute(
+                "UPDATE recordings SET status='scheduled', scheduled_at=?, started_at='', "
+                "finished_at='', output_path='', render_mode=?, tracks_json=?, log=? WHERE id=?",
+                (now_iso(), mode,
+                 json.dumps(tracks, ensure_ascii=False) if tracks else (rec["tracks_json"] or "[]"),
+                 f"بازرندر با تنظیم فعلی ({mode})", rec["id"]),
+            )
+            db.log_event("info", "recording",
+                         f"بازرندر ضبط با حالت {mode}: {rec['title']}", user["id"])
+            return self.redirect("/recordings?msg=" + urllib.parse.quote(
+                f"ضبط دوباره با حالت «{mode}» به صف رندر فوری رفت"))
 
         m = re.match(r"^/recordings/(\d+)/delete$", path)
         if m:

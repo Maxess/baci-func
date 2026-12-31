@@ -1140,6 +1140,51 @@ class PortalTest(unittest.TestCase):
         self.assertIn("worker restart", recovered["log"])
         self.assertIsNotNone(next_due_job(self.db))
 
+    def test_tenant_render_mode_applies_to_queue_and_output(self):
+        """Selecting Mux/Transcode in /admin/settings must reach the worker."""
+        from unittest import mock
+        from portal.recording_worker import render_job
+        from portal.session_recordings import existing_tracks
+        cls = self.create_class()
+        # The admin form writes tenant-scoped settings into tenant_settings.
+        status, _h, _b = self.admin.form(
+            "/admin/settings", {"recording_render_mode": "mux"})
+        self.assertEqual(status, 302)
+        self.assertEqual(self.db.get_tenant_settings(1).get("recording_render_mode"), "mux")
+        self.assertEqual(self.db.get_settings().get("recording_render_mode"), "copy")
+
+        root = os.path.join(self.tmp.name, "galene-rec")
+        p1 = os.path.join(root, cls["slug"], "2026-01-01T10:00:00.000-teacher.webm")
+        p2 = os.path.join(root, cls["slug"], "2026-01-01T10:00:07.000-student.webm")
+        self._write_old_file(p1)
+        self._write_old_file(p2)
+        with mock.patch.dict(os.environ, {"GALENE_RECORDINGS_DIR": root}):
+            status, _h, _b = self.admin.request("POST", "/recordings/scan")
+        self.assertEqual(status, 302)
+        jobs = self.db.conn.execute(
+            "SELECT * FROM recordings ORDER BY id DESC LIMIT 1").fetchall()
+        self.assertEqual(len(jobs), 1)
+        job = jobs[0]
+        self.assertEqual(job["render_mode"], "mux")
+        self.assertEqual(len(existing_tracks(job["tracks_json"] or "")), 2)
+        out_dir = os.path.join(self.tmp.name, "out-mp4")
+        with self._fake_ffmpeg(self.tmp.name):
+            self.assertTrue(render_job(self.db, job, out_dir))
+        done = self.db.conn.execute(
+            "SELECT * FROM recordings WHERE id=?", (job["id"],)).fetchone()
+        self.assertEqual(done["status"], "done")
+        self.assertTrue(done["output_path"].endswith(".mp4"))
+
+        # Re-render an old WebM job with the currently selected mode.
+        self.admin.form("/admin/settings", {"recording_render_mode": "transcode"})
+        status, _h, _b = self.admin.form(
+            f"/recordings/{job['id']}/rerender", {})
+        self.assertEqual(status, 302)
+        again = self.db.conn.execute(
+            "SELECT * FROM recordings WHERE id=?", (job["id"],)).fetchone()
+        self.assertEqual(again["status"], "scheduled")
+        self.assertEqual(again["render_mode"], "transcode")
+
     def test_school_db_sync(self):
         from portal.sync_school_db import sync
         src_path = os.path.join(self.tmp.name, "school.db")

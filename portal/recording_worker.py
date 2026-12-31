@@ -66,8 +66,10 @@ def requeue_stale_render(db) -> int:
 
 def queue_recording(db, *, title, source_path, class_id=None, created_by=None,
                     delay_minutes=None, finished_at=None, tracks=None,
-                    tenant_id=None) -> int:
-    settings = db.get_settings()
+                    tenant_id=None, settings=None) -> int:
+    # Callers in the HTTP layer pass effective_settings(db, user) so the
+    # school's own render mode / delay (tenant_settings) actually applies.
+    settings = settings if settings is not None else db.get_settings()
     if delay_minutes is None:
         delay_minutes = int(settings.get("recording_delay_minutes") or 0)
     finished_at = finished_at or datetime.now().astimezone()
@@ -184,7 +186,10 @@ def render_job(db, job, out_dir: str) -> bool:
         or f"rec-{job['id']}"
     mode = job["render_mode"] or "copy"
     log_lines = [f"tracks: {len(tracks)} mode={mode}"]
-    wants_mp4 = mode in ("transcode", "mux") or len(tracks) > 1
+    # Only transcode/mux produce MP4. 'copy' copies the raw bytes of one
+    # file and must keep its real extension (a .webm copied to .mp4 is NOT
+    # a playable MP4).
+    wants_mp4 = mode in ("transcode", "mux")
     ext = ".mp4" if wants_mp4 else (os.path.splitext(src or "")[1] or ".webm")
     dst = os.path.join(out_dir, f"{slug}-{stamp}{ext}")
     db.execute("UPDATE recordings SET status='rendering', started_at=? WHERE id=?",

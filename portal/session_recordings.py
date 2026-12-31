@@ -233,14 +233,17 @@ def _class_for_group_dir(db, parent):
     return None
 
 
-def scan_recordings(db, root, created_by=None, stable_sec: int = 120) -> dict:
+def scan_recordings(db, root, created_by=None, stable_sec: int = 120,
+                    settings=None) -> dict:
     """Queue one render job per session (mux mode) or per file (copy mode).
 
     Files modified within ``stable_sec`` are skipped (still recording).
+    ``settings`` should be the caller's effective (tenant-aware) settings;
+    defaults to global settings for worker/CLI callers.
     Returns {'jobs': n, 'files': m}.
     """
     from portal.recording_worker import queue_recording
-    settings = db.get_settings()
+    settings = settings if settings is not None else db.get_settings()
     mode = settings.get("recording_render_mode") or "copy"
     try:
         gap = int(settings.get("recording_session_gap_minutes") or 15)
@@ -297,7 +300,7 @@ def scan_recordings(db, root, created_by=None, stable_sec: int = 120) -> dict:
                 source_path=metas[0]["path"],
                 tracks=[m["path"] for m in metas] if mode == "mux" else None,
                 class_id=cls["id"] if cls else None,
-                created_by=created_by, finished_at=finished)
+                created_by=created_by, finished_at=finished, settings=settings)
             jobs += 1
             files_count += len(metas)
     return {"jobs": jobs, "files": files_count}
