@@ -616,16 +616,21 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn('class="sidebar"', html)
         self.assertNotIn('class="layout"', html)
 
-    def test_recording_pseudo_user_is_hidden_and_state_is_server_driven(self):
+    def test_recording_pseudo_user_is_hidden_and_toggle_is_responsive(self):
         js_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                "..", "portal", "static", "classroom.js")
         with open(js_path, encoding="utf-8") as fh:
             js = fh.read()
         for marker in ("function isRecordingUser", "function syncRecordingState",
                        "!isRecordingUser(u)", "syncRecordingState(conn)",
-                       "sc.groupAction(want ? 'record' : 'unrecord')"):
+                       "recording = !recording",
+                       "sc.groupAction(recording ? 'record' : 'unrecord')",
+                       "if (isRecording || wasRecordingUser) syncRecordingState(conn)"):
             self.assertIn(marker, js)
-        self.assertNotIn("recording = want", js)
+        toggle = js[js.index("function toggleRecord()"):]
+        toggle = toggle[:toggle.index("\n}")]
+        self.assertNotIn("syncRecordingState(sc)", toggle)
+        self.assertNotIn("درخواست شروع ضبط ارسال شد", toggle)
 
     def test_font_served_locally(self):
         # Shabnam-FD ships with the portal (no CDN) with a proper MIME.
@@ -1927,7 +1932,7 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn(b".tile.local-tile video{transform:scaleX(-1)}", css)
         self.assertIn(b".tile.tile-screen video{transform:none!important}", css)
         self.assertIn(b"videos are never mirrored", css)
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=36")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=37")
         self.assertEqual(status, 200)
         # the local-tile class (self preview marker) is camera-only now
         self.assertIn(b"if (kind === 'camera') entry.tile.classList.add('local-tile')", js)
@@ -2101,7 +2106,7 @@ class PortalTest(unittest.TestCase):
     def test_fixed_whiteboard_coordinate_space_contract(self):
         # The board has one logical 16:9 coordinate plane; screen pixels
         # only affect fit-to-container, never the stored drawing coordinates.
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=36")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=37")
         self.assertEqual(status, 200)
         for marker in (b"baci-board-16x9-v1", b"WB_LOGICAL_W = 1600",
                        b"WB_LOGICAL_H = 900", b"WB_BITMAP_W = 1920",
@@ -2124,7 +2129,7 @@ class PortalTest(unittest.TestCase):
                        b".stage-burger{display:inline-flex", b".platform-clock",
                        b"backdrop-filter:blur(16px)"):
             self.assertIn(marker, css)
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=36")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=37")
         self.assertEqual(status, 200)
         self.assertIn(b"wbApplyView", js)
         self.assertIn(b"whiteboard/view", js)
@@ -2152,7 +2157,7 @@ class PortalTest(unittest.TestCase):
                        b"room-panel-head", b'id="boardPageLabel"',
                        b'id="tabParticipants"', b'id="partCount"',
                        b"Vazirmatn-FD-Regular.woff2", b"style.css?v=25",
-                       b"classroom.js?v=36", b"board-heading"):
+                       b"classroom.js?v=37", b"board-heading"):
             self.assertIn(marker, body)
         # toolbar bar sits above the board wrap, footer pill below it
         self.assertLess(body.index(b"board-heading"), body.index(b'id="boardWrap"'))
@@ -2231,7 +2236,7 @@ class PortalTest(unittest.TestCase):
         self.assertIn(b'id="btnScreen"', sbody)
         self.assertLess(body.index(b'id="btnMic"'), body.index(b'id="btnScreen"'))
         self.assertLess(body.index(b'id="btnScreen"'), body.index(b'id="btnRaise"'))
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=36")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=37")
         self.assertEqual(status, 200)
         for marker_ in (b"accessall", b"accessForUser", b"acc-toggle",
                         b"presentVideoFile", b"captureStream", b"opts.stream",
@@ -2416,7 +2421,7 @@ class PortalTest(unittest.TestCase):
                        b".users-hero", b".users-stats", b".users-table-scroll"):
             self.assertIn(marker, css)
 
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=36")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=37")
         self.assertEqual(status, 200)
         self.assertIn(b"__pdfRetryCount", js)
         self.assertIn(b"pdf-page-error", js)
@@ -2452,7 +2457,7 @@ class PortalTest(unittest.TestCase):
         self.assertIn(b'class="board-viewer-hint"', student_page)
         self.assertNotIn(b'id="wbToolPen"', student_page)
 
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=36")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=37")
         self.assertEqual(status, 200)
         for marker in (b"Read-only users may navigate", b"viewPointers",
                        b"wbViewerPointerEnd", b"e.pointerType === 'touch'",
@@ -2497,7 +2502,7 @@ class PortalTest(unittest.TestCase):
         self.assertIn(b'id="boardInner"', teacher_page)
         self.assertIn(b'class="board-viewer-hint"', teacher_page)
 
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=36")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=37")
         self.assertEqual(status, 200)
         for marker in (b"function wbFitPdfPage", b"wbObservePdfFrames",
                        b"function wbToolCursor", b"setTool('hand')",

@@ -499,19 +499,25 @@ async function connectOnce() {
     conn.onjoined = onJoined;
     conn.onuser = function (id, kind) {
         if (sc !== conn) return;
+        var u = conn.users[id];
+        var wasRecordingUser = !!recordingUserIds[id];
+        var isRecording = isRecordingUser(u);
         if (kind === 'delete') {
             // The protocol has already removed users[id].  Also remove it
             // explicitly if a server/client kept a stale RECORDING entry;
             // recordingUserIds remembers it from the preceding add event.
-            if (recordingUserIds[id]) delete conn.users[id];
+            if (wasRecordingUser) delete conn.users[id];
+            delete recordingUserIds[id];
             delete joinTimes[id];
-        } else if (!isSystemUser(conn.users[id]) && !joinTimes[id]) {
+        } else if (isRecording) {
+            recordingUserIds[id] = true;
+        } else if (!isSystemUser(u) && !joinTimes[id]) {
             joinTimes[id] = Date.now();
         }
-        // The protocol callback runs after users[] has been updated.  Always
-        // derive the button from that authoritative set, including delete
-        // events (where the deleted user's object is no longer available).
-        syncRecordingState(conn);
+        // Camera, microphone and screen-share updates also emit user events.
+        // They must not reset the record button: only reconcile when the
+        // recording pseudo-user itself was added, changed or removed.
+        if (isRecording || wasRecordingUser) syncRecordingState(conn);
         renderParticipants();
         refreshControlStates();
     };
@@ -1310,20 +1316,19 @@ async function toggleScreen() {
 
 function toggleRecord() {
     if (!joined || !sc) return;
-    var want = !recording;
+    // Keep the toggle responsive.  Waiting for the RECORDING pseudo-user
+    // event here makes the button stick in stop mode when Galene delays or
+    // omits that event while camera/screen streams are active.
+    recording = !recording;
     try {
-        sc.groupAction(want ? 'record' : 'unrecord');
+        sc.groupAction(recording ? 'record' : 'unrecord');
     } catch (e) {
+        recording = !recording;
         addSystem('شروع/توقف ضبط ممکن نشد.');
         return;
     }
-    // Do not optimistically flip this flag: Galene confirms the operation by
-    // adding/removing its RECORDING system client.  Until that event arrives,
-    // the button continues to show the recorder's actual state.
-    addSystem(want ? 'درخواست شروع ضبط ارسال شد…'
-                   : 'درخواست توقف ضبط ارسال شد…');
-    syncRecordingState(sc);
-    renderParticipants();
+    addSystem(recording ? 'ضبط کلاس شروع شد.'
+                        : 'ضبط کلاس متوقف شد. فایل ضبط پس از رندر در بخش «ضبط‌ها» آماده می‌شود.');
     refreshControlStates();
 }
 
