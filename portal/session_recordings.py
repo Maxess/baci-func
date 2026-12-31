@@ -139,7 +139,8 @@ def _scale_filter(label_in, label_out, w, h):
             f"crop={w}:{h},fps=30,setpts=PTS-STARTPTS[{label_out}]")
 
 
-def build_mux_command(ffmpeg_path, *, primary, screen, students, probes, dst):
+def build_mux_command(ffmpeg_path, *, primary, screen, students, probes, dst,
+                      preset="medium"):
     """Assemble the composite ffmpeg command.
 
     Inputs are ordered primary, screen, students... (only files that
@@ -150,7 +151,7 @@ def build_mux_command(ffmpeg_path, *, primary, screen, students, probes, dst):
     screenshare muted, students at 0.6 — ending with the primary track.
     """
     inputs = [primary] + ([screen] if screen else []) + list(students or [])
-    cmd = [ffmpeg_path, "-nostdin", "-y"]
+    cmd = [ffmpeg_path, "-nostdin", "-loglevel", "error", "-y"]
     for meta in inputs:
         cmd += ["-i", meta["path"]]
     filters = []
@@ -182,14 +183,19 @@ def build_mux_command(ffmpeg_path, *, primary, screen, students, probes, dst):
         filters.append(f"[{idx}:a]aresample=48000,volume={weight},"
                        f"asetpts=PTS-STARTPTS[a{idx}]")
         audio_labels.append(f"[a{idx}]")
-    filters.append("".join(audio_labels)
-                   + f"amix=inputs={len(audio_labels)}:duration=first:"
-                     f"dropout_transition=0[aout]")
-    cmd += ["-filter_complex", ";".join(filters),
-            "-map", f"[{chain}]", "-map", "[aout]",
-            "-c:v", "libx264", "-preset", "ultrafast", "-threads", "0", "-crf", "23",
-            "-c:a", "aac", "-b:a", "96k",
-            "-movflags", "+faststart", "-shortest", dst]
+    if audio_labels:
+        filters.append("".join(audio_labels)
+                       + f"amix=inputs={len(audio_labels)}:duration=first:"
+                         f"dropout_transition=0[aout]")
+    cmd += ["-filter_complex", ";".join(filters), "-map", f"[{chain}]"]
+    if audio_labels:
+        cmd += ["-map", "[aout]"]
+    else:
+        cmd += ["-an"]
+    from portal.recording_worker import optimized_encode_args
+    # The filtergraph already renders the 1280x720 canvas; do not add a
+    # second -vf alongside -filter_complex.
+    cmd += optimized_encode_args(preset, include_video_filter=False) + ["-shortest", dst]
     return cmd
 
 

@@ -51,7 +51,25 @@ var reconnectAttempts = 0;
 var myCamera = null;             // upstream Stream, label 'camera'
 var myScreen = null;             // upstream Stream, label 'screenshare'
 var recording = false;
+var recordingUserIds = {};
 var raised = false;
+
+// Galene's disk recorder is a system client, not a class participant.  Keep
+// one predicate for both the attendee list and the record button so a stale
+// pseudo-user can never make either one disagree with the server.
+function isRecordingUser(user) {
+    return !!user && String(user.username || '').toUpperCase() === 'RECORDING';
+}
+function isSystemUser(user) {
+    return !!user && (user.permissions || []).indexOf('system') >= 0;
+}
+function syncRecordingState(conn) {
+    recordingUserIds = {};
+    Object.keys((conn && conn.users) || {}).forEach(function (id) {
+        if (isRecordingUser(conn.users[id])) recordingUserIds[id] = true;
+    });
+    recording = Object.keys(recordingUserIds).length > 0;
+}
 
 var privateDest = '';            // Galene user id for private chat
 var privateDestName = '';
@@ -402,6 +420,8 @@ function cleanupConnection() {
     var old = sc;
     sc = null;                     // stale onclose handlers check identity
     joined = false;
+    recording = false;
+    recordingUserIds = {};
     if (old) { try { old.close(); } catch (e) { } }
     Object.keys(tiles).forEach(function (k) {
         if (k.indexOf('down:') === 0) removeTile(k);
@@ -480,11 +500,20 @@ async function connectOnce() {
     conn.onuser = function (id, kind) {
         if (sc !== conn) return;
         if (kind === 'delete') {
+            // The protocol has already removed users[id].  Also remove it
+            // explicitly if a server/client kept a stale RECORDING entry;
+            // recordingUserIds remembers it from the preceding add event.
+            if (recordingUserIds[id]) delete conn.users[id];
             delete joinTimes[id];
-        } else if (!joinTimes[id]) {
+        } else if (!isSystemUser(conn.users[id]) && !joinTimes[id]) {
             joinTimes[id] = Date.now();
         }
+        // The protocol callback runs after users[] has been updated.  Always
+        // derive the button from that authoritative set, including delete
+        // events (where the deleted user's object is no longer available).
+        syncRecordingState(conn);
         renderParticipants();
+        refreshControlStates();
     };
     conn.onchat = function () {
         if (sc !== conn) return;
@@ -499,6 +528,8 @@ async function connectOnce() {
     conn.onclose = function () {
         if (sc !== conn) return;   // stale connection, ignore
         joined = false;
+        recording = false;
+        recordingUserIds = {};
         renderParticipants();
         refreshControlStates();
         if (!intentionalClose) scheduleReconnect();
@@ -519,6 +550,7 @@ function onJoined(kind, group, perms, status, data, error, message) {
         startQualityLoop();
         hideError();
         setStatus('متصل هستید', 'on');
+        syncRecordingState(conn);
         try { conn.request({'': ['audio', 'video']}); } catch (e) { }
         if (status && status.locked) {
             addSystem('این کلاس قفل است؛ در حال حاضر فقط می‌توانید ببینید و بشنوید.');
@@ -533,6 +565,8 @@ function onJoined(kind, group, perms, status, data, error, message) {
         break;
     case 'fail': {
         joined = false;
+        recording = false;
+        recordingUserIds = {};
         var msg = message ? String(message) : 'ورود به کلاس انجام نشد.';
         if (/not authorised|not authorized|unauthor/i.test(msg)) {
             msg = 'مجوز ورود قبول نشد. چند ثانیه صبر کنید و «تلاش دوباره» را بزنید؛ اگر ادامه داشت، از مدیر مدرسه بخواهید تنظیمات سرور کلاس را بررسی کند.';
@@ -547,6 +581,8 @@ function onJoined(kind, group, perms, status, data, error, message) {
     }
     case 'leave':
         joined = false;
+        recording = false;
+        recordingUserIds = {};
         setStatus('از کلاس خارج شدید', 'off');
         renderParticipants();
         refreshControlStates();
@@ -829,7 +865,13 @@ function renderParticipants() {
         return;
     }
 
-    var ids = Object.keys(sc.users);
+    // Galene's recorder is a system pseudo-user ("RECORDING"), not a person.
+    // Filter every system client so RECORDING can never be counted as a
+    // participant, even if a server keeps its delete event pending.
+    var ids = Object.keys(sc.users).filter(function (id) {
+        var u = sc.users[id];
+        return u && !isRecordingUser(u) && !isSystemUser(u);
+    });
     if (countEl) {
         countEl.hidden = false;
         countEl.textContent = ids.length;
@@ -1268,16 +1310,20 @@ async function toggleScreen() {
 
 function toggleRecord() {
     if (!joined || !sc) return;
-    recording = !recording;
+    var want = !recording;
     try {
-        sc.groupAction(recording ? 'record' : 'unrecord');
+        sc.groupAction(want ? 'record' : 'unrecord');
     } catch (e) {
-        recording = !recording;
         addSystem('شروع/توقف ضبط ممکن نشد.');
         return;
     }
-    addSystem(recording ? 'ضبط کلاس شروع شد.'
-                        : 'ضبط کلاس متوقف شد. فایل ضبط پس از رندر در بخش «ضبط‌ها» آماده می‌شود.');
+    // Do not optimistically flip this flag: Galene confirms the operation by
+    // adding/removing its RECORDING system client.  Until that event arrives,
+    // the button continues to show the recorder's actual state.
+    addSystem(want ? 'درخواست شروع ضبط ارسال شد…'
+                   : 'درخواست توقف ضبط ارسال شد…');
+    syncRecordingState(sc);
+    renderParticipants();
     refreshControlStates();
 }
 

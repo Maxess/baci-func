@@ -4,9 +4,11 @@ import io
 import json
 import os
 import sqlite3
+import shutil
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 import urllib.parse
@@ -614,6 +616,17 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn('class="sidebar"', html)
         self.assertNotIn('class="layout"', html)
 
+    def test_recording_pseudo_user_is_hidden_and_state_is_server_driven(self):
+        js_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "..", "portal", "static", "classroom.js")
+        with open(js_path, encoding="utf-8") as fh:
+            js = fh.read()
+        for marker in ("function isRecordingUser", "function syncRecordingState",
+                       "!isRecordingUser(u)", "syncRecordingState(conn)",
+                       "sc.groupAction(want ? 'record' : 'unrecord')"):
+            self.assertIn(marker, js)
+        self.assertNotIn("recording = want", js)
+
     def test_font_served_locally(self):
         # Shabnam-FD ships with the portal (no CDN) with a proper MIME.
         anon = Client(self.port)
@@ -624,20 +637,115 @@ class PortalTest(unittest.TestCase):
 
     def test_recording_delete_removes_file(self):
         cls = self.create_class()
+        src = os.path.join(self.tmp.name, "raw.webm")
         out = os.path.join(self.tmp.name, "rendered.mp4")
+        with open(src, "wb") as fh:
+            fh.write(b"raw")
         with open(out, "wb") as fh:
             fh.write(b"x" * 2048)
         cur = self.db.execute(
-            "INSERT INTO recordings(class_id,title,source_path,output_path,status,created_by) "
-            "VALUES(?,?,?,?,?,?)",
-            (cls["id"], "ضبط تست", out, out, "done", 1))
+            "INSERT INTO recordings(class_id,title,source_path,output_path,status,created_by,tracks_json) "
+            "VALUES(?,?,?,?,?,?,?)",
+            (cls["id"], "ضبط تست", src, out, "done", 1, json.dumps([src])))
         rec_id = cur.lastrowid
         status, _h, _b = self.admin.form(f"/recordings/{rec_id}/delete", {})
         self.assertIn(status, (200, 302))
         self.assertFalse(os.path.exists(out))
+        self.assertFalse(os.path.exists(src))
         row = self.db.conn.execute(
             "SELECT * FROM recordings WHERE id=?", (rec_id,)).fetchone()
         self.assertIsNone(row)
+
+    def test_recording_cancel_removes_all_related_files_and_keeps_row(self):
+        cls = self.create_class()
+        root = os.path.join(self.tmp.name, "galene", cls["slug"])
+        first = os.path.join(root, "2026-01-01T10:00:00.000-teacher.webm")
+        sibling = os.path.join(root, "2026-01-01T10:00:07.000-student.webm")
+        partial = os.path.join(self.tmp.name, "partial.mp4")
+        for path in (first, sibling, partial):
+            self._write_old_file(path, b"related-data")
+        job_id = queue_recording(
+            self.db, title="لغو تست", source_path=first, tracks=[first],
+            class_id=cls["id"], created_by=1)
+        self.db.execute("UPDATE recordings SET output_path=? WHERE id=?",
+                        (partial, job_id))
+        status, _h, _b = self.admin.form(f"/recordings/{job_id}/cancel", {})
+        self.assertIn(status, (200, 302))
+        row = self.db.conn.execute(
+            "SELECT * FROM recordings WHERE id=?", (job_id,)).fetchone()
+        self.assertIsNotNone(row)
+        self.assertEqual(row["status"], "cancelled")
+        self.assertEqual(row["output_path"], "")
+        self.assertEqual(row["source_path"], "")
+        self.assertEqual(row["tracks_json"], "[]")
+        for path in (first, sibling, partial):
+            self.assertFalse(os.path.exists(path), path)
+
+    def test_recording_cancel_stops_running_ffmpeg(self):
+        cls = self.create_class()
+        src = os.path.join(self.tmp.name, "running.webm")
+        self._write_old_file(src, b"raw")
+        self.db.set_setting("recording_render_mode", "copy")
+        job_id = queue_recording(
+            self.db, title="لغو حین رندر", source_path=src,
+            class_id=cls["id"], created_by=1)
+        ff = os.path.join(self.tmp.name, "slow-ffmpeg")
+        with open(ff, "w", encoding="utf-8") as fh:
+            fh.write("#!/bin/sh\n"
+                     "for last; do true; done\n"
+                     "printf partial > \"$last\"\n"
+                     "sleep 30\n")
+        os.chmod(ff, 0o755)
+        real_which = shutil.which
+        result = []
+
+        def run_render():
+            job = self.db.conn.execute(
+                "SELECT * FROM recordings WHERE id=?", (job_id,)).fetchone()
+            result.append(render_job(
+                self.db, job, os.path.join(self.tmp.name, "out")))
+
+        def fake_which(name, *args, **kwargs):
+            return ff if name == "ffmpeg" else real_which(name, *args, **kwargs)
+
+        with mock.patch("portal.recording_worker.shutil.which", side_effect=fake_which):
+            thread = threading.Thread(target=run_render)
+            thread.start()
+            rendered = ""
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                row = self.db.conn.execute(
+                    "SELECT * FROM recordings WHERE id=?", (job_id,)).fetchone()
+                if row["status"] == "rendering" and row["output_path"] \
+                        and os.path.isfile(row["output_path"]):
+                    rendered = row["output_path"]
+                    break
+                time.sleep(0.05)
+            self.assertTrue(rendered, "ffmpeg did not start")
+            status, _h, _b = self.admin.form(f"/recordings/{job_id}/cancel", {})
+            self.assertIn(status, (200, 302))
+            thread.join(5)
+        self.assertFalse(thread.is_alive(), "worker did not stop after cancel")
+        self.assertEqual(result, [False])
+        row = self.db.conn.execute(
+            "SELECT * FROM recordings WHERE id=?", (job_id,)).fetchone()
+        self.assertEqual(row["status"], "cancelled")
+        self.assertFalse(os.path.exists(src))
+        self.assertFalse(os.path.exists(rendered))
+
+    def test_recording_source_cleanup_preserves_shared_input(self):
+        from portal.recording_worker import cleanup_recording_sources
+        src = os.path.join(self.tmp.name, "shared.webm")
+        self._write_old_file(src, b"shared")
+        first = queue_recording(self.db, title="اول", source_path=src, tracks=[src])
+        second = queue_recording(self.db, title="دوم", source_path=src, tracks=[src])
+        row1 = self.db.conn.execute(
+            "SELECT * FROM recordings WHERE id=?", (first,)).fetchone()
+        cleanup_recording_sources(self.db, row1)
+        self.assertTrue(os.path.exists(src))
+        self.db.execute("DELETE FROM recordings WHERE id=?", (second,))
+        cleanup_recording_sources(self.db, row1)
+        self.assertFalse(os.path.exists(src))
 
     def test_bot_group_assignment_and_bridge_attendance(self):
         cls = self.create_class()
@@ -1110,7 +1218,8 @@ class PortalTest(unittest.TestCase):
         self.db.set_setting("recording_offpeak_end", "06:00")
         self.db.set_setting("recording_only_when_no_class", "1")
         src = os.path.join(self.tmp.name, "lesson.webm")
-        open(src, "wb").write(b"fake-webm")  # test fixture file
+        with open(src, "wb") as fh:
+            fh.write(b"fake-webm")  # test fixture file
         job_id = queue_recording(self.db, title="lesson", source_path=src)
         self.assertIsNone(next_due_job(self.db))
         self.db.execute(
@@ -1126,10 +1235,13 @@ class PortalTest(unittest.TestCase):
         self.assertIsNotNone(job)
         self.assertEqual(job["id"], job_id)
         out_dir = os.path.join(self.tmp.name, "out")
-        self.assertTrue(render_job(self.db, job, out_dir))
+        with self._fake_ffmpeg(self.tmp.name):
+            self.assertTrue(render_job(self.db, job, out_dir))
         done = self.db.conn.execute("SELECT * FROM recordings WHERE id=?", (job_id,)).fetchone()
         self.assertEqual(done["status"], "done")
+        self.assertTrue(done["output_path"].endswith(".mp4"))
         self.assertTrue(os.path.isfile(done["output_path"]))
+        self.assertFalse(os.path.exists(src))
 
         # A 'rendering' job left by a crashed worker is requeued on startup.
         self.db.execute("UPDATE recordings SET status='rendering' WHERE id=?", (job_id,))
@@ -1184,6 +1296,16 @@ class PortalTest(unittest.TestCase):
             "SELECT * FROM recordings WHERE id=?", (job["id"],)).fetchone()
         self.assertEqual(again["status"], "scheduled")
         self.assertEqual(again["render_mode"], "transcode")
+        # Raw sources were deleted after the first render; the completed MP4
+        # is still a valid input for a real re-render, not a broken queue row.
+        old_output = again["output_path"]
+        with self._fake_ffmpeg(self.tmp.name):
+            self.assertTrue(render_job(self.db, again, out_dir))
+        rerendered = self.db.conn.execute(
+            "SELECT * FROM recordings WHERE id=?", (job["id"],)).fetchone()
+        self.assertEqual(rerendered["status"], "done")
+        self.assertTrue(os.path.isfile(rerendered["output_path"]))
+        self.assertFalse(os.path.exists(old_output))
 
     def test_school_db_sync(self):
         from portal.sync_school_db import sync
@@ -1459,6 +1581,12 @@ class PortalTest(unittest.TestCase):
         self.assertIn("amix=inputs=2", joined)
         self.assertIn("overlay=x=0:y=540", joined)
         self.assertIn("+faststart", cmd)
+        self.assertIn("libx264", cmd)
+        self.assertIn("600k", cmd)
+        self.assertIn("aac", cmd)
+        # The mux filtergraph already has a 720p canvas; a second -vf would
+        # conflict with -filter_complex.
+        self.assertNotIn("-vf", cmd)
         self.assertEqual(cmd[-1], "/out/x.mp4")
 
     def _write_old_file(self, path, data=b"x"):
@@ -1553,10 +1681,23 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(done["status"], "done")
         self.assertTrue(done["output_path"].endswith(".mp4"))
         self.assertTrue(os.path.isfile(done["output_path"]))
+        self.assertEqual(done["source_path"], "")
+        self.assertEqual(done["tracks_json"], "[]")
+        for pth in (p_teacher, p_screen, p_student):
+            self.assertFalse(os.path.exists(pth))
         self.assertIn("mux یکپارچه", done["log"])
-        argv_log = open(os.path.join(self.tmp.name, "argv.log"), encoding="utf-8").read()
+        with open(os.path.join(self.tmp.name, "argv.log"), encoding="utf-8") as fh:
+            argv_log = fh.read()
         self.assertIn("amix=inputs=3", argv_log)
         self.assertIn("overlay", argv_log)
+        self.assertIn("libx264", argv_log)
+        self.assertIn("600k", argv_log)
+        self.assertIn("aac", argv_log)
+        # The first successful render removed its raw inputs.  Recreate a
+        # separate fixture for the fallback job (shared inputs are protected
+        # only while another row actually references them).
+        for pth in (p_teacher, p_student):
+            self._write_old_file(pth)
         # fallback: mux command fails -> primary transcode still produces MP4
         job_id2 = queue_recording(
             self.db, title="جلسه فال‌بک", source_path=p_teacher,
@@ -1786,7 +1927,7 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn(b".tile.local-tile video{transform:scaleX(-1)}", css)
         self.assertIn(b".tile.tile-screen video{transform:none!important}", css)
         self.assertIn(b"videos are never mirrored", css)
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=34")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=36")
         self.assertEqual(status, 200)
         # the local-tile class (self preview marker) is camera-only now
         self.assertIn(b"if (kind === 'camera') entry.tile.classList.add('local-tile')", js)
@@ -1960,7 +2101,7 @@ class PortalTest(unittest.TestCase):
     def test_fixed_whiteboard_coordinate_space_contract(self):
         # The board has one logical 16:9 coordinate plane; screen pixels
         # only affect fit-to-container, never the stored drawing coordinates.
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=34")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=36")
         self.assertEqual(status, 200)
         for marker in (b"baci-board-16x9-v1", b"WB_LOGICAL_W = 1600",
                        b"WB_LOGICAL_H = 900", b"WB_BITMAP_W = 1920",
@@ -1983,7 +2124,7 @@ class PortalTest(unittest.TestCase):
                        b".stage-burger{display:inline-flex", b".platform-clock",
                        b"backdrop-filter:blur(16px)"):
             self.assertIn(marker, css)
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=34")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=36")
         self.assertEqual(status, 200)
         self.assertIn(b"wbApplyView", js)
         self.assertIn(b"whiteboard/view", js)
@@ -2011,7 +2152,7 @@ class PortalTest(unittest.TestCase):
                        b"room-panel-head", b'id="boardPageLabel"',
                        b'id="tabParticipants"', b'id="partCount"',
                        b"Vazirmatn-FD-Regular.woff2", b"style.css?v=25",
-                       b"classroom.js?v=34", b"board-heading"):
+                       b"classroom.js?v=36", b"board-heading"):
             self.assertIn(marker, body)
         # toolbar bar sits above the board wrap, footer pill below it
         self.assertLess(body.index(b"board-heading"), body.index(b'id="boardWrap"'))
@@ -2090,7 +2231,7 @@ class PortalTest(unittest.TestCase):
         self.assertIn(b'id="btnScreen"', sbody)
         self.assertLess(body.index(b'id="btnMic"'), body.index(b'id="btnScreen"'))
         self.assertLess(body.index(b'id="btnScreen"'), body.index(b'id="btnRaise"'))
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=34")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=36")
         self.assertEqual(status, 200)
         for marker_ in (b"accessall", b"accessForUser", b"acc-toggle",
                         b"presentVideoFile", b"captureStream", b"opts.stream",
@@ -2275,7 +2416,7 @@ class PortalTest(unittest.TestCase):
                        b".users-hero", b".users-stats", b".users-table-scroll"):
             self.assertIn(marker, css)
 
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=34")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=36")
         self.assertEqual(status, 200)
         self.assertIn(b"__pdfRetryCount", js)
         self.assertIn(b"pdf-page-error", js)
@@ -2311,7 +2452,7 @@ class PortalTest(unittest.TestCase):
         self.assertIn(b'class="board-viewer-hint"', student_page)
         self.assertNotIn(b'id="wbToolPen"', student_page)
 
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=34")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=36")
         self.assertEqual(status, 200)
         for marker in (b"Read-only users may navigate", b"viewPointers",
                        b"wbViewerPointerEnd", b"e.pointerType === 'touch'",
@@ -2356,7 +2497,7 @@ class PortalTest(unittest.TestCase):
         self.assertIn(b'id="boardInner"', teacher_page)
         self.assertIn(b'class="board-viewer-hint"', teacher_page)
 
-        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=34")
+        status, _h, js = self.admin.request("GET", "/static/classroom.js?v=36")
         self.assertEqual(status, 200)
         for marker in (b"function wbFitPdfPage", b"wbObservePdfFrames",
                        b"function wbToolCursor", b"setTool('hand')",

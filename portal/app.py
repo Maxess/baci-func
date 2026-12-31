@@ -50,7 +50,7 @@ from portal.tenancy import (  # noqa: E402
     TENANT_SCOPED_SETTING_KEYS, resolve_tenant, tenant_of,
     is_platform_admin, effective_settings, user_settings,
 )
-from portal.recording_worker import queue_recording  # noqa: E402
+from portal.recording_worker import queue_recording, cleanup_recording_sources  # noqa: E402
 from portal.bot_sender import (  # noqa: E402
     CHUNK_BYTES, PLATFORM_LABELS, BotSendError, send_recording, send_text,
 )
@@ -179,6 +179,18 @@ def can_manage_class(user, cls) -> bool:
     if cls is not None and tenant_of(cls) != tenant_of(user):
         return False
     return user["role"] == "admin" or (cls is not None and cls["teacher_id"] == user["id"])
+
+
+def can_manage_recording(db, user, rec) -> bool:
+    """Check both recording ownership and the school tenant boundary."""
+    if is_platform_admin(user):
+        return True
+    if tenant_of(rec) != tenant_of(user):
+        return False
+    if user["role"] == "admin" or rec["created_by"] == user["id"]:
+        return True
+    cls = get_class(db, rec["class_id"]) if rec["class_id"] else None
+    return bool(cls and can_manage_class(user, cls))
 
 
 def can_enter_class(user, cls) -> bool:
@@ -1270,7 +1282,7 @@ def settings_page(db, user, query):
       <p class="muted">هر ضبط بعد از تأخیر زیر، بلافاصله و با حداکثر منابع سرور (همهٔ هسته‌های CPU، بدون محدودیت زمانی یا اولویت پایین) رندر می‌شود تا در اولین فرصت آماده باشد.</p>
       <div class="field-row">
         {field("recording_delay_minutes","تأخیر شروع رندر (دقیقه)")}
-        {select_field("recording_render_mode","حالت رندر ضبط‌ها",[("mux","Mux یکپارچه جلسه — یک MP4 واحد (پیشنهادی)"),("copy","Copy سریع بدون تبدیل (هر فایل جدا)"),("transcode","تبدیل با ffmpeg به MP4 (هر فایل جدا)")])}
+        {select_field("recording_render_mode","حالت رندر ضبط‌ها",[("mux","Mux یکپارچه جلسه — MP4 فشرده 720p/600k (پیشنهادی)"),("copy","سریع — MP4 فشرده 720p/600k (پردازش ultrafast)"),("transcode","استاندارد — MP4 فشرده 720p/600k (هر فایل جدا)")])}
         {field("recording_session_gap_minutes","فاصله گروه‌بندی جلسه در اسکن ضبط (دقیقه)")}
         {field("max_upload_mb","حداکثر حجم آپلود (MB)")}
       </div>
@@ -1997,7 +2009,7 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
     names_script = ('<script>window.__names=' + json.dumps(
         _names_map, ensure_ascii=False) + ';</script>')
     scripts = (access_script + names_script + '<script src="/static/galene-protocol.js?v=1"></script>'
-               '<script src="/static/classroom.js?v=34" defer></script>'
+               '<script src="/static/classroom.js?v=36" defer></script>'
                '<script src="/static/app.js?v=6" defer></script>')
     return f"""<!DOCTYPE html>
 <html lang="fa" dir="rtl">
@@ -2191,9 +2203,9 @@ def recordings_page(db, user, query):
     # Recording mode/delay are tenant-scoped: use the effective settings of
     # this school so the banner and new jobs match what the admin selected.
     s = user_settings(db, user)
-    mode_label = {"mux": "Mux یکپارچه جلسه (MP4)",
-                  "transcode": "تبدیل با ffmpeg (MP4)",
-                  "copy": "Copy سریع بدون تبدیل (فرمت اصلی webm)"}.get(
+    mode_label = {"mux": "Mux یکپارچه جلسه (MP4 فشرده 720p/600k)",
+                  "transcode": "استاندارد (MP4 فشرده 720p/600k)",
+                  "copy": "سریع (MP4 فشرده 720p/600k)"}.get(
         s.get("recording_render_mode"), s.get("recording_render_mode"))
     groups = db.conn.execute(
         "SELECT g.*, c.title class_title FROM class_bot_groups g "
@@ -2232,11 +2244,12 @@ def recordings_page(db, user, query):
                 out += f'<br><span class="muted">{esc(fmt_size(os.path.getsize(r["output_path"])))}</span>'
             except OSError:
                 pass
-        cancel = (f'<form method="post" action="/recordings/{r["id"]}/cancel"><button class="btn small danger">لغو</button></form>'
-                  if r["status"] == "scheduled" else "")
+        cancel = (f'<form method="post" action="/recordings/{r["id"]}/cancel">'
+                  f'<button class="btn small danger">لغو</button></form>'
+                  if r["status"] in ("scheduled", "rendering") else "")
         rerender = (f'<form method="post" action="/recordings/{r["id"]}/rerender">'
                     f'<button class="btn small secondary">بازرندر با تنظیم فعلی</button></form>'
-                    if r["status"] in ("done", "failed", "cancelled") else "")
+                    if r["status"] in ("done", "failed") else "")
         delete_btn = ""
         if r["status"] != "rendering":
             delete_btn = (f'<form method="post" action="/recordings/{r["id"]}/delete" '
@@ -2323,9 +2336,10 @@ def recordings_page(db, user, query):
     content = f"""
     <h1>ضبط کلاس‌ها و صف رندر با تأخیر</h1>{flash(query)}
     <div class="alert warn">تنظیم فعلی مدرسه: <b>{esc(mode_label)}</b> · تأخیر <b>{esc(s.get("recording_delay_minutes"))} دقیقه</b>
-    بعد از پایان کلاس؛ رندر بلافاصله و با حداکثر منابع سرور (همهٔ هسته‌های CPU) در اولین فرصت آماده می‌شود.
-    تاریخ‌ها به وقت تهران و تقویم جلالی نمایش داده می‌شوند. حالت رندر و Delay را مدیر از «تنظیمات و برندینگ» تغییر می‌دهد.
-    برای تبدیل ضبط‌های قبلی به تنظیم جدید، روی «بازرندر با تنظیم فعلی» کلیک کنید.</div>
+    بعد از پایان کلاس؛ رندر بلافاصله و با حداکثر منابع سرور (همهٔ هسته‌های CPU) در اولین فرصت آماده می‌شود و
+    خروجی همیشه MP4 استاندارد آموزشی (حداکثر 720p، حدود 600kbps ویدیو + 64kbps صدا) است.
+    پس از ساخته‌شدن فیلم، فایل‌های خام منبع به‌طور خودکار از سرور حذف می‌شوند.
+    حالت رندر و Delay را مدیر از «تنظیمات و برندینگ» تغییر می‌دهد.</div>
     <div class="alert">وضعیت توکن بات‌های پیام‌رسان — {esc(token_status)}.
     فیلم‌های بزرگ‌تر از {esc(s.get("bot_send_chunk_mb") or "45")} مگابایت به‌صورت خودکار به قطعه‌های هم‌اندازه تقسیم و هر قطعه جداگانه ارسال می‌شود.</div>
     <form method="post" action="/recordings/queue" class="card">
@@ -3063,7 +3077,8 @@ class Handler(BaseHTTPRequestHandler):
             if user["role"] == "student":
                 return self.forbidden()
             rec = db.conn.execute("SELECT * FROM recordings WHERE id=?", (int(m.group(1)),)).fetchone()
-            if not rec or not rec["output_path"] or not os.path.isfile(rec["output_path"]):
+            if not rec or rec["status"] != "done" or not rec["output_path"] \
+                    or not os.path.isfile(rec["output_path"]):
                 return self.send_html("فایل خروجی یافت نشد", 404)
             return self.stream_file(rec["output_path"],
                                     filename=os.path.basename(rec["output_path"]))
@@ -4024,8 +4039,42 @@ class Handler(BaseHTTPRequestHandler):
         if m:
             if user["role"] == "student":
                 return self.forbidden()
-            db.execute("UPDATE recordings SET status='cancelled' WHERE id=? AND status='scheduled'", (int(m.group(1)),))
-            return self.redirect("/recordings")
+            rec = db.conn.execute(
+                "SELECT * FROM recordings WHERE id=?", (int(m.group(1)),)).fetchone()
+            if not rec or rec["status"] not in ("scheduled", "rendering"):
+                return self.redirect("/recordings?err=" + urllib.parse.quote(
+                    "این ضبط در صف یا رندر نیست و قابل لغو نیست"))
+            if not can_manage_recording(db, user, rec):
+                return self.forbidden()
+            # Mark cancelled first: the worker polls this flag and terminates
+            # its ffmpeg process instead of publishing a late 'done' result.
+            cancelled = db.execute(
+                "UPDATE recordings SET status='cancelled', finished_at=? "
+                "WHERE id=? AND status IN ('scheduled','rendering')",
+                (now_iso(), rec["id"]),
+            )
+            if cancelled.rowcount != 1:
+                return self.redirect("/recordings?err=" + urllib.parse.quote(
+                    "وضعیت ضبط تغییر کرد؛ دوباره صفحه را باز کنید"))
+            # Re-read after claiming cancellation so a just-started ffmpeg
+            # output path is included in this cleanup as well.
+            rec = db.conn.execute(
+                "SELECT * FROM recordings WHERE id=?", (rec["id"],)).fetchone() or rec
+            removed = cleanup_recording_sources(db, rec, include_output=True)
+            # Keep the row as an audit entry, but remove all path references
+            # so it cannot protect/delete the wrong files on a later job.
+            db.execute(
+                "UPDATE recordings SET source_path='', tracks_json='[]', output_path='', "
+                "started_at='', finished_at=?, log=? WHERE id=? AND status='cancelled'",
+                (now_iso(),
+                 ((rec["log"] or "") + "\nلغو توسط کاربر؛ پروسه متوقف و فایل‌های مرتبط حذف شدند")[-4000:],
+                 rec["id"]),
+            )
+            db.log_event("info", "recording",
+                         f"لغو ضبط و حذف فایل‌های مرتبط: {rec['title']} ({len(removed)} فایل)",
+                         user["id"])
+            return self.redirect("/recordings?msg=" + urllib.parse.quote(
+                f"ضبط لغو شد؛ پروسه رندر متوقف و {len(removed)} فایل مرتبط حذف گردید"))
 
         m = re.match(r"^/recordings/(\d+)/rerender$", path)
         if m:
@@ -4034,9 +4083,7 @@ class Handler(BaseHTTPRequestHandler):
             rec = db.conn.execute("SELECT * FROM recordings WHERE id=?", (int(m.group(1)),)).fetchone()
             if not rec or rec["status"] == "rendering":
                 return self.redirect("/recordings?err=" + urllib.parse.quote("بازرندر ممکن نیست"))
-            cls = get_class(db, rec["class_id"]) if rec["class_id"] else None
-            if not (user["role"] == "admin" or rec["created_by"] == user["id"]
-                    or (cls and can_manage_class(user, cls))):
+            if not can_manage_recording(db, user, rec):
                 return self.forbidden()
             s = user_settings(db, user)
             mode = s.get("recording_render_mode") or "copy"
@@ -4047,27 +4094,45 @@ class Handler(BaseHTTPRequestHandler):
                       if os.path.isfile(t)]
             if not tracks and rec["source_path"] and os.path.isfile(rec["source_path"]):
                 tracks = [rec["source_path"]]
-            # In mux mode, re-discover all tracks of the same session on disk
-            # so an old single-track webm job can become a full-session MP4.
-            if mode == "mux" and rec["source_path"]:
-                folder = os.path.dirname(rec["source_path"])
+            # Successful renders deliberately delete raw sources.  The
+            # completed MP4 remains a valid input for «بازرندر» instead of
+            # leaving a scheduled job with no input file.
+            if not tracks and rec["output_path"] and os.path.isfile(rec["output_path"]):
+                tracks = [rec["output_path"]]
+            # In mux mode, re-discover all raw tracks of the same session on
+            # disk so an old single-track WebM job becomes a full-session MP4.
+            scan_source = rec["source_path"] or (tracks[0] if tracks else "")
+            if mode == "mux" and scan_source \
+                    and os.path.splitext(scan_source.lower())[1] != ".mp4":
+                folder = os.path.dirname(scan_source)
                 try:
                     candidates = [os.path.join(folder, fn) for fn in os.listdir(folder)
                                   if os.path.splitext(fn.lower())[1] in RECORDING_EXTS]
                     gap = int(s.get("recording_session_gap_minutes") or 15)
                     for sess in group_session_files(candidates, gap):
-                        if any(t["path"] == rec["source_path"] for t in sess):
+                        if any(t["path"] == scan_source for t in sess):
                             found = [t["path"] for t in sess]
                             if len(found) >= len(tracks):
                                 tracks = found
                             break
                 except OSError:
                     pass
+            if not tracks:
+                return self.redirect("/recordings?err=" + urllib.parse.quote(
+                    "منبع این ضبط دیگر روی سرور نیست؛ ابتدا فایل ضبط را به صف اضافه کنید"))
+            # Keep the previous MP4 in metadata for complete cancel/delete
+            # cleanup, while the worker excludes it from the actual track
+            # list whenever raw inputs are available.
+            track_metadata = list(tracks)
+            if rec["output_path"] and os.path.isfile(rec["output_path"]) \
+                    and os.path.abspath(rec["output_path"]) not in {
+                        os.path.abspath(t) for t in track_metadata}:
+                track_metadata.append(rec["output_path"])
             db.execute(
                 "UPDATE recordings SET status='scheduled', scheduled_at=?, started_at='', "
-                "finished_at='', output_path='', render_mode=?, tracks_json=?, log=? WHERE id=?",
-                (now_iso(), mode,
-                 json.dumps(tracks, ensure_ascii=False) if tracks else (rec["tracks_json"] or "[]"),
+                "finished_at='', render_mode=?, source_path=?, tracks_json=?, log=? WHERE id=?",
+                (now_iso(), mode, tracks[0],
+                 json.dumps(track_metadata, ensure_ascii=False),
                  f"بازرندر با تنظیم فعلی ({mode})", rec["id"]),
             )
             db.log_event("info", "recording",
@@ -4081,16 +4146,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self.forbidden()
             rec = db.conn.execute("SELECT * FROM recordings WHERE id=?", (int(m.group(1)),)).fetchone()
             if rec and rec["status"] != "rendering":
-                cls = get_class(db, rec["class_id"]) if rec["class_id"] else None
-                if user["role"] == "admin" or rec["created_by"] == user["id"] or (cls and can_manage_class(user, cls)):
-                    out_path = rec["output_path"] or ""
-                    db.execute("DELETE FROM recordings WHERE id=?", (rec["id"],))
-                    if out_path and os.path.isfile(out_path):
-                        try:
-                            os.remove(out_path)
-                        except OSError:
-                            pass
-                    return self.redirect("/recordings?msg=" + urllib.parse.quote("فیلم رندرشده حذف شد"))
+                if not can_manage_recording(db, user, rec):
+                    return self.forbidden()
+                # Remove the rendered MP4 as well as any remaining raw or
+                # partial files before removing the audit row.  In particular,
+                # do not merely clear output_path and leave the bytes on disk.
+                removed = cleanup_recording_sources(db, rec, include_output=True)
+                db.execute("DELETE FROM recordings WHERE id=?", (rec["id"],))
+                db.log_event("info", "recording",
+                             f"فیلم و فایل‌های مرتبط حذف شد: {rec['title']} ({len(removed)} فایل)",
+                             user["id"])
+                return self.redirect("/recordings?msg=" + urllib.parse.quote(
+                    f"فیلم رندرشده و {len(removed)} فایل مرتبط از سرور حذف شد"))
             return self.redirect("/recordings?err=" + urllib.parse.quote("حذف ممکن نیست (در حال رندر یا بدون دسترسی)"))
 
         m = re.match(r"^/recordings/(\d+)/send$", path)

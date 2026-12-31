@@ -47,7 +47,7 @@ DEFAULT_SETTINGS = {
     "heartbeat_seconds": "15",
     # --- Recording render queue (delay, then immediate full-speed render) ---
     "recording_delay_minutes": "30",
-    "recording_render_mode": "copy",  # copy (fast remux) | transcode (ffmpeg)
+    "recording_render_mode": "copy",  # copy (fast compressed MP4) | mux | transcode
     "max_upload_mb": "200",
     # --- Messenger bots (Bale/Telegram/Rubika); tokens live only on the server ---
     "bot_bale_token": "",
