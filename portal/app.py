@@ -2009,7 +2009,7 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
     names_script = ('<script>window.__names=' + json.dumps(
         _names_map, ensure_ascii=False) + ';</script>')
     scripts = (access_script + names_script + '<script src="/static/galene-protocol.js?v=1"></script>'
-               '<script src="/static/classroom.js?v=37" defer></script>'
+               '<script src="/static/classroom.js?v=38" defer></script>'
                '<script src="/static/app.js?v=6" defer></script>')
     return f"""<!DOCTYPE html>
 <html lang="fa" dir="rtl">

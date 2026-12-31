@@ -1688,7 +1688,8 @@ func handleClientMessage(c *webClient, m clientMessage) error {
 			}
 			disk, err := diskwriter.New(g)
 			if err != nil {
-				return c.error(err)
+				log.Printf("Start recording: %v", err)
+				return c.error(group.UserError("could not start recording"))
 			}
 			_, err = group.AddClient(g.Name(), disk,
 				group.ClientCredentials{
@@ -1697,7 +1698,8 @@ func handleClientMessage(c *webClient, m clientMessage) error {
 			)
 			if err != nil {
 				disk.Close()
-				return c.error(err)
+				log.Printf("Add recording client: %v", err)
+				return c.error(group.UserError("could not start recording"))
 			}
 			requestConns(disk, c.group, "")
 		case "unrecord":

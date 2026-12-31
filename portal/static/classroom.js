@@ -52,6 +52,7 @@ var myCamera = null;             // upstream Stream, label 'camera'
 var myScreen = null;             // upstream Stream, label 'screenshare'
 var recording = false;
 var recordingUserIds = {};
+var recordingPending = null;       // {want, timer}; cleared by confirmation, error, timeout or cleanup
 var raised = false;
 
 // Galene's disk recorder is a system client, not a class participant.  Keep
@@ -69,6 +70,35 @@ function syncRecordingState(conn) {
         if (isRecordingUser(conn.users[id])) recordingUserIds[id] = true;
     });
     recording = Object.keys(recordingUserIds).length > 0;
+}
+
+function clearRecordingPending() {
+    if (recordingPending && recordingPending.timer) {
+        clearTimeout(recordingPending.timer);
+    }
+    recordingPending = null;
+}
+
+function confirmRecordingPending() {
+    if (!recordingPending) return;
+    var want = recordingPending.want;
+    clearRecordingPending();
+    // Show a confirmation only after Galene's RECORDING user event has
+    // established the requested state.  Camera/screen user events never
+    // call this function.
+    if (recording === want) {
+        addSystem(want ? 'ضبط کلاس شروع شد.'
+                       : 'ضبط کلاس متوقف شد. فایل ضبط پس از رندر در بخش «ضبط‌ها» آماده می‌شود.');
+    }
+}
+
+function failRecordingPending(message) {
+    if (!recordingPending) return false;
+    clearRecordingPending();
+    if (sc) syncRecordingState(sc);
+    addSystem('درخواست ضبط انجام نشد: ' + String(message || 'پاسخ سرور دریافت نشد.'));
+    refreshControlStates();
+    return true;
 }
 
 var privateDest = '';            // Galene user id for private chat
@@ -420,6 +450,7 @@ function cleanupConnection() {
     var old = sc;
     sc = null;                     // stale onclose handlers check identity
     joined = false;
+    clearRecordingPending();
     recording = false;
     recordingUserIds = {};
     if (old) { try { old.close(); } catch (e) { } }
@@ -518,6 +549,7 @@ async function connectOnce() {
         // They must not reset the record button: only reconcile when the
         // recording pseudo-user itself was added, changed or removed.
         if (isRecording || wasRecordingUser) syncRecordingState(conn);
+        if (isRecording || wasRecordingUser) confirmRecordingPending();
         renderParticipants();
         refreshControlStates();
     };
@@ -534,6 +566,7 @@ async function connectOnce() {
     conn.onclose = function () {
         if (sc !== conn) return;   // stale connection, ignore
         joined = false;
+        clearRecordingPending();
         recording = false;
         recordingUserIds = {};
         renderParticipants();
@@ -557,6 +590,9 @@ function onJoined(kind, group, perms, status, data, error, message) {
         hideError();
         setStatus('متصل هستید', 'on');
         syncRecordingState(conn);
+        if (recordingPending && recording === recordingPending.want) {
+            confirmRecordingPending();
+        }
         try { conn.request({'': ['audio', 'video']}); } catch (e) { }
         if (status && status.locked) {
             addSystem('این کلاس قفل است؛ در حال حاضر فقط می‌توانید ببینید و بشنوید.');
@@ -571,6 +607,7 @@ function onJoined(kind, group, perms, status, data, error, message) {
         break;
     case 'fail': {
         joined = false;
+        clearRecordingPending();
         recording = false;
         recordingUserIds = {};
         var msg = message ? String(message) : 'ورود به کلاس انجام نشد.';
@@ -587,6 +624,7 @@ function onJoined(kind, group, perms, status, data, error, message) {
     }
     case 'leave':
         joined = false;
+        clearRecordingPending();
         recording = false;
         recordingUserIds = {};
         setStatus('از کلاس خارج شدید', 'off');
@@ -815,6 +853,12 @@ function onUserMessage(sourceId, dest, username, time, privileged, kind, error, 
         elChatBox.textContent = '';
         break;
     case 'error':
+        // A record/unrecord error is the server's rejection of the
+        // optimistic request.  Roll back to the authoritative user list
+        // instead of leaving a false "recording" button on screen.
+        if (failRecordingPending(message)) break;
+        if (message) addSystem(String(message));
+        break;
     case 'warning':
     case 'info':
         if (message) addSystem(String(message));
@@ -1315,20 +1359,27 @@ async function toggleScreen() {
 }
 
 function toggleRecord() {
-    if (!joined || !sc) return;
-    // Keep the toggle responsive.  Waiting for the RECORDING pseudo-user
-    // event here makes the button stick in stop mode when Galene delays or
-    // omits that event while camera/screen streams are active.
+    if (!joined || !sc || recordingPending) return;
+    // Optimistically update the icon, but do not claim success in chat.
+    // The RECORDING user event confirms the operation; camera/screen
+    // events do not reconcile or cancel this pending request.
     recording = !recording;
+    var want = recording;
+    recordingPending = {want: want, timer: null};
+    recordingPending.timer = setTimeout(function () {
+        if (!recordingPending || recordingPending.want !== want) return;
+        failRecordingPending(want ? 'تأیید شروع ضبط دریافت نشد.'
+                                  : 'تأیید توقف ضبط دریافت نشد.');
+    }, 5000);
     try {
         sc.groupAction(recording ? 'record' : 'unrecord');
     } catch (e) {
-        recording = !recording;
+        clearRecordingPending();
+        recording = !want;
         addSystem('شروع/توقف ضبط ممکن نشد.');
+        refreshControlStates();
         return;
     }
-    addSystem(recording ? 'ضبط کلاس شروع شد.'
-                        : 'ضبط کلاس متوقف شد. فایل ضبط پس از رندر در بخش «ضبط‌ها» آماده می‌شود.');
     refreshControlStates();
 }
 
@@ -1351,7 +1402,7 @@ function refreshControlStates() {
     [elCamera, elMic, elScreen, elRaise].forEach(function (b) {
         if (b) b.disabled = dis;
     });
-    if (elRecord) elRecord.disabled = dis;
+    if (elRecord) elRecord.disabled = dis || !!recordingPending;
 
     var camVideo = !!(myCamera &&
         myCamera.stream.getVideoTracks().some(function (t) { return t.enabled; }));
@@ -1378,10 +1429,14 @@ function refreshControlStates() {
         elScreen.title = myScreen ? 'توقف اشتراک صفحه' : 'اشتراک صفحه';
     }
     if (elRecord) {
+        var recordLabel = recordingPending
+            ? (recordingPending.want ? 'در حال شروع ضبط…' : 'در حال توقف ضبط…')
+            : (recording ? 'در حال ضبط' : 'ضبط');
         elRecord.classList.toggle('rec-on', recording);
         elRecord.innerHTML = icon(recording ? 'stop' : 'record', 20);
-        elRecord.setAttribute('data-label', recording ? 'در حال ضبط' : 'ضبط');
-        elRecord.title = recording ? 'توقف ضبط' : 'شروع ضبط';
+        elRecord.setAttribute('data-label', recordLabel);
+        elRecord.title = recordingPending ? recordLabel
+            : (recording ? 'توقف ضبط' : 'شروع ضبط');
     }
     if (!wbIsManager()) {
         if (elCamera && !ACC.camera && !camVideo) elCamera.disabled = true;
