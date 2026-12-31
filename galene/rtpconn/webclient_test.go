@@ -2,10 +2,19 @@ package rtpconn
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/pion/webrtc/v4"
+
+	"github.com/jech/galene/conn"
+	"github.com/jech/galene/diskwriter"
+	"github.com/jech/galene/group"
 	"github.com/jech/galene/token"
+	"github.com/jech/galene/unbounded"
 )
 
 var tokens = []string{
@@ -48,5 +57,123 @@ func TestParseStatefulToken(t *testing.T) {
 		if !reflect.DeepEqual(t1, t2) {
 			t.Errorf("Mismatch: %v, %v", t1, t2)
 		}
+	}
+}
+
+// blockingDiskUp models a recorder connection whose final flush cannot
+// finish immediately.  It lets the protocol test distinguish detaching the
+// recorder from waiting for all of its media files to be closed.
+type blockingDiskUp struct {
+	delLocalStarted  chan struct{}
+	releaseDelLocal  chan struct{}
+	delLocalReturned chan struct{}
+	startOnce        sync.Once
+	returnOnce       sync.Once
+	releaseOnce      sync.Once
+}
+
+func (u *blockingDiskUp) AddLocal(conn.Down) error { return nil }
+func (u *blockingDiskUp) DelLocal(conn.Down) bool {
+	u.startOnce.Do(func() { close(u.delLocalStarted) })
+	<-u.releaseDelLocal
+	u.returnOnce.Do(func() { close(u.delLocalReturned) })
+	return true
+}
+func (u *blockingDiskUp) Id() string           { return "camera" }
+func (u *blockingDiskUp) Label() string        { return "camera" }
+func (u *blockingDiskUp) User() (string, string) { return "user", "teacher" }
+func (u *blockingDiskUp) release() {
+	u.releaseOnce.Do(func() { close(u.releaseDelLocal) })
+}
+
+type diskTestUpTrack struct{}
+
+func (*diskTestUpTrack) AddLocal(conn.DownTrack) error    { return nil }
+func (*diskTestUpTrack) DelLocal(conn.DownTrack) bool     { return true }
+func (*diskTestUpTrack) Kind() webrtc.RTPCodecType        { return webrtc.RTPCodecTypeAudio }
+func (*diskTestUpTrack) Label() string                    { return "audio" }
+func (*diskTestUpTrack) GetPacket(uint16, []byte, bool) uint16 { return 0 }
+func (*diskTestUpTrack) RequestKeyframe() error           { return nil }
+func (*diskTestUpTrack) Codec() webrtc.RTPCodecCapability {
+	return webrtc.RTPCodecCapability{MimeType: "audio/opus", ClockRate: 48000}
+}
+
+func TestUnrecordDetachesBeforeDiskWriterClose(t *testing.T) {
+	oldDirectory := diskwriter.Directory
+	diskwriter.Directory = t.TempDir()
+	t.Cleanup(func() { diskwriter.Directory = oldDirectory })
+
+	groupName := fmt.Sprintf("recording-unrecord-test-%d", time.Now().UnixNano())
+	g, err := group.Add(groupName, &group.Description{})
+	if err != nil {
+		t.Fatalf("Add group: %v", err)
+	}
+	t.Cleanup(func() { group.Delete(groupName) })
+
+	disk, err := diskwriter.New(g)
+	if err != nil {
+		t.Fatalf("New disk writer: %v", err)
+	}
+	if _, err := group.AddClient(g.Name(), disk,
+		group.ClientCredentials{System: true}); err != nil {
+		_ = disk.Close()
+		t.Fatalf("Add disk writer: %v", err)
+	}
+
+	up := &blockingDiskUp{
+		delLocalStarted:  make(chan struct{}),
+		releaseDelLocal:  make(chan struct{}),
+		delLocalReturned: make(chan struct{}),
+	}
+	if err := disk.PushConn(g, up.Id(), up,
+		[]conn.UpTrack{&diskTestUpTrack{}}, ""); err != nil {
+		up.release()
+		_ = disk.Close()
+		t.Fatalf("Push connection: %v", err)
+	}
+	t.Cleanup(func() {
+		up.release()
+		_ = disk.Close()
+	})
+
+	c := &webClient{
+		group:       g,
+		id:          "operator",
+		permissions: []string{"record"},
+		actions:     unbounded.New[any](),
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- handleClientMessage(c, clientMessage{
+			Type: "groupaction",
+			Kind: "unrecord",
+		})
+	}()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("unrecord: %v", err)
+		}
+	case <-time.After(time.Second):
+		up.release()
+		<-done
+		t.Fatal("unrecord waited for the disk writer to close")
+	}
+
+	select {
+	case <-up.delLocalStarted:
+	case <-time.After(time.Second):
+		t.Fatal("disk writer close was not started")
+	}
+	if got := g.GetClient(disk.Id()); got != nil {
+		t.Fatal("RECORDING client is still in the group while closing")
+	}
+
+	up.release()
+	select {
+	case <-up.delLocalReturned:
+	case <-time.After(time.Second):
+		t.Fatal("disk writer close did not finish after being released")
 	}
 }
