@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pion/webrtc/v4"
+
 	"github.com/jech/galene/conn"
 	"github.com/jech/galene/diskwriter"
 	"github.com/jech/galene/group"
@@ -34,6 +36,22 @@ func (*blockingAddDiskUp) DelLocal(conn.Down) bool { return true }
 func (*blockingAddDiskUp) Id() string              { return "blocked" }
 func (*blockingAddDiskUp) Label() string           { return "classrecording" }
 func (*blockingAddDiskUp) User() (string, string)  { return "user", "teacher" }
+
+type recordingRequestVideoTrack struct{}
+
+func (*recordingRequestVideoTrack) AddLocal(conn.DownTrack) error { return nil }
+func (*recordingRequestVideoTrack) DelLocal(conn.DownTrack) bool  { return true }
+func (*recordingRequestVideoTrack) Kind() webrtc.RTPCodecType {
+	return webrtc.RTPCodecTypeVideo
+}
+func (*recordingRequestVideoTrack) Label() string { return "video" }
+func (*recordingRequestVideoTrack) GetPacket(uint16, []byte, bool) uint16 {
+	return 0
+}
+func (*recordingRequestVideoTrack) RequestKeyframe() error { return nil }
+func (*recordingRequestVideoTrack) Codec() webrtc.RTPCodecCapability {
+	return webrtc.RTPCodecCapability{MimeType: "video/vp8", ClockRate: 90000}
+}
 
 func (u *blockingAddDiskUp) release() {
 	u.releaseOnce.Do(func() { close(u.releaseAdd) })
@@ -92,7 +110,7 @@ func TestRequestConnsDoesNotBlockUnrecord(t *testing.T) {
 	blockerPushDone := make(chan error, 1)
 	go func() {
 		blockerPushDone <- disk.PushConn(g, "blocked", blocker,
-			[]conn.UpTrack{&diskTestUpTrack{}}, "")
+			[]conn.UpTrack{&diskTestUpTrack{}, &recordingRequestVideoTrack{}}, "")
 	}()
 	select {
 	case <-blocker.addStarted:

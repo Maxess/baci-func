@@ -585,6 +585,40 @@ func hasUsableDiskTrack(tracks []conn.UpTrack) bool {
 	return false
 }
 
+// hasCompleteClassRecordingTracks reports whether a classrecording snapshot
+// contains both parts of the browser master.  OnTrack notifications can
+// arrive separately, so a video-only first snapshot is not a complete class
+// recording and must not be finalized as one.
+func hasCompleteClassRecordingTracks(tracks []conn.UpTrack) bool {
+	var audio, video bool
+	for _, track := range tracks {
+		if track == nil {
+			continue
+		}
+		codec := track.Codec().MimeType
+		if strings.EqualFold(codec, "audio/opus") {
+			audio = true
+		}
+		if strings.EqualFold(codec, "video/vp8") ||
+			strings.EqualFold(codec, "video/vp9") ||
+			strings.EqualFold(codec, "video/h264") {
+			video = true
+		}
+	}
+	return audio && video
+}
+
+func hasRequiredDiskTracks(up conn.Up, tracks []conn.UpTrack) bool {
+	if !hasUsableDiskTrack(tracks) {
+		return false
+	}
+	// The compositor always creates an audio and a video track.  Waiting for
+	// both prevents a transient OnTrack snapshot from creating a video-only
+	// segment which would later make the whole class render fail.
+	return up == nil || up.Label() != "classrecording" ||
+		hasCompleteClassRecordingTracks(tracks)
+}
+
 func (client *Client) PushConn(g *group.Group, id string, up conn.Up, tracks []conn.UpTrack, replace string) error {
 	if client.group != g {
 		return nil
@@ -610,9 +644,11 @@ func (client *Client) PushConn(g *group.Group, id string, up conn.Up, tracks []c
 	// An offer can be negotiated before its first RTP track arrives.  Do
 	// not tear down the previous recording (or emit a spurious error) for
 	// that transient empty/unsupported push; the next track notification
-	// will retry.  A close notification (up == nil) is different and must
-	// still finalize the old segment.
-	if up != nil && !hasUsableDiskTrack(tracks) {
+	// will retry.  classrecording additionally waits for both audio and
+	// video because its browser master must always contain both.  A close
+	// notification (up == nil) is different and must still finalize the old
+	// segment.
+	if up != nil && !hasRequiredDiskTracks(up, tracks) {
 		if replace != "" {
 			if client.pendingReplace == nil {
 				client.pendingReplace = make(map[string]string)
