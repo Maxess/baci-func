@@ -244,8 +244,28 @@ func delUpConn(c *webClient, id string, userId string, push bool) error {
 	conn.pc.Close()
 
 	if push && g != nil {
-		for _, c := range g.GetClients(c) {
-			err := c.PushConn(g, id, nil, nil, replace)
+		for _, cc := range g.GetClients(c) {
+			// Closing a disk connection flushes and closes its media files.
+			// That can block in DelLocal or the file writer.  The classroom
+			// sends the composite stream close immediately before unrecord;
+			// doing this synchronously would keep the clientLoop busy and
+			// starve the following unrecord message.  Keep the disk writer's
+			// lock held for the whole asynchronous close so Client.Close
+			// still waits for finalization when it races with this push.
+			if _, ok := cc.(*diskwriter.Client); ok {
+				go func(client group.Client) {
+					err := client.PushConn(g, id, nil, nil, replace)
+					// An explicit unrecord may win the race and finalize the
+					// writer before this notification starts.  Its Close has
+					// already finalized the connection, so this is not an
+					// operational error worth logging.
+					if err != nil && !errors.Is(err, diskwriter.ErrClientClosed) {
+						log.Printf("PushConn: %v", err)
+					}
+				}(cc)
+				continue
+			}
+			err := cc.PushConn(g, id, nil, nil, replace)
 			if err != nil {
 				log.Printf("PushConn: %v", err)
 			}

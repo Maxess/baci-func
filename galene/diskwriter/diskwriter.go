@@ -35,6 +35,11 @@ const (
 
 var Directory string
 
+// ErrClientClosed is returned when a recorder has already been finalized.
+// Close notifications can race with an explicit unrecord; that race is
+// expected and does not represent a new recording failure.
+var ErrClientClosed = errors.New("disk client is closed")
+
 // RecordingPauseWindow is the grace period in which a disconnected
 // participant can reconnect and continue the same logical recording.
 // Each disconnected segment is closed immediately so its WebM/MKV file is
@@ -360,7 +365,7 @@ func (client *Client) PauseRecording(owner string) error {
 	client.mu.Lock()
 	defer client.mu.Unlock()
 	if client.closed {
-		return errors.New("disk client is closed")
+		return ErrClientClosed
 	}
 	client.pauseRecordingLocked(owner)
 	return nil
@@ -415,7 +420,7 @@ func (client *Client) ResumeRecording(owner string) error {
 	client.mu.Lock()
 	defer client.mu.Unlock()
 	if client.closed {
-		return errors.New("disk client is closed")
+		return ErrClientClosed
 	}
 	client.resumeRecordingLocked(owner)
 	return nil
@@ -498,7 +503,7 @@ func (client *Client) PushConn(g *group.Group, id string, up conn.Up, tracks []c
 	defer client.mu.Unlock()
 
 	if client.closed {
-		return errors.New("disk client is closed")
+		return ErrClientClosed
 	}
 
 	pendingKey := id
