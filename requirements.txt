@@ -1,1 +1,3 @@
-appwrite
+# The school portal uses only the Python standard library (sqlite3,
+# http.server, zipfile/xml for .xlsx). No pip install is required.
+# Galene is Go (see galene/go.mod) and is built with `go build`.

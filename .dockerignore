@@ -1,0 +1,2 @@
+# Runtime-only vendored PyMuPDF build is no longer used; PDFs are handled by Poppler.
+portal/_vendor/

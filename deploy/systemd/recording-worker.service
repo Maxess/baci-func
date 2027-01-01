@@ -1,0 +1,19 @@
+[Unit]
+Description=Recording render worker (immediate after Delay, full server resources)
+After=network.target
+
+[Service]
+Type=simple
+User=galene
+Group=galene
+WorkingDirectory=/opt/school
+ExecStart=/usr/bin/python3 -m portal.recording_worker --db data/portal.db --out-dir data/recordings-out --poll 5
+Restart=always
+RestartSec=2
+# Full CPU/IO priority: render at maximum speed as soon as the Delay passes.
+Nice=0
+IOSchedulingClass=best-effort
+IOSchedulingPriority=0
+
+[Install]
+WantedBy=multi-user.target

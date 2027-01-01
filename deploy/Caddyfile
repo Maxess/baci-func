@@ -1,0 +1,22 @@
+# Caddy reverse proxy with automatic TLS.
+# This file is for Docker Compose (service names portal/galene only
+# resolve inside the Compose network). Bare-metal systemd installs get
+# a host Caddyfile written by deploy/install.sh instead.
+# Domains come from the environment (docker-compose.yml).
+
+{$PORTAL_DOMAIN:portal.example.org} {
+	reverse_proxy portal:8000
+}
+
+{$MEET_DOMAIN:meet.example.org} {
+	header Access-Control-Allow-Origin https://{$PORTAL_DOMAIN:portal.example.org}
+	header Vary Origin
+	reverse_proxy galene:8443 {
+		header_up Host {host}
+		# Galene serves its own (self-signed) TLS inside the compose
+		# network; Caddy terminates public TLS and forwards WebSocket.
+		transport http {
+			tls_insecure_skip_verify
+		}
+	}
+}

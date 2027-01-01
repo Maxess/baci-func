@@ -1,0 +1,120 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Portal tests (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install Poppler utilities for PDF rendering tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y poppler-utils
+      - name: Install optional bcrypt (un-skips the site-password test)
+        run: pip install bcrypt
+      - name: Byte-compile the portal
+        run: python3 -m compileall -q portal
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check classroom JavaScript and shell scripts
+        run: |
+          node --check portal/static/classroom.js
+          node --check portal/static/recording-composite.js
+          node tests/recording_composite.test.js
+          sh -n install.sh deploy/install.sh tools/build_package.sh
+      - name: Run test suite
+        run: python3 -m unittest discover -s tests -v
+
+  galene:
+    name: Galene builds and tests (Go)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache-dependency-path: galene/go.sum
+      - name: Build Galene
+        working-directory: galene
+        run: go build ./...
+      - name: Test Galene
+        working-directory: galene
+        run: go test ./...
+
+  package:
+    name: Build install package + drift check
+    runs-on: ubuntu-latest
+    needs: test
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rebuild school-portal.tar.gz
+        run: sh tools/build_package.sh
+      - name: Committed tarball must match the code (drift check)
+        if: github.event_name == 'pull_request'
+        run: |
+          git diff --exit-code --stat -- school-portal.tar.gz || {
+            echo "::error::school-portal.tar.gz is stale. The branch package must be rebuilt and committed."
+            exit 1
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: school-portal-package
+          path: school-portal.tar.gz
+          if-no-files-found: error
+      - name: Commit regenerated package on branch pushes
+        if: github.event_name == 'push' && github.ref_type == 'branch'
+        run: |
+          if ! git diff --quiet -- school-portal.tar.gz; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add school-portal.tar.gz
+            git commit -m "Build install package"
+            git push
+          fi
+
+  release:
+    name: Publish package on version tags
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    needs: package
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build package
+        run: sh tools/build_package.sh
+      - name: Create or update the GitHub release asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" school-portal.tar.gz --clobber
+          else
+            gh release create "$TAG" school-portal.tar.gz \
+              --title "$TAG" --generate-notes
+          fi

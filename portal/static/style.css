@@ -1,0 +1,2708 @@
+/* Shabnam-FD (Persian digits) — served locally from this server (OFL). */
+@font-face{font-family:"Shabnam-FD";src:url("fonts/Shabnam-FD.woff2") format("woff2"),url("fonts/Shabnam-FD.woff") format("woff"),url("fonts/Shabnam-FD.ttf") format("truetype");font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:"Shabnam-FD";src:url("fonts/Shabnam-Medium-FD.woff2") format("woff2"),url("fonts/Shabnam-Medium-FD.woff") format("woff"),url("fonts/Shabnam-FD.ttf") format("truetype");font-weight:500;font-style:normal;font-display:swap}
+@font-face{font-family:"Shabnam-FD";src:url("fonts/Shabnam-Bold-FD.woff2") format("woff2"),url("fonts/Shabnam-Bold-FD.woff") format("woff"),url("fonts/Shabnam-FD.ttf") format("truetype");font-weight:700;font-style:normal;font-display:swap}
+
+:root{
+  --primary:#2563eb; --accent:#0ea5e9; --bg:#f1f5f9; --card:#fff;
+  --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --ok:#16a34a; --warn:#d97706; --bad:#dc2626;
+  --radius:14px;
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:Tahoma,"Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--ink);font-size:15px;line-height:1.75}
+a{color:var(--primary);text-decoration:none}
+a:hover{text-decoration:underline}
+.topbar{position:sticky;top:0;z-index:20;background:var(--card);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:16px;padding:10px 22px}
+.logo{display:flex;align-items:center;gap:10px;font-weight:800;font-size:18px;color:var(--ink)}
+.logo:hover{text-decoration:none}
+.logo-badge{width:40px;height:40px;border-radius:11px;background:linear-gradient(135deg,var(--primary),var(--accent));color:#fff;display:flex;align-items:center;justify-content:center;font-size:20px}
+.topbar nav{margin-inline-start:auto;display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+.topbar nav a{color:var(--ink)}
+.role-pill{background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:2px 12px;font-size:13px;color:var(--muted)}
+.layout{display:flex;gap:20px;max-width:1280px;margin:0 auto;padding:22px}
+.sidebar{width:220px;flex-shrink:0;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px;height:fit-content;position:sticky;top:78px}
+.sidebar a{display:block;padding:8px 12px;border-radius:9px;color:var(--ink)}
+.sidebar a:hover{background:var(--bg);text-decoration:none}
+.main{flex:1;min-width:0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:22px;margin-bottom:18px}
+h1{font-size:24px;margin:0 0 14px} h2{font-size:18px;margin:22px 0 10px} h3{font-size:16px;margin:16px 0 8px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:18px}
+.stat b{font-size:28px;display:block;color:var(--primary)}
+.stat span{color:var(--muted)}
+.btn{display:inline-flex;align-items:center;gap:6px;background:var(--primary);color:#fff;border:0;border-radius:10px;padding:9px 18px;cursor:pointer;font-family:inherit;font-size:14px}
+.btn:hover{opacity:.92;text-decoration:none;color:#fff}
+.btn.secondary{background:#fff;color:var(--primary);border:1px solid var(--primary)}
+.btn.danger{background:var(--bad)} .btn.small{padding:5px 12px;font-size:13px}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+input,select,textarea{width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:9px;font-family:inherit;font-size:14px;background:#fff}
+label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
+.field-row{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media(max-width:760px){.field-row{grid-template-columns:1fr}.layout{flex-direction:column}.sidebar{width:100%;position:static}}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:right;vertical-align:top}
+th{color:var(--muted);font-weight:600;background:#f8fafc}
+.badge{display:inline-block;padding:1px 10px;border-radius:999px;font-size:12px;background:#eff6ff;color:var(--primary)}
+.badge.on{background:#dcfce7;color:var(--ok)} .badge.off{background:#fee2e2;color:var(--bad)}
+.badge.wait{background:#fef3c7;color:var(--warn)}
+.alert{border-radius:10px;padding:12px 16px;margin-bottom:14px;border:1px solid}
+.alert.ok{background:#f0fdf4;border-color:#bbf7d0} .alert.err{background:#fef2f2;border-color:#fecaca}
+.alert.warn{background:#fffbeb;border-color:#fde68a}
+.hero{background:linear-gradient(135deg,var(--primary),var(--accent));color:#fff;border-radius:20px;padding:42px;margin-bottom:20px}
+.hero h1{font-size:32px;color:#fff}.hero p{opacity:.92;max-width:640px}
+.login-wrap{max-width:420px;margin:48px auto}
+.muted{color:var(--muted);font-size:13px}
+.flex{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.class-card h3{margin-top:0}
+footer{color:var(--muted);text-align:center;padding:24px;font-size:13px}
+/* Classroom / whiteboard */
+.classroom-grid{display:grid;grid-template-columns:1fr 320px;gap:16px;align-items:start}
+@media(max-width:1000px){.classroom-grid{grid-template-columns:1fr}}
+.board-wrap{position:relative;background:#fff;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;min-height:480px}
+.board-bg{position:absolute;inset:0}
+.board-bg iframe,.board-bg img,.board-bg video{width:100%;height:100%;border:0;object-fit:contain;background:#fff}
+.board-bg iframe{min-height:480px}
+#boardCanvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+.board-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+.board-tools input[type=color]{width:44px;padding:2px;height:36px}
+.online-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#cbd5e1}
+.online-dot.live{background:var(--ok)}
+pre.log{background:#0f172a;color:#e2e8f0;border-radius:10px;padding:12px;overflow:auto;font-size:12px;direction:ltr;text-align:left;max-height:220px}
+
+/* Integrated live classroom (custom UI over the Galene media protocol) */
+.controls .btn-active{background:var(--ok)!important;color:#fff!important;border-color:var(--ok)!important}
+.video-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
+.tile{position:relative;background:#0f172a;border-radius:12px;overflow:hidden;aspect-ratio:16/9}
+.tile video{width:100%;height:100%;object-fit:cover;display:block}
+/* v11: videos are never mirrored */
+.tile.tile-screen{grid-column:1/-1;aspect-ratio:auto;background:#000}
+.tile.tile-screen video{object-fit:contain;max-height:62vh}
+.tile.audio-only video{display:none}
+.tile-avatar{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:44px}
+.tile-label{position:absolute;bottom:0;inset-inline-start:0;background:rgba(0,0,0,.62);color:#fff;padding:2px 10px;font-size:12.5px;border-radius:0 10px 0 0;max-width:92%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tile.media-failed{outline:3px solid var(--bad)}
+.caption-bar{margin-top:10px;background:#0f172a;color:#fff;border-radius:10px;padding:10px 16px;text-align:center;font-size:16px}
+.chat-box{height:330px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;border:1px solid var(--line);border-radius:10px;padding:10px;background:#f8fafc}
+.bubble{background:#fff;border:1px solid var(--line);border-radius:12px;padding:7px 11px;max-width:88%;align-self:flex-start;box-shadow:0 1px 2px rgba(15,23,42,.05)}
+.bubble.mine{align-self:flex-end;background:#eff6ff;border-color:#bfdbfe}
+.bubble.sys{align-self:center;background:transparent;border:0;box-shadow:none;color:var(--muted);font-size:12.5px;font-style:italic;text-align:center;padding:2px 6px}
+.bubble-head{display:flex;gap:8px;align-items:baseline;font-size:12px;color:var(--muted)}
+.bubble-head b{color:var(--ink);font-size:13px}
+.bubble-text{white-space:pre-wrap;word-break:break-word}
+.bubble.priv{border-color:#fde68a;background:#fffbeb}
+.bubble.mine.priv{background:#fef3c7}
+.file-offer{margin-top:4px}
+.user-row{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.user-row .uinfo{flex:1;min-width:110px}
+.user-row .uactions{display:flex;gap:5px;flex-wrap:wrap}
+
+/* Whiteboard inside the live-class card (Galene-protocol driven) */
+.board-section{margin-top:18px;border-top:1px solid var(--line);padding-top:14px}
+.board-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+
+/* ===== Modern classroom UI (stage + toolbar + tabs) ===== */
+.live-card{background:linear-gradient(180deg,#0b1220,#101a2e);border:1px solid #1e293b;color:#e2e8f0}
+.live-card h2{color:#f1f5f9}
+.live-card .muted{color:#94a3b8}
+.live-card .alert.err{background:rgba(220,38,38,.14);border-color:rgba(220,38,38,.45);color:#fecaca}
+.stage-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.status-pill{display:inline-flex;align-items:center;gap:8px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14);color:#e2e8f0;padding:5px 14px;border-radius:999px;font-size:13px;font-weight:600}
+.status-dot{width:9px;height:9px;border-radius:50%;background:#f59e0b;flex-shrink:0}
+.status-pill.on .status-dot{background:#22c55e;animation:livepulse 2s infinite}
+.status-pill.off .status-dot{background:#ef4444}
+@keyframes livepulse{0%{box-shadow:0 0 0 0 rgba(34,197,94,.55)}70%{box-shadow:0 0 0 7px rgba(34,197,94,0)}100%{box-shadow:0 0 0 0 rgba(34,197,94,0)}}
+.stage-hint{color:#94a3b8;font-size:13px}
+.session-timer{margin-inline-start:auto;direction:ltr;font-variant-numeric:tabular-nums;color:#cbd5e1;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);padding:3px 12px;border-radius:999px;font-size:13px;font-weight:600}
+.video-grid{gap:12px}
+.live-card .tile{background:linear-gradient(145deg,#1e293b,#0f172a);border:1px solid rgba(255,255,255,.07);border-radius:18px;transition:box-shadow .15s}
+.live-card .tile.speaking{box-shadow:0 0 0 3px #22c55e}
+.live-card .tile-label{bottom:10px;inset-inline-start:10px;background:rgba(2,6,23,.62);backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.14);border-radius:999px;padding:3px 12px;font-size:12.5px;font-weight:600}
+.tile-avatar{font-size:0}
+.tile-avatar::before{content:attr(data-initial)}
+.uavatar,.tile-avatar::before{display:inline-flex;align-items:center;justify-content:center;border-radius:50%;background:linear-gradient(135deg,var(--primary),var(--accent));color:#fff;font-weight:700}
+.tile-avatar::before{width:68px;height:68px;font-size:30px;box-shadow:0 8px 24px rgba(2,6,23,.45)}
+.caption-bar{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.16);border-radius:999px;color:#f8fafc;backdrop-filter:blur(4px)}
+.toolbar{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:16px}
+.tbtn{width:52px;height:52px;border-radius:50%;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.08);color:#e2e8f0;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:all .15s;font-family:inherit;text-decoration:none}
+.tbtn:hover:not(:disabled){background:rgba(255,255,255,.2);transform:translateY(-1px);text-decoration:none}
+.tbtn:disabled{opacity:.4;cursor:not-allowed}
+.tbtn.active{background:var(--ok);border-color:var(--ok);color:#fff}
+.tbtn.is-off{background:#dc2626;border-color:#dc2626;color:#fff}
+.tbtn.rec-on{background:#dc2626;border-color:#dc2626;color:#fff;animation:recpulse 1.2s infinite}
+@keyframes recpulse{0%{box-shadow:0 0 0 0 rgba(220,38,38,.55)}70%{box-shadow:0 0 0 10px rgba(220,38,38,0)}100%{box-shadow:0 0 0 0 rgba(220,38,38,0)}}
+.tbtn.leave{width:auto;padding:0 20px;border-radius:999px;gap:8px;background:#dc2626;border-color:#dc2626;color:#fff;font-size:14px;font-weight:700}
+.tbtn.leave:hover{background:#b91c1c}
+.tbtn .ic{pointer-events:none;flex-shrink:0}
+.ic{vertical-align:middle}
+/* side panel tabs */
+.side-card{padding:16px}
+.tabs{display:flex;gap:4px;background:#f1f5f9;border-radius:12px;padding:4px;margin-bottom:12px}
+.tab-btn{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:9px 6px;border:0;background:transparent;border-radius:9px;font-family:inherit;font-size:13.5px;color:var(--muted);cursor:pointer;transition:all .15s}
+.tab-btn:hover{color:var(--ink)}
+.tab-btn.active{background:#fff;color:var(--primary);box-shadow:0 1px 4px rgba(15,23,42,.14);font-weight:700}
+.tab-count{background:var(--primary);color:#fff;border-radius:999px;font-size:11px;font-weight:700;min-width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;padding:0 6px}
+.tab-count.alert{background:#dc2626}
+/* participants */
+.user-row{padding:8px;border-radius:12px;border-bottom:0;transition:background .12s}
+.user-row:hover{background:#f8fafc}
+.uavatar{width:40px;height:40px;font-size:16px;flex-shrink:0;box-shadow:0 2px 8px rgba(37,99,235,.25)}
+.uinfo{min-width:0}
+.uname-line{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.uname-line b{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:150px}
+.ubadge{font-size:10.5px;font-weight:700;padding:1px 8px;border-radius:999px;background:#eff6ff;color:var(--primary)}
+.ubadge.me{background:#dcfce7;color:#166534}
+.ubadge.op{background:#fef3c7;color:#92400e}
+.ubadge.hand{background:#ffedd5;color:#9a3412}
+.usub{font-size:12px;margin-top:1px}
+.uactions{display:flex;gap:5px;flex-wrap:nowrap}
+.icon-btn{width:34px;height:34px;border-radius:50%;border:1px solid var(--line);background:#fff;color:var(--muted);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:all .13s;flex-shrink:0;padding:0}
+.icon-btn:hover{color:var(--primary);border-color:var(--primary);background:#eff6ff}
+.icon-btn.danger:hover{color:#dc2626;border-color:#dc2626;background:#fef2f2}
+/* chat */
+.chat-box{height:380px;border-radius:14px}
+.chat-box::-webkit-scrollbar{width:6px}
+.chat-box::-webkit-scrollbar-thumb{background:#cbd5e1;border-radius:3px}
+.bubble{border-radius:16px;padding:8px 12px;max-width:85%;box-shadow:0 1px 3px rgba(15,23,42,.08);border:1px solid var(--line)}
+.bubble:not(.mine):not(.sys){background:#fff;border-bottom-right-radius:5px}
+.bubble.mine{background:linear-gradient(135deg,var(--primary),var(--accent));border:0;color:#fff;border-bottom-left-radius:5px}
+.bubble.mine .bubble-head b{color:#fff}
+.bubble.mine .muted{color:rgba(255,255,255,.8)!important}
+.bubble.mine.priv{background:linear-gradient(135deg,#d97706,#f59e0b)}
+.bavatar{width:26px;height:26px;border-radius:50%;background:linear-gradient(135deg,var(--primary),var(--accent));color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;flex-shrink:0}
+.bubble.mine .bavatar{background:rgba(255,255,255,.25)}
+.bubble-head{align-items:center}
+.chat-send{display:flex;gap:8px;margin-top:10px;align-items:center}
+.chat-send input{border-radius:999px;padding:10px 16px;flex:1}
+.send-btn{width:44px;height:44px;border-radius:50%;border:0;background:var(--primary);color:#fff;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;transition:all .15s;padding:0}
+.send-btn:hover{background:var(--accent);transform:translateY(-1px)}
+.send-btn .ic{transform:scaleX(-1);pointer-events:none}
+/* board tools on the dark stage */
+.board-section .btn.secondary{background:rgba(255,255,255,.08);color:#e2e8f0;border-color:rgba(255,255,255,.25);gap:7px}
+.board-section .btn.secondary:hover{background:rgba(255,255,255,.18);color:#fff}
+.board-section label{color:#94a3b8}
+.board-section select{background:#1e293b;color:#e2e8f0;border-color:rgba(255,255,255,.2)}
+.board-section input[type="number"]{background:#1e293b;color:#e2e8f0;border-color:rgba(255,255,255,.2)}
+.board-section input[type="color"]{width:40px;height:40px;border-radius:50%;padding:2px;border:2px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);cursor:pointer}
+.board-section input[type="color"]::-webkit-color-swatch-wrapper{padding:2px}
+.board-section input[type="color"]::-webkit-color-swatch{border:0;border-radius:50%}
+.board-section input[type="range"],.board-section input[type="number"]{accent-color:var(--accent)}
+.board-wrap{border-radius:16px;box-shadow:0 10px 30px rgba(2,6,23,.35)}
+@media(max-width:640px){
+  .video-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+  .tbtn{width:48px;height:48px}
+  .chat-box{height:300px}
+  .stage-hint{display:none}
+}
+
+/* ===== Shabnam-FD everywhere + Baci-aligned portal theme ===== */
+body,button,input,select,textarea{font-family:"Shabnam-FD",Tahoma,sans-serif}
+body{background:#eef2f7}
+.main h1,.main h2{color:#172f4c}
+.card{border:1px solid #dbe4ef;border-radius:14px}
+.btn{border-radius:10px}
+input,select,textarea{border-radius:10px}
+.sidebar a{display:flex;align-items:center;gap:9px;border-radius:10px;min-height:44px}
+.sidebar a:hover{background:#eaf0f7}
+.nav-ic{width:18px;height:18px;flex:none}
+.topbar{border-bottom:1px solid #dbe4ef}
+/* ===== classroom fullscreen: only classroom elements, no portal chrome ===== */
+body.classroom-page{margin:0;height:100vh;height:100dvh;overflow:hidden;background:#0b1220}
+.classroom-shell{height:100%;display:flex;flex-direction:column}
+.classroom-main{flex:1;min-height:0;display:flex;gap:12px;padding:12px;box-sizing:border-box}
+body.classroom-page .live-card{display:flex;flex-direction:column;flex:1 1 auto;min-width:0;min-height:0;overflow-y:auto}
+body.classroom-page .side-card{width:340px;flex:none;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+body.classroom-page .side-card #tabParticipants:not([hidden]){flex:1;min-height:0;overflow-y:auto}
+body.classroom-page .side-card #tabChat:not([hidden]){display:flex;flex-direction:column;min-height:0;flex:1}
+body.classroom-page .chat-box{flex:1;min-height:80px;max-height:none}
+body.classroom-page .video-grid{flex:1 0 auto}
+.stage-title{font-weight:700;color:#e5edf7}
+.presence-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:rgba(47,111,178,.22);color:#bcd6f5;font-size:12px}
+.presence-pill svg{width:15px;height:15px}
+@media (max-width:900px){
+  .classroom-main{flex-direction:column}
+  body.classroom-page .side-card{width:auto;height:38%}
+}
+
+/* ===== unified dark classroom theme: participants/chat/board match the stage ===== */
+body.classroom-page .side-card{background:linear-gradient(180deg,#101a2e,#0c1424);border:1px solid rgba(148,163,184,.16);color:#e2e8f0}
+body.classroom-page .side-card .muted{color:#94a3b8}
+body.classroom-page .tabs{background:rgba(148,163,184,.14)}
+body.classroom-page .tab-btn{color:#94a3b8}
+body.classroom-page .tab-btn:hover{color:#e2e8f0}
+body.classroom-page .tab-btn.active{background:#2f6fb2;color:#fff;box-shadow:0 2px 8px rgba(2,6,23,.4)}
+body.classroom-page .user-row:hover{background:rgba(148,163,184,.1)}
+body.classroom-page .uname-line b{color:#f1f5f9}
+body.classroom-page .icon-btn{background:rgba(255,255,255,.06);border-color:rgba(148,163,184,.3);color:#cbd5e1}
+body.classroom-page .icon-btn:hover{background:rgba(47,111,178,.25);color:#fff;border-color:#2f6fb2}
+body.classroom-page .icon-btn.danger:hover{background:rgba(220,38,38,.25);color:#fecaca;border-color:#dc2626}
+body.classroom-page .chat-box{background:#0a1220;border-color:rgba(148,163,184,.18)}
+body.classroom-page .chat-box::-webkit-scrollbar-thumb{background:#334155}
+body.classroom-page .bubble:not(.mine):not(.sys){background:#1e293b;border-color:rgba(148,163,184,.2);color:#e2e8f0}
+body.classroom-page .bubble .muted{color:#94a3b8}
+body.classroom-page .chat-send input{background:#0a1220;border-color:rgba(148,163,184,.3);color:#e2e8f0}
+body.classroom-page .chat-send input::placeholder{color:#64748b}
+body.classroom-page .board-section{border-top-color:rgba(148,163,184,.18)}
+body.classroom-page .board-section .muted{color:#94a3b8}
+.u-dur{font-size:11px;font-weight:700;color:#7dd3fc;background:rgba(56,189,248,.14);border:1px solid rgba(56,189,248,.35);padding:1px 8px;border-radius:999px;white-space:nowrap}
+/* ===== reports ===== */
+.report-session summary{cursor:pointer;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.report-body{margin-top:10px}
+.prog{height:10px;background:#e2e8f0;border-radius:999px;overflow:hidden;min-width:120px}
+.prog>span{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--primary));border-radius:999px}
+/* ===== responsive classroom: phone / tablet / desktop ===== */
+@media (min-width:1400px){body.classroom-page .side-card{width:380px}}
+@media (max-width:1100px) and (min-width:901px){body.classroom-page .side-card{width:300px}}
+@media (max-width:900px){
+  .classroom-main{flex-direction:column;padding:8px;gap:8px}
+  body.classroom-page .live-card{flex:1 1 auto}
+  body.classroom-page .side-card{width:auto;height:42dvh}
+}
+@media (max-width:640px){
+  body.classroom-page .side-card{height:46dvh}
+  .stage-head{gap:8px}
+  .stage-title{font-size:14px}
+  .session-timer{margin-inline-start:0}
+  .tbtn{width:48px;height:48px}
+  .tbtn.leave{width:auto}
+  .video-grid{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}
+  #chatInput{font-size:16px}
+  .board-wrap{max-height:55dvh}
+  .uname-line b{max-width:110px}
+}
+@media (max-height:540px) and (orientation:landscape){
+  .classroom-main{flex-direction:row}
+  body.classroom-page .side-card{width:290px;height:auto}
+}
+
+/* ===== v6: single drawer menu, lesson bar, modern board, tiles ===== */
+.menu-toggle{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer;flex-shrink:0}
+.menu-toggle:hover{background:var(--accent);color:#fff}
+.topbar nav{gap:10px;align-items:center}
+.topbar{backdrop-filter:blur(10px);background:rgba(255,255,255,.88);background:color-mix(in srgb, var(--card) 88%, transparent)}
+.sidebar{position:fixed;top:0;inset-inline-start:0;height:100dvh;width:266px;z-index:80;transform:translateX(112%);transition:transform .25s ease;border-radius:0;border-inline-end:1px solid var(--line);overflow-y:auto;padding:78px 14px 14px;box-shadow:none}
+.sidebar.open{transform:translateX(0);box-shadow:-20px 0 55px rgba(2,6,23,.4)}
+.sidebar a{display:flex;align-items:center;gap:10px;padding:11px 12px;border-radius:12px;color:var(--ink);text-decoration:none;font-weight:600}
+.sidebar a svg{flex-shrink:0}
+.sidebar a:hover{background:rgba(37,99,235,.10)}
+.sidebar a.active{background:rgba(37,99,235,.17)}
+.main{flex:1;min-width:0}
+footer{text-align:center}
+.card{transition:box-shadow .2s ease}
+.card:hover{box-shadow:0 12px 32px rgba(2,6,23,.10)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.badge{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700}
+.badge.on{background:#dcfce7;color:#166534}
+.badge.off{background:#f1f5f9;color:#64748b}
+.badge.wait{background:#fef9c3;color:#854d0e}
+.lesson-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:rgba(37,99,235,.14);border:1px solid rgba(96,165,250,.35);border-radius:14px;padding:9px 14px;margin-bottom:12px}
+.lesson-chip{background:rgba(2,6,23,.35);border-radius:999px;padding:4px 12px;font-size:13px;font-weight:700;color:#dbeafe}
+.live-badge{background:#16a34a;color:#fff;border-radius:999px;padding:4px 12px;font-size:12.5px;font-weight:700}
+.assign-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 0;border-bottom:1px dashed var(--line)}
+.assign-row select{min-width:180px}
+/* tiles: compact username caption under the image, full name while speaking */
+.tile{display:flex;flex-direction:column}
+.tile video{flex:1 1 auto;min-height:0}
+.tile.tile-screen video{flex:0 1 auto}
+.live-card .tile .tile-label{position:static;bottom:auto;inset-inline-start:auto;max-width:none;border-radius:0;border:0;border-top:1px solid rgba(255,255,255,.08);background:rgba(2,6,23,.88);text-align:center;padding:4px 10px;font-size:11.5px;font-weight:600;color:#cbd5e1}
+.tile.audio-only{justify-content:flex-end}
+.tile-speaker{display:none;position:absolute;top:8px;inset-inline-start:8px;z-index:3;background:#16a34a;color:#fff;font-size:11.5px;font-weight:700;padding:3px 10px;border-radius:999px;box-shadow:0 4px 14px rgba(22,163,74,.5);max-width:92%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tile.speaking .tile-speaker{display:block}
+/* modern interactive board */
+.board-wrap{background:#0f172a;border:1px solid #1e293b;border-radius:18px;box-shadow:0 14px 36px rgba(2,6,23,.35);min-height:min(68vh,640px)}
+.board-inner{position:absolute;inset:0;transform-origin:0 0;will-change:transform;background:#fbfbf7;background-image:radial-gradient(rgba(15,23,42,.09) 1px, transparent 1.3px);background-size:24px 24px}
+.board-inner .board-bg{z-index:1}
+#boardCanvas{z-index:2}
+.board-toolbar{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);z-index:5;display:flex;gap:6px;align-items:center;background:rgba(2,6,23,.84);backdrop-filter:blur(10px);border:1px solid rgba(148,163,184,.3);border-radius:999px;padding:7px 10px;box-shadow:0 10px 28px rgba(2,6,23,.5);max-width:96%;overflow-x:auto;scrollbar-width:none}
+.board-toolbar::-webkit-scrollbar{display:none}
+.wbtn{width:40px;height:40px;min-width:40px;border-radius:50%;display:grid;place-items:center;background:transparent;color:#e2e8f0;border:1px solid transparent;cursor:pointer;transition:background .15s}
+.wbtn:hover{background:rgba(255,255,255,.14)}
+.wbtn.active{background:var(--accent);color:#fff}
+.wbtn.danger:hover{background:#dc2626}
+.wsep{width:1px;height:22px;background:rgba(148,163,184,.4);flex-shrink:0}
+.board-toolbar input[type=color]{width:36px;height:36px;min-width:36px;padding:2px;border-radius:50%;border:1px solid rgba(148,163,184,.5);background:transparent;cursor:pointer}
+.board-toolbar input[type=color]::-webkit-color-swatch-wrapper{padding:2px}
+.board-toolbar input[type=color]::-webkit-color-swatch{border-radius:50%;border:0}
+.board-toolbar input[type=range]{width:92px;accent-color:var(--accent);cursor:pointer}
+.zoom-label{min-width:46px;text-align:center;color:#e2e8f0;font-size:12.5px;font-weight:700;direction:rtl}
+.wb-laser{position:absolute;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:radial-gradient(circle,#fff 0,#ef4444 38%,transparent 72%);box-shadow:0 0 14px 5px rgba(239,68,68,.75);pointer-events:none;z-index:4}
+.board-book-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}
+.board-section h2{margin-top:0}
+/* leave dialog + ended overlay + waiting room */
+.modal-backdrop{position:fixed;inset:0;background:rgba(2,6,23,.62);display:grid;place-items:center;z-index:190;padding:16px;backdrop-filter:blur(3px)}
+.modal-backdrop[hidden]{display:none}
+.modal-card{background:var(--card);color:var(--ink);border-radius:18px;padding:24px;max-width:540px;width:100%;box-shadow:0 24px 60px rgba(2,6,23,.5)}
+.modal-card h3{margin-top:0}
+.modal-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
+.class-ended{position:fixed;inset:0;background:rgba(2,6,23,.74);display:grid;place-items:center;z-index:200;backdrop-filter:blur(4px);padding:16px}
+.class-ended-card{background:var(--card);color:var(--ink);border-radius:18px;padding:28px;max-width:440px;text-align:center;box-shadow:0 24px 60px rgba(2,6,23,.5)}
+.waiting-page{display:grid;place-items:center;min-height:100dvh;background:linear-gradient(160deg,#0b1220,#14305a);color:#e2e8f0;padding:20px;margin:0}
+.waiting-card{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.16);border-radius:22px;padding:34px 30px;max-width:480px;width:100%;text-align:center;backdrop-filter:blur(10px);box-shadow:0 24px 60px rgba(2,6,23,.5)}
+.waiting-card .muted{color:#a5b8d3}
+.waiting-card .lesson-chip{display:inline-block;margin:6px 0}
+@media (max-width:640px){
+  .board-wrap{min-height:52vh}
+  .board-toolbar{bottom:8px;padding:6px 8px}
+  .wbtn{width:38px;height:38px;min-width:38px}
+  .board-toolbar input[type=range]{width:64px}
+  .sidebar{width:248px}
+  .tbtn{width:48px;height:48px}
+}
+/* v7: dark board matching the classroom theme + period picker */
+.board-inner{background:linear-gradient(160deg,#111c30,#0b1220);background-image:radial-gradient(rgba(255,255,255,.07) 1px,transparent 1.3px);background-size:24px 24px}
+.wbtn svg{flex-shrink:0;pointer-events:none}
+.lesson-bar select{background:rgba(2,6,23,.45);color:#e2e8f0;border:1px solid rgba(148,163,184,.45);border-radius:999px;padding:5px 12px;font-family:inherit;font-size:13px;max-width:100%}
+.period-pick{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:#dbeafe}
+
+/* v8: landing, period picker screen, mobile polish, login button */
+.login-wrap .btn{display:flex;align-items:center;justify-content:center;text-align:center}
+.landing-hero{position:relative;overflow:hidden;border-radius:24px;padding:52px 34px;text-align:center;color:#f1f5f9;background:linear-gradient(150deg,#0b1220 0%,#14305a 55%,#1d4ed8 135%);box-shadow:0 24px 60px rgba(2,6,23,.35)}
+.landing-hero h1{font-size:34px;margin:14px 0 10px;color:#fff;line-height:1.5}
+.landing-hero p{color:#b7c8e4;max-width:640px;margin:0 auto 22px;line-height:2}
+.hero-chip{display:inline-flex;align-items:center;gap:8px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.18);border-radius:999px;padding:5px 14px;font-size:13px;font-weight:700;color:#dbeafe}
+.hero-actions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.hero-actions .btn{padding:12px 26px;border-radius:14px;font-size:16px}
+.btn-ghost{background:rgba(255,255,255,.08);color:#e2e8f0;border:1px solid rgba(255,255,255,.22)}
+.btn-ghost:hover{background:rgba(255,255,255,.16)}
+.feature-card{display:flex;flex-direction:column;gap:10px;padding:22px}
+.feature-ic{width:52px;height:52px;border-radius:16px;display:grid;place-items:center;background:linear-gradient(135deg,var(--primary),var(--accent));color:#fff;box-shadow:0 10px 24px rgba(37,99,235,.35)}
+.feature-card h3{margin:4px 0 0;font-size:17px}
+.feature-card p{margin:0;color:var(--muted);line-height:1.9;font-size:14px}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:22px}
+.step-box{display:flex;gap:12px;align-items:flex-start;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px}
+.step-num{width:34px;height:34px;min-width:34px;border-radius:50%;background:var(--accent);color:#fff;display:grid;place-items:center;font-weight:800}
+.step-box b{display:block;margin-bottom:4px}
+.step-box p{margin:0;color:var(--muted);font-size:13.5px;line-height:1.9}
+.period-list{display:flex;flex-direction:column;gap:10px;margin:18px 0;text-align:right}
+.period-card{display:flex;align-items:center;gap:12px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);border-radius:14px;padding:12px 16px;cursor:pointer;transition:background .15s,border-color .15s}
+.period-card:hover{background:rgba(255,255,255,.1)}
+.period-card.selected{border-color:#60a5fa;background:rgba(37,99,235,.25);box-shadow:0 0 0 2px rgba(96,165,250,.5)}
+.period-card input{width:18px;height:18px;accent-color:#60a5fa;flex-shrink:0}
+.pc-main{flex:1;font-weight:700}
+.pc-side{display:flex;align-items:center;gap:8px;color:#a5b8d3;font-size:13px}
+.waiting-card.wide{max-width:560px;text-align:right}
+.waiting-card.wide h1{text-align:center}
+@media(max-width:760px){
+  .topbar{gap:8px;padding:8px 10px}
+  .topbar .logo>span:last-child{max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  h1{font-size:21px}
+  .card{padding:14px}
+  .main table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;white-space:nowrap}
+  .landing-hero{padding:36px 20px}
+  .landing-hero h1{font-size:25px}
+  .steps{grid-template-columns:1fr}
+  .modal-actions .btn{flex:1 1 100%;justify-content:center}
+}
+@media(max-width:640px){
+  .video-grid{grid-template-columns:repeat(2,1fr);gap:8px}
+  .live-card .tile .tile-label{font-size:10px;padding:3px 6px}
+  .tile-speaker{font-size:10px;padding:2px 8px}
+  .lesson-bar{gap:8px;padding:8px 10px}
+  .lesson-chip{font-size:12px}
+  .controls{gap:8px}
+  .period-card{flex-wrap:wrap}
+  .pc-side{width:100%;justify-content:flex-start}
+}
+@media(max-width:380px){.video-grid{grid-template-columns:1fr}}
+
+/* v9: desktop top nav pills + mobile bottom app bar with sheet menu */
+.topbar{gap:14px}
+.topnav{display:flex;gap:4px;align-items:center;flex:1;justify-content:center;min-width:0;overflow-x:auto;scrollbar-width:none}
+.topnav::-webkit-scrollbar{display:none}
+.topnav a{padding:7px 12px;border-radius:999px;color:var(--ink);text-decoration:none;font-weight:600;font-size:13.5px;white-space:nowrap}
+.topnav a:hover{background:rgba(37,99,235,.1)}
+.topnav a.active{background:var(--accent);color:#fff}
+.sidebar{display:none}
+.bottomnav{display:none}
+@media(max-width:900px){
+  .topnav{display:none}
+  .sidebar{display:block;top:auto;bottom:0;inset-inline-start:0;inset-inline-end:0;width:auto;height:auto;max-height:72dvh;transform:translateY(112%);transition:transform .25s ease;border-radius:22px 22px 0 0;border-top:1px solid var(--line);padding:16px 14px calc(16px + env(safe-area-inset-bottom));box-shadow:none}
+  .sidebar.open{transform:translateY(0);box-shadow:0 -18px 55px rgba(2,6,23,.4)}
+  .bottomnav{display:flex;position:fixed;bottom:0;left:0;right:0;z-index:80;background:var(--card);border-top:1px solid var(--line);padding:6px 6px calc(6px + env(safe-area-inset-bottom));gap:2px;box-shadow:0 -6px 24px rgba(2,6,23,.12)}
+  .bottomnav a,.bottomnav-btn{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:6px 2px;border-radius:12px;color:var(--muted);text-decoration:none;font-size:11px;font-weight:700;background:none;border:0;font-family:inherit;cursor:pointer;min-width:0;min-height:48px}
+  .bottomnav a span,.bottomnav-btn span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .bottomnav a.active{color:var(--accent)}
+  body:not(.classroom-page){padding-bottom:68px}
+  .role-pill{max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+}
+/* quiz radios / inline small inputs must not inherit width:100% */
+input[type=radio],input[type=checkbox]{width:auto}
+.quiz-opt{display:block;margin:6px 0}
+
+/* ===== v10 design system: one visual language for portal + classroom ===== */
+:root{
+  --grad:linear-gradient(135deg,var(--primary),var(--accent));
+  --shadow-sm:0 1px 3px rgba(15,23,42,.07),0 1px 2px rgba(15,23,42,.05);
+  --shadow-md:0 10px 28px rgba(15,23,42,.12);
+  --shadow-lg:0 24px 55px rgba(15,23,42,.20);
+  --radius-lg:18px;
+  --ring:0 0 0 3px color-mix(in srgb,var(--accent) 28%,transparent);
+}
+::selection{background:color-mix(in srgb,var(--accent) 32%,transparent)}
+*{-webkit-tap-highlight-color:transparent}
+body{background:
+  radial-gradient(900px 420px at 85% -10%,color-mix(in srgb,var(--accent) 13%,transparent),transparent 60%),
+  radial-gradient(700px 380px at -10% 0%,color-mix(in srgb,var(--primary) 10%,transparent),transparent 55%),
+  var(--bg)}
+::-webkit-scrollbar{width:9px;height:9px}
+::-webkit-scrollbar-thumb{background:#c3cede;border-radius:99px;border:2px solid transparent;background-clip:padding-box}
+::-webkit-scrollbar-thumb:hover{background:#9fb2c9;border:2px solid transparent;background-clip:padding-box}
+body.classroom-page ::-webkit-scrollbar-thumb{background:#334155;border:2px solid transparent;background-clip:padding-box}
+
+/* portal chrome */
+.topbar{box-shadow:var(--shadow-sm)}
+.logo-badge{box-shadow:0 6px 16px color-mix(in srgb,var(--primary) 45%,transparent);border-radius:12px}
+.topnav a{transition:background .15s,color .15s}
+.topnav a.active{background:var(--grad);box-shadow:0 4px 12px color-mix(in srgb,var(--accent) 45%,transparent)}
+.sidebar a .nav-ic{width:30px;height:30px;padding:6px;border-radius:9px;background:color-mix(in srgb,var(--primary) 9%,transparent);color:var(--primary);transition:all .15s}
+.sidebar a:hover .nav-ic{background:color-mix(in srgb,var(--primary) 16%,transparent)}
+.sidebar a.active{background:color-mix(in srgb,var(--accent) 10%,transparent);color:var(--primary)}
+.sidebar a.active .nav-ic{background:var(--grad);color:#fff;box-shadow:0 4px 10px color-mix(in srgb,var(--accent) 45%,transparent)}
+.bottomnav a.active .nav-ic{color:var(--accent)}
+.role-pill{box-shadow:var(--shadow-sm)}
+
+/* cards, stats, tables */
+.card{border-radius:var(--radius-lg);box-shadow:var(--shadow-sm)}
+.main .card:hover{box-shadow:var(--shadow-md)}
+.stat{position:relative;border-radius:var(--radius-lg);box-shadow:var(--shadow-sm);padding-inline-end:64px}
+.stat b{font-size:30px;line-height:1.35;background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.stat-ic{position:absolute;top:16px;inset-inline-end:16px;width:44px;height:44px;border-radius:14px;display:grid;place-items:center;background:color-mix(in srgb,var(--primary) 10%,#fff);color:var(--primary)}
+.stat-ic .nav-ic{width:22px;height:22px}
+th{background:#f3f7fb;color:#475569;font-weight:700;border-bottom:2px solid #e2eaf3}
+td{border-bottom:1px solid #eef2f7}
+tbody tr{transition:background .12s}
+tbody tr:hover{background:#f8fbff}
+.badge{box-shadow:inset 0 0 0 1px rgba(15,23,42,.05)}
+
+/* controls */
+.btn{background:var(--grad);box-shadow:0 6px 16px color-mix(in srgb,var(--accent) 38%,transparent);transition:transform .13s,box-shadow .13s,opacity .13s;font-weight:600}
+.btn:hover{transform:translateY(-1px);box-shadow:0 9px 22px color-mix(in srgb,var(--accent) 45%,transparent);opacity:1}
+.btn:active{transform:scale(.98)}
+.btn.secondary{background:#fff;color:var(--primary);border:1.5px solid color-mix(in srgb,var(--primary) 35%,#fff);box-shadow:var(--shadow-sm)}
+.btn.secondary:hover{background:color-mix(in srgb,var(--primary) 7%,#fff)}
+.btn.danger{background:linear-gradient(135deg,#dc2626,#b91c1c);box-shadow:0 6px 16px rgba(220,38,38,.35)}
+input,select,textarea{transition:border-color .15s,box-shadow .15s}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent);box-shadow:var(--ring)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+.alert{border-inline-start-width:4px;font-weight:600}
+.class-card{transition:transform .15s,box-shadow .15s}
+.class-card:hover{transform:translateY(-2px)}
+
+/* landing + login */
+.landing-hero::before,.landing-hero::after{content:"";position:absolute;border-radius:50%;filter:blur(2px);pointer-events:none}
+.landing-hero::before{width:340px;height:340px;top:-150px;inset-inline-start:-110px;background:radial-gradient(circle,color-mix(in srgb,var(--accent) 55%,transparent),transparent 68%)}
+.landing-hero::after{width:260px;height:260px;bottom:-130px;inset-inline-end:-80px;background:radial-gradient(circle,rgba(255,255,255,.20),transparent 68%)}
+.landing-hero>*{position:relative;z-index:1}
+.hero-actions .btn:first-child{background:var(--grad);box-shadow:0 10px 26px rgba(14,165,233,.5)}
+.feature-card{transition:transform .18s,box-shadow .18s}
+.feature-card:hover{transform:translateY(-4px);box-shadow:var(--shadow-md)}
+.step-box{box-shadow:var(--shadow-sm);transition:transform .15s}
+.step-box:hover{transform:translateY(-2px)}
+.login-wrap .card{border-radius:22px;box-shadow:var(--shadow-lg);padding:30px 26px}
+.login-wrap h1{text-align:center}
+
+/* classroom: deep-navy stage like a broadcast studio */
+body.classroom-page{background:
+  radial-gradient(1000px 520px at 80% -10%,rgba(37,99,235,.22),transparent 60%),
+  radial-gradient(800px 480px at -10% 110%,rgba(14,165,233,.14),transparent 60%),
+  #0a1120}
+.classroom-main{gap:14px;padding:14px}
+body.classroom-page .live-card{border-radius:22px;border:1px solid rgba(148,163,184,.18);box-shadow:0 20px 50px rgba(2,6,23,.45)}
+body.classroom-page .side-card{border-radius:22px;box-shadow:0 20px 50px rgba(2,6,23,.45)}
+.stage-title{font-size:17px;letter-spacing:.1px}
+.status-pill{backdrop-filter:blur(8px);box-shadow:inset 0 1px 0 rgba(255,255,255,.08)}
+.presence-pill{backdrop-filter:blur(8px);font-weight:700}
+.lesson-bar{backdrop-filter:blur(8px);border-radius:16px}
+.live-card .tile{border-radius:20px;box-shadow:0 10px 26px rgba(2,6,23,.35)}
+.live-card .tile.speaking{box-shadow:0 0 0 3px #22c55e,0 0 22px rgba(34,197,94,.35)}
+.tile-avatar::before{box-shadow:0 10px 28px rgba(2,6,23,.55),inset 0 1px 0 rgba(255,255,255,.25)}
+
+/* toolbar: glass circles with tiny labels underneath (studio style) */
+.toolbar{gap:14px;padding:4px 6px 22px}
+.tbtn{position:relative;width:54px;height:54px;backdrop-filter:blur(10px);box-shadow:0 8px 20px rgba(2,6,23,.4),inset 0 1px 0 rgba(255,255,255,.10)}
+.tbtn[data-label]::after{content:attr(data-label);position:absolute;left:50%;transform:translateX(-50%);bottom:-19px;font-size:10.5px;font-weight:700;color:#8fa3bd;white-space:nowrap;letter-spacing:.1px}
+.tbtn:hover:not(:disabled){transform:translateY(-2px)}
+.tbtn:active:not(:disabled){transform:scale(.96)}
+.tbtn.active{background:linear-gradient(135deg,#22c55e,#15803d);border-color:rgba(255,255,255,.25);box-shadow:0 8px 20px rgba(34,197,94,.4)}
+.tbtn.leave{width:auto;height:54px;padding:0 22px;box-shadow:0 8px 22px rgba(220,38,38,.45)}
+.tbtn.leave::after{display:none}
+.tbtn.leave:hover{transform:translateY(-2px)}
+@media(max-width:640px){.tbtn{width:50px;height:50px}.tbtn.leave{width:auto;height:50px}}
+
+/* board + side panel polish */
+.board-toolbar{box-shadow:0 14px 34px rgba(2,6,23,.55)}
+.wbtn.active{background:var(--grad);box-shadow:0 4px 12px rgba(14,165,233,.45)}
+.wbtn:active{transform:scale(.93)}
+body.classroom-page .tabs{border-radius:14px;padding:5px}
+body.classroom-page .tab-btn{border-radius:11px;font-weight:700}
+body.classroom-page .tab-btn.active{background:var(--grad)}
+.uavatar{box-shadow:0 3px 10px rgba(37,99,235,.35),inset 0 1px 0 rgba(255,255,255,.25)}
+body.classroom-page .user-row{border-radius:14px}
+body.classroom-page .chat-send input:focus{border-color:#60a5fa;box-shadow:0 0 0 3px rgba(96,165,250,.25)}
+.send-btn{background:var(--grad);box-shadow:0 6px 16px rgba(14,165,233,.4)}
+.modal-card,.class-ended-card{border-radius:22px;box-shadow:var(--shadow-lg)}
+.waiting-card{border-radius:26px;box-shadow:0 30px 70px rgba(2,6,23,.55)}
+
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}
+}
+
+/* ===== v11: board-centric classroom + mobile nav modal ===== */
+.tile video,.tile.tile-screen video{transform:none!important}
+.nav-burger{display:none}
+.nav-modal-backdrop{position:fixed;inset:0;z-index:120;background:rgba(2,6,23,.55);backdrop-filter:blur(6px);display:flex;align-items:flex-start;justify-content:center;padding:14px}
+.nav-modal-backdrop[hidden]{display:none}
+.nav-modal{background:var(--card);border-radius:22px;box-shadow:var(--shadow-lg);width:min(430px,100%);max-height:calc(100dvh - 28px);overflow-y:auto;padding:16px;animation:navModalIn .18s ease}
+@keyframes navModalIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.nav-modal-head{display:flex;align-items:center;justify-content:space-between;font-weight:800;font-size:17px;margin-bottom:4px}
+.nav-modal-close{width:40px;height:40px;flex:none;border-radius:12px;border:1px solid var(--line);background:#fff;font-size:20px;line-height:1;cursor:pointer;color:var(--ink)}
+.nav-modal-user{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 2px;border-bottom:1px solid var(--line);margin-bottom:8px}
+.nav-modal-user a{color:var(--bad);font-weight:700;text-decoration:none}
+.nav-modal-links{display:flex;flex-direction:column;gap:2px}
+.nav-modal-links a{display:flex;align-items:center;gap:11px;padding:10px 12px;border-radius:14px;color:var(--ink);text-decoration:none;font-weight:700;font-size:15px;min-height:52px}
+.nav-modal-links a:hover{background:#f1f6fc}
+.nav-modal-links a.active{background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--primary)}
+.nav-modal-links .nav-ic{width:34px;height:34px;padding:7px;border-radius:10px;background:color-mix(in srgb,var(--primary) 9%,transparent);color:var(--primary)}
+.nav-modal-links a.active .nav-ic{background:var(--grad);color:#fff}
+
+body.classroom-page .live-card{gap:10px}
+body.classroom-page .stage-head{margin-bottom:0}
+body.classroom-page .stage-head #liveControls{margin:0;margin-inline-start:auto;padding:0}
+body.classroom-page .stage-head #liveControls .tbtn{width:46px;height:46px}
+body.classroom-page .stage-head #liveControls .tbtn::after{display:none}
+body.classroom-page .stage-head #liveControls .tbtn.leave{width:auto;height:46px}
+body.classroom-page .video-grid{flex:none;display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start}
+body.classroom-page .video-grid .tile{width:clamp(120px,17vw,176px);flex:none;margin:0}
+body.classroom-page .video-grid .tile.tile-screen{flex:1 1 100%;width:auto;aspect-ratio:auto;max-height:44vh}
+body.classroom-page .board-section{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;margin-top:2px;border-top:0;padding-top:0}
+body.classroom-page .board-section>h2,body.classroom-page .board-section>p.muted{display:none}
+body.classroom-page .board-wrap{flex:1 1 auto;min-height:300px;max-height:none}
+
+@media(max-width:760px){
+  .nav-burger{display:grid;place-items:center;width:44px;height:44px;flex:none;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+  .topbar nav{display:none}
+  .sidebar{display:none!important}
+  .topbar .logo span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  body.classroom-page .video-grid{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}
+  body.classroom-page .video-grid .tile{width:128px}
+  body.classroom-page .video-grid .tile.tile-screen{flex:0 0 86%;width:auto}
+  body.classroom-page .board-wrap{min-height:260px}
+  body.classroom-page .stage-head #liveControls{flex-wrap:wrap}
+  body.classroom-page .stage-head #liveControls .tbtn{width:44px;height:44px}
+  body.classroom-page .stage-head #liveControls .tbtn.leave{width:auto;height:44px}
+}
+
+/* ============================================================
+   v12 — Modern skeuomorphism × iOS materials (design basis:
+   designer-skills ui-design: platform-conventions, responsive-
+   design, visual-hierarchy). Tactile layered surfaces, glossy
+   bevelled controls, frosted glass chrome, squircle corners,
+   44px touch targets. Mobile classroom matches the reference:
+   compact stage head, board first, participants+chat below.
+   ============================================================ */
+:root{
+  --sk-glass:rgba(255,255,255,.78);
+  --sk-line:rgba(35,85,150,.18);
+  --sk-shadow:0 1px 0 rgba(255,255,255,.9) inset,0 10px 26px rgba(23,58,101,.10),0 2px 6px rgba(23,58,101,.07);
+  --sk-press:0 1px 0 rgba(255,255,255,.6) inset,0 2px 5px rgba(23,58,101,.18);
+  --sk-inset:inset 0 2px 5px rgba(15,23,42,.12),inset 0 -1px 0 rgba(255,255,255,.85);
+}
+body{background:linear-gradient(180deg,#e7eef7 0%,#f3f6fb 42%,#edf1f8 100%) fixed;color:var(--ink)}
+/* frosted-glass top bar (iOS chrome) */
+.topbar{background:linear-gradient(180deg,rgba(255,255,255,.92),rgba(255,255,255,.72));backdrop-filter:blur(16px) saturate(1.5);-webkit-backdrop-filter:blur(16px) saturate(1.5);border-bottom:1px solid var(--sk-line);box-shadow:0 8px 24px rgba(23,58,101,.08),0 1px 0 rgba(255,255,255,.9) inset}
+.logo-badge{border-radius:12px;background:linear-gradient(180deg,#5b9bd5,#2563eb 55%,#1d4ed8);box-shadow:inset 0 1px 0 rgba(255,255,255,.65),inset 0 -3px 6px rgba(0,0,0,.22),0 6px 14px rgba(37,99,235,.35)}
+.role-pill{background:linear-gradient(180deg,#f8fafc,#e8eef7);border:1px solid var(--sk-line);box-shadow:var(--sk-inset)}
+.platform-clock{display:inline-flex;align-items:center;gap:6px;padding:4px 14px;border-radius:999px;font-size:12.5px;font-weight:700;color:var(--primary);background:linear-gradient(180deg,#ffffff,#e9eff8);border:1px solid var(--sk-line);box-shadow:var(--sk-inset);white-space:nowrap;font-variant-numeric:tabular-nums}
+.platform-clock:empty{display:none}
+/* tactile cards */
+.card,.stat,.sidebar,.waiting-card,.modal-card,.class-card{background:linear-gradient(180deg,#ffffff,#eef2f8);border:1px solid #d5dfef;border-radius:20px;box-shadow:var(--sk-shadow)}
+.sidebar{background:linear-gradient(180deg,#f4f8fd,#e8eef7)}
+.sidebar a{border-radius:12px;transition:transform .12s,box-shadow .12s,background .12s}
+.sidebar a:hover{background:linear-gradient(180deg,#ffffff,#eef3fa);box-shadow:0 1px 0 #fff inset,0 3px 8px rgba(23,58,101,.10)}
+.sidebar a.active{background:linear-gradient(180deg,#4a90e2,#2563eb 60%,#1d4ed8);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.55),inset 0 -2px 4px rgba(0,0,0,.20),0 5px 12px rgba(37,99,235,.35)}
+/* glossy bevelled buttons — pressable, physical */
+.btn{background:linear-gradient(180deg,#5b9bd5,#2563eb 55%,#1d4ed8);border:1px solid rgba(30,64,175,.55);border-radius:12px;box-shadow:inset 0 1px 0 rgba(255,255,255,.55),inset 0 -2px 4px rgba(0,0,0,.18),0 6px 14px rgba(37,99,235,.32);transition:transform .1s,box-shadow .1s,filter .12s}
+.btn:hover{filter:brightness(1.06)}
+.btn:active:not(:disabled){transform:translateY(1px);box-shadow:inset 0 2px 6px rgba(0,0,0,.28),inset 0 -1px 0 rgba(255,255,255,.25),0 2px 6px rgba(37,99,235,.25)}
+.btn.secondary{background:linear-gradient(180deg,#ffffff,#e8eef7);color:var(--primary);border:1px solid rgba(35,85,150,.35);box-shadow:inset 0 1px 0 #fff,inset 0 -2px 4px rgba(23,58,101,.10),0 4px 10px rgba(23,58,101,.12)}
+.btn.secondary:active:not(:disabled){box-shadow:var(--sk-inset)}
+.btn.danger{background:linear-gradient(180deg,#f87171,#dc2626 55%,#b91c1c);border-color:rgba(153,27,27,.6);box-shadow:inset 0 1px 0 rgba(255,255,255,.5),inset 0 -2px 4px rgba(0,0,0,.22),0 6px 14px rgba(220,38,38,.30)}
+.btn:focus-visible,a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid rgba(47,111,178,.45);outline-offset:2px}
+/* sunken inputs */
+input,select,textarea{background:linear-gradient(180deg,#edf1f8,#ffffff);border:1px solid #c9d6ea;border-radius:12px;box-shadow:var(--sk-inset)}
+input:focus,select:focus,textarea:focus{border-color:#8db4e2;box-shadow:var(--sk-inset),0 0 0 3px rgba(47,111,178,.18)}
+.badge{background:linear-gradient(180deg,#ffffff,#e6eefb);border:1px solid rgba(35,85,150,.22);box-shadow:var(--sk-inset)}
+.badge.on{background:linear-gradient(180deg,#e9fbe9,#c9f2d4);border-color:rgba(22,163,74,.35)}
+.hero{background:linear-gradient(180deg,rgba(255,255,255,.22),rgba(255,255,255,0) 45%),linear-gradient(135deg,#2f6fb2,#173a65);border:1px solid rgba(255,255,255,.35);box-shadow:inset 0 1px 0 rgba(255,255,255,.5),inset 0 -3px 8px rgba(0,0,0,.22),0 14px 32px rgba(23,58,101,.35)}
+th{background:linear-gradient(180deg,#f6f9fd,#e9eff8);box-shadow:inset 0 -1px 0 #fff}
+/* iOS tab bar */
+@media(max-width:760px){
+  .bottomnav{background:linear-gradient(180deg,rgba(255,255,255,.92),rgba(248,251,255,.86));backdrop-filter:blur(18px) saturate(1.5);-webkit-backdrop-filter:blur(18px) saturate(1.5);border-top:1px solid var(--sk-line);box-shadow:0 -8px 24px rgba(23,58,101,.12),0 1px 0 rgba(255,255,255,.9) inset}
+  .bottomnav a,.bottomnav-btn{border-radius:16px;min-height:50px}
+  .bottomnav a:active,.bottomnav-btn:active{background:linear-gradient(180deg,#ffffff,#e8eef7);box-shadow:var(--sk-inset)}
+  .topbar{padding:8px 14px;gap:10px}
+  .platform-clock{display:none}
+  .topbar .platform-clock{display:none}
+}
+
+/* ---------- classroom: dark machined-glass materials ---------- */
+body.classroom-page{background:radial-gradient(1200px 720px at 50% -12%,#1b3050,#0b1220 62%)}
+body.classroom-page .live-card,body.classroom-page .side-card{background:linear-gradient(180deg,#132238,#0d1728);border:1px solid rgba(148,163,184,.22);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),inset 0 -2px 6px rgba(0,0,0,.35),0 14px 34px rgba(2,6,23,.45)}
+body.classroom-page .tbtn{width:48px;height:48px;border-radius:14px;border:1px solid rgba(148,163,184,.35);background:linear-gradient(180deg,#3b4c63,#22324a 55%,#182639);color:#dbe7f5;box-shadow:inset 0 1px 0 rgba(255,255,255,.28),inset 0 -3px 6px rgba(0,0,0,.35),0 5px 12px rgba(2,6,23,.45);transition:transform .1s,box-shadow .12s,filter .12s}
+body.classroom-page .tbtn:hover:not(:disabled){filter:brightness(1.18);transform:translateY(-1px)}
+body.classroom-page .tbtn:active:not(:disabled){transform:translateY(1px) scale(.97);box-shadow:inset 0 2px 6px rgba(0,0,0,.5),0 2px 6px rgba(2,6,23,.4)}
+body.classroom-page .tbtn.active{background:linear-gradient(180deg,#4ade80,#22c55e 55%,#15803d);border-color:rgba(187,247,208,.6);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.55),inset 0 -3px 6px rgba(0,0,0,.22),0 0 16px rgba(34,197,94,.45),0 6px 14px rgba(2,6,23,.4)}
+body.classroom-page .tbtn.is-off{background:linear-gradient(180deg,#f87171,#dc2626 55%,#991b1b);border-color:rgba(254,202,202,.5);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.45),inset 0 -3px 6px rgba(0,0,0,.25),0 0 14px rgba(220,38,38,.35)}
+body.classroom-page .tbtn.leave{background:linear-gradient(180deg,#f87171,#dc2626 55%,#b91c1c);border-color:rgba(254,202,202,.5);border-radius:14px;box-shadow:inset 0 1px 0 rgba(255,255,255,.45),inset 0 -3px 6px rgba(0,0,0,.22),0 6px 14px rgba(220,38,38,.35)}
+body.classroom-page .board-toolbar{background:linear-gradient(180deg,rgba(38,56,82,.92),rgba(13,23,40,.92));border:1px solid rgba(148,163,184,.38);border-radius:20px;box-shadow:inset 0 1px 0 rgba(255,255,255,.22),inset 0 -2px 5px rgba(0,0,0,.35),0 12px 28px rgba(2,6,23,.55);padding:8px 12px}
+body.classroom-page .wbtn{width:44px;height:44px;min-width:44px;border-radius:13px;border:1px solid rgba(148,163,184,.30);background:linear-gradient(180deg,#33475f,#1c2c42 60%,#152238);box-shadow:inset 0 1px 0 rgba(255,255,255,.24),inset 0 -2px 4px rgba(0,0,0,.32),0 4px 9px rgba(2,6,23,.4);color:#dbe7f5;font-size:18px;font-weight:700}
+body.classroom-page .wbtn:hover{background:linear-gradient(180deg,#41597a,#243850 60%,#1a2c44);color:#fff}
+body.classroom-page .wbtn:active{transform:translateY(1px);box-shadow:inset 0 2px 6px rgba(0,0,0,.45)}
+body.classroom-page .wbtn.active{background:linear-gradient(180deg,#4ade80,#22c55e 55%,#15803d);border-color:rgba(187,247,208,.6);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.5),inset 0 -3px 6px rgba(0,0,0,.22),0 0 14px rgba(34,197,94,.5)}
+body.classroom-page .wbtn.danger:hover{background:linear-gradient(180deg,#f87171,#dc2626 60%,#b91c1c);color:#fff}
+body.classroom-page .zoom-label{font-variant-numeric:tabular-nums;min-width:44px;text-align:center}
+.wb-page-group{display:inline-flex;align-items:center;gap:6px}
+body.classroom-page .tile{border:1px solid rgba(148,163,184,.28);box-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 8px 20px rgba(2,6,23,.4)}
+body.classroom-page .board-section>h2,body.classroom-page .board-section>.muted{display:none}
+.board-empty{position:absolute;inset:0;background-color:#0d1728;background-image:radial-gradient(rgba(148,163,184,.30) 1.3px,transparent 1.4px);background-size:22px 22px}
+.stage-burger{display:none}
+body.classroom-page .stage-clock{color:#bcd7f5;background:linear-gradient(180deg,#22324a,#16263e);border-color:rgba(148,163,184,.3);box-shadow:inset 0 1px 0 rgba(255,255,255,.16),inset 0 -2px 4px rgba(0,0,0,.3)}
+
+/* ---------- mobile classroom: exactly the reference layout ----------
+   compact stage head (burger + timer + green icon controls), board
+   first and tall, participants & chat side-by-side underneath. */
+@media(max-width:820px){
+  body.classroom-page .classroom-main{flex-direction:column;padding:8px;gap:8px}
+  body.classroom-page .live-card{flex:1 1 auto}
+  body.classroom-page .stage-head{gap:8px;margin-bottom:8px;flex-wrap:nowrap}
+  body.classroom-page .stage-burger{display:grid}
+  body.classroom-page .stage-title{font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  body.classroom-page .session-timer{font-size:12px}
+  body.classroom-page .stage-clock{display:none}
+  body.classroom-page .tbtn{width:46px;height:46px;border-radius:13px;flex:none}
+  body.classroom-page .tbtn.leave{width:auto;padding:0 14px}
+  body.classroom-page #liveControls{display:flex;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-inline-start:auto}
+  body.classroom-page #liveControls::-webkit-scrollbar{display:none}
+  body.classroom-page .status-pill,body.classroom-page .presence-pill{display:none}
+  body.classroom-page .video-grid{display:none}
+  body.classroom-page .video-grid:has(.tile-screen){display:block;flex:none}
+  body.classroom-page .video-grid .tile-screen{width:100%;max-height:34vh}
+  body.classroom-page .video-grid .tile-screen video{object-fit:contain}
+  body.classroom-page .stage-hint{display:none}
+  body.classroom-page .board-book-row{flex-wrap:wrap;margin:6px 0 8px}
+  body.classroom-page .board-book-row select,body.classroom-page .board-book-row input[type=file]{max-width:100%!important;flex:1 1 100%}
+  body.classroom-page .board-toolbar{top:8px;bottom:auto;left:8px;right:8px;transform:none;max-width:none;flex-wrap:wrap;justify-content:center;border-radius:18px}
+  body.classroom-page .board-wrap{min-height:220px}
+  /* participants + chat side-by-side (reference bottom panels) */
+  body.classroom-page .side-card{width:auto;height:clamp(176px,27vh,224px);flex:none;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto 1fr;gap:8px;padding:10px}
+  body.classroom-page .side-card .tabs{grid-column:1/-1;margin:0}
+  body.classroom-page .side-card #tabParticipants,body.classroom-page .side-card #tabChat{display:flex!important;flex-direction:column;min-height:0;overflow:hidden}
+  body.classroom-page .side-card #participants{overflow-y:auto;min-height:0}
+  body.classroom-page .side-card .chat-box{flex:1;min-height:0;max-height:none}
+  body.classroom-page .side-card .chat-send{margin-top:6px}
+  body.classroom-page .side-card .tab-btn{pointer-events:none}
+}
+@media(max-width:460px){
+  body.classroom-page .tbtn{width:44px;height:44px}
+  body.classroom-page .session-timer{display:none}
+  body.classroom-page .board-toolbar .wbtn{width:42px;height:42px;min-width:42px}
+}
+
+/* ============================================================
+   v13 — Classroom reskin: framing/typography ported from
+   bacirat-function (school-addon online-classroom room-view.php
+   + assets/classroom.css). Presentation only: same DOM ids,
+   same JS hooks, same engine underneath.
+   ============================================================ */
+@font-face{font-family:ClassroomVazir;src:url("fonts/Vazirmatn-FD-Regular.woff2") format("woff2");font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:ClassroomVazir;src:url("fonts/Vazirmatn-FD-Bold.woff2") format("woff2");font-weight:700;font-style:normal;font-display:swap}
+body.classroom-page{
+  --page:#0b1320;--surface:#131e2e;--panel:#172436;--well:#101b2b;--edge:#2a3a50;
+  --ink:#eff4fc;--muted:#a7b6cb;--accent:#b5ec63;--accent-well:#253a29;
+  --danger:#ffadb7;--focus:#c6f785;--board:#192639;
+  font-family:ClassroomVazir,Vazirmatn,Tahoma,Arial,sans-serif;line-height:1.65;
+  color:var(--ink);background:var(--page);height:auto;min-height:100dvh;overflow:visible;
+}
+body.classroom-page .classroom-shell{width:min(calc(100% - 1.2rem),100rem);margin:.6rem auto 1.25rem}
+body.classroom-page .classroom-main{display:block;padding:0;min-height:0}
+body.classroom-page .live-card{background:transparent;border:0;box-shadow:none;padding:0;overflow:visible;display:block;min-height:0}
+body.classroom-page .side-card{background:transparent;border:0;box-shadow:none;padding:0}
+/* reference-style controls inside the room */
+body.classroom-page .btn{background:var(--accent);color:#101c14;border:1px solid transparent;border-radius:.6rem;font-weight:700;box-shadow:none;min-height:2.65rem}
+body.classroom-page .btn:hover{filter:brightness(1.09);color:#101c14}
+body.classroom-page .btn:active:not(:disabled){transform:none;box-shadow:none}
+body.classroom-page .btn.secondary{background:var(--well);color:var(--ink);border-color:var(--edge)}
+body.classroom-page .btn.danger{background:#2a2030;color:var(--danger);border-color:#593644}
+body.classroom-page input,body.classroom-page select,body.classroom-page textarea{background:var(--well);border:1px solid var(--edge);border-radius:.6rem;color:var(--ink);box-shadow:none}
+body.classroom-page :focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+body.classroom-page .muted{color:var(--muted)}
+/* ---- room top bar ---- */
+body.classroom-page .stage-head{position:sticky;top:.6rem;z-index:30;display:flex;align-items:center;gap:.65rem;min-height:3.8rem;padding:.54rem .8rem;margin:0 0 .55rem;background:var(--surface);border:1px solid var(--edge);border-radius:.8rem;box-shadow:0 3px 14px #070c156b;flex-wrap:nowrap}
+body.classroom-page .stage-title{font-size:clamp(1rem,2.5vw,1.35rem);font-weight:700;line-height:1.35;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.classroom-page #liveControls{display:flex;align-items:center;gap:.45rem;margin:0;overflow:visible}
+body.classroom-page .tbtn{width:auto;height:auto;min-width:2.65rem;min-height:2.65rem;padding:.35rem .55rem;border-radius:.56rem;border:1px solid var(--edge);background:var(--well);color:var(--muted);box-shadow:none;font-size:.82rem;gap:.38rem}
+body.classroom-page .tbtn::after{display:none}
+body.classroom-page .tbtn svg{width:1.17rem;height:1.17rem;stroke-width:1.7;pointer-events:none}
+body.classroom-page .tbtn:hover:not(:disabled){color:var(--ink);border-color:#52667f;background:var(--well);transform:none;filter:none}
+body.classroom-page .tbtn:active:not(:disabled){transform:none;box-shadow:none}
+body.classroom-page .tbtn.active{color:var(--accent);background:var(--accent-well);border-color:#48613b;box-shadow:none}
+body.classroom-page .tbtn.is-off{color:var(--danger);background:#2a2030;border-color:#593644}
+body.classroom-page .tbtn.rec-on{color:#ff8b99;background:#2a2030;border-color:#593644}
+body.classroom-page .tbtn.leave{width:auto;height:auto;padding:.35rem .55rem;border-radius:.56rem;background:#2a2030;border:1px solid #593644;color:var(--danger);font-size:.82rem;font-weight:400;box-shadow:none}
+body.classroom-page .tbtn.leave:hover{background:#2a2030;color:var(--danger)}
+body.classroom-page .room-indicators{display:flex;align-items:center;gap:.45rem;margin-inline-start:auto;flex:none}
+body.classroom-page .room-signal{display:grid;justify-items:center;gap:.03rem}
+body.classroom-page .status-pill{display:inline-flex;align-items:center;background:none;border:0;box-shadow:none;padding:0}
+body.classroom-page .status-pill .status-dot{display:inline-grid;place-items:center;flex:0 0 1.5rem;min-height:1.65rem;width:auto;height:auto;background:none}
+body.classroom-page .status-pill .status-dot::before{content:'';width:.53rem;height:.53rem;border-radius:50%;background:#e7ba64;box-shadow:0 0 0 4px #e7ba642b}
+body.classroom-page .status-pill.live .status-dot::before{background:var(--accent);box-shadow:0 0 0 4px #b5ec6329}
+body.classroom-page .room-signal #liveStatus{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+body.classroom-page .session-timer{white-space:nowrap;color:var(--muted);font-size:.67rem;line-height:1.35;font-variant-numeric:tabular-nums}
+body.classroom-page .presence-pill,body.classroom-page .stage-clock{display:none}
+body.classroom-page .stage-burger{display:inline-flex;align-items:center;justify-content:center;min-width:2.65rem;min-height:2.65rem;padding:.35rem .55rem;border-radius:.56rem;border:1px solid var(--edge);background:var(--well);color:var(--muted)}
+body.classroom-page .stage-burger:hover{color:var(--ink);border-color:#52667f}
+body.classroom-page .stage-burger svg{width:1.17rem;height:1.17rem}
+/* lesson bar (manager period picker) */
+body.classroom-page .lesson-bar{background:var(--well);border:1px solid var(--edge);border-radius:.6rem;padding:.4rem .6rem;margin:0 0 .55rem;color:var(--muted);font-size:.85rem}
+body.classroom-page .lesson-chip{color:var(--accent)}
+body.classroom-page .period-pick select{min-height:2.4rem}
+/* ---- camera strip + screen share ---- */
+body.classroom-page .video-grid{display:flex;flex-wrap:wrap;gap:.4rem;padding:.34rem;margin:0 0 .42rem;overflow-x:auto;border:1px solid var(--edge);border-radius:.6rem;background:var(--surface)}
+body.classroom-page .video-grid:empty{display:none}
+body.classroom-page .video-grid .tile{flex:none;width:clamp(4.5rem,20vw,6.5rem);aspect-ratio:auto;background:var(--well);border:0;border-radius:.4rem;box-shadow:none;display:flex;flex-direction:column;overflow:hidden}
+body.classroom-page .video-grid .tile video{width:100%;aspect-ratio:1;object-fit:contain;background:#080d16;pointer-events:none;display:block}
+body.classroom-page .video-grid .tile-label{position:static;background:none;border:0;border-radius:0;backdrop-filter:none;box-shadow:none;padding:.12rem .35rem;color:var(--muted);font-size:.76rem;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+body.classroom-page .video-grid .tile-speaker{display:none}
+body.classroom-page .video-grid .tile.speaking{box-shadow:0 0 0 2px var(--accent)}
+body.classroom-page .video-grid .tile.audio-only .tile-label{display:none}
+body.classroom-page .video-grid .tile.audio-only video{display:none}
+body.classroom-page .video-grid .tile.audio-only .tile-speaker{display:block;order:-1;color:var(--ink);font-size:.85rem;font-weight:700;text-align:center;padding:.6rem .3rem .2rem;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+body.classroom-page .video-grid .tile.audio-only{aspect-ratio:1;justify-content:center}
+body.classroom-page .video-grid .tile-screen{flex:1 1 100%;width:auto;background:var(--surface)}
+body.classroom-page .video-grid .tile-screen video{aspect-ratio:auto;width:100%;max-height:46vh;object-fit:contain;background:#090f17}
+body.classroom-page .video-grid .tile-screen .tile-label{order:-1;color:var(--accent);font-size:.88rem;font-weight:700;padding:.35rem .7rem}
+body.classroom-page .caption-bar{background:#192739;border:1px solid #586c83;border-radius:.68rem;color:var(--ink);padding:.5rem .8rem;margin:0 0 .5rem;text-align:center}
+body.classroom-page .stage-hint{display:none}
+body.classroom-page .alert.err{background:#302617;color:#ffe0a4;border:1px solid #a4824d;border-radius:.65rem;margin:0 0 .5rem}
+/* ---- board card ---- */
+body.classroom-page .board-section{background:var(--surface);border:1px solid var(--edge);border-radius:.8rem;min-width:0;overflow:hidden}
+body.classroom-page .board-section>h2,body.classroom-page .board-section>.muted{display:none}
+body.classroom-page .board-toolbar{position:static;transform:none;left:auto;bottom:auto;top:auto;right:auto;max-width:none;overflow:visible;display:flex;align-items:center;gap:.35rem .75rem;flex-wrap:wrap;padding:.33rem .66rem;background:transparent;border:0;border-bottom:1px solid var(--edge);border-radius:0;box-shadow:none;backdrop-filter:none}
+body.classroom-page .board-primary{flex:1 0 auto;display:flex;align-items:center;gap:.55rem;justify-content:space-between;min-width:0}
+body.classroom-page .board-heading{display:flex;align-items:center;gap:.42rem;color:var(--accent);min-width:0}
+body.classroom-page .board-heading h2{color:var(--ink);font-size:.92rem;margin:0}
+body.classroom-page .board-heading svg{width:1.17rem;height:1.17rem;flex:0 0 auto}
+body.classroom-page .ink-tools,body.classroom-page .view-tools,body.classroom-page .wb-page-group{display:flex;align-items:center;gap:.25rem;min-width:0}
+body.classroom-page .ink-tools{flex-wrap:wrap}
+body.classroom-page .view-tools{margin-inline-start:auto}
+body.classroom-page .page-tools{border-inline-start:1px solid var(--edge);padding-inline-start:.55rem}
+body.classroom-page .wbtn{width:auto;height:auto;min-width:2.45rem;min-height:2.4rem;padding:.28rem .43rem;border-radius:.56rem;border:1px solid var(--edge);background:var(--well);color:var(--muted);box-shadow:none;font-size:.82rem;font-weight:400}
+body.classroom-page .wbtn svg{width:1.12rem;height:1.12rem}
+body.classroom-page .wbtn:hover{background:var(--well);color:var(--ink);border-color:#52667f}
+body.classroom-page .wbtn:active{transform:none;box-shadow:none}
+body.classroom-page .wbtn.active{color:var(--accent);background:var(--accent-well);border-color:#48613b;box-shadow:none}
+body.classroom-page .wbtn.danger:hover{background:#2a2030;color:var(--danger);border-color:#593644}
+body.classroom-page #brushColor{display:block;width:2rem;height:1.9rem;min-width:2rem;padding:.12rem;border:1px solid var(--edge);border-radius:.42rem;background:var(--well)}
+body.classroom-page #brushSize{width:4.15rem;margin:0 .2rem;accent-color:var(--accent)}
+body.classroom-page .zoom-label{min-width:3.25rem;text-align:center;color:var(--ink);font-size:.85rem;font-variant-numeric:tabular-nums}
+body.classroom-page .wb-page-group .zoom-label{min-width:2.05rem}
+body.classroom-page .board-files{background:var(--panel);display:flex;flex-wrap:wrap;gap:.5rem 1rem;align-items:center;padding:.55rem .7rem;border-bottom:1px solid var(--edge);margin:0}
+body.classroom-page .board-files label{color:var(--muted);font-size:.83rem;display:flex;align-items:center;gap:.4rem;min-width:0;margin:0}
+body.classroom-page .board-files select,body.classroom-page .board-files input[type=file]{max-width:min(19rem,100%)!important;flex:none}
+body.classroom-page .board-files select{min-height:2.65rem}
+body.classroom-page .board-wrap{height:clamp(19rem,55svh,47rem);min-height:0;border:0;border-radius:0;box-shadow:none;background:var(--board) radial-gradient(circle,#7a93b344 .85px,transparent 1.1px) center/18px 18px}
+body.classroom-page .board-bg iframe,body.classroom-page .board-bg img,body.classroom-page .board-bg video{background:#fff}
+body.classroom-page .board-empty{background:transparent}
+body.classroom-page .board-footer{display:flex;align-items:center;justify-content:center;gap:.35rem;border-top:1px solid var(--edge);padding:.33rem .66rem}
+body.classroom-page .board-page{min-width:2.05rem;text-align:center;border:1px solid var(--edge);border-radius:.42rem;padding:.14rem .38rem;color:var(--muted);font-variant-numeric:tabular-nums}
+/* ---- side panels (people + chat) ---- */
+body.classroom-page .side-card{display:flex;gap:.6rem;margin-top:.6rem;width:auto;align-items:stretch}
+body.classroom-page .room-panel{display:flex!important;flex-direction:column;flex:1 1 0;min-width:0;background:var(--surface);border:1px solid var(--edge);border-radius:.75rem;overflow:hidden}
+body.classroom-page .room-panel-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.35rem;min-height:2.75rem;padding:.34rem .65rem;border-bottom:1px solid var(--edge)}
+body.classroom-page .room-panel-head h2{display:flex;gap:.42rem;align-items:center;color:var(--ink);font-size:.92rem;margin:0}
+body.classroom-page .room-panel-head svg{color:var(--accent);width:1.05rem;height:1.05rem;flex:0 0 auto}
+body.classroom-page .count-chip{display:inline-flex;align-items:center;white-space:nowrap;border:1px solid var(--edge);border-radius:999px;color:var(--muted);font-weight:700;background:var(--well);padding:0 .38rem;font-size:.72rem}
+body.classroom-page #participants{max-height:15rem;overflow:auto;overscroll-behavior:contain;padding:.35rem .6rem}
+body.classroom-page .user-row{display:flex;align-items:center;gap:.45rem;padding:.44rem 0;border-bottom:1px solid var(--edge);min-width:0}
+body.classroom-page .user-row:last-child{border-bottom:0}
+body.classroom-page .user-row:has(.ubadge.me){margin:.18rem 0;padding:.4rem .48rem;background:var(--accent-well);border:1px solid #48613b;border-radius:.55rem}
+body.classroom-page .uavatar{display:inline-grid;place-items:center;flex:0 0 auto;width:1.85rem;height:1.85rem;color:#e1eaff;background:#2a405d;font-weight:700;font-size:.8rem;border-radius:.52rem}
+body.classroom-page .user-row:has(.ubadge.me) .uavatar{color:var(--accent);background:#354b31}
+body.classroom-page .uinfo{min-width:0;flex:1}
+body.classroom-page .uname-line{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap}
+body.classroom-page .uname-line b{color:var(--ink);overflow-wrap:anywhere}
+body.classroom-page .user-row:has(.ubadge.me) .uname-line b{color:var(--accent)}
+body.classroom-page .ubadge{display:inline-flex;align-items:center;padding:0 .38rem;border-radius:.35rem;font-size:.72rem;background:var(--well);border:1px solid var(--edge);color:var(--muted)}
+body.classroom-page .ubadge.me{color:var(--accent);background:#354b31;border-color:#48613b}
+body.classroom-page .ubadge.hand{color:var(--accent);border-color:#48613b}
+body.classroom-page .u-dur{font-variant-numeric:tabular-nums;font-size:.82rem;color:#d7ecc0;background:#24352d;padding:.03rem .38rem;border-radius:.32rem;white-space:nowrap}
+body.classroom-page .usub{font-size:.72rem;color:var(--muted)}
+body.classroom-page .uactions{display:flex;flex-wrap:wrap;gap:.25rem;margin-inline-start:auto;flex:none}
+body.classroom-page .icon-btn{display:inline-flex;align-items:center;justify-content:center;min-width:2rem;min-height:2rem;padding:.28rem;border-radius:.56rem;border:1px solid var(--edge);background:var(--well);color:var(--muted)}
+body.classroom-page .icon-btn svg{width:.98rem;height:.98rem}
+body.classroom-page .icon-btn:hover{color:var(--ink);border-color:#52667f}
+body.classroom-page .icon-btn.danger{color:var(--danger);border-color:#593644;background:#2a2030}
+body.classroom-page #chatDestWrap{color:var(--accent);font-size:.8rem;padding:.45rem .6rem 0}
+body.classroom-page .chat-box{max-height:15rem;overflow:auto;overscroll-behavior:contain;padding:.35rem .6rem;flex:none}
+body.classroom-page .bubble{padding:.44rem 0;border-bottom:1px solid var(--edge);background:none;border:0;border-radius:0;box-shadow:none;max-width:none}
+body.classroom-page .bubble:last-child{border-bottom:0}
+body.classroom-page .bubble-head{display:flex;align-items:center;gap:.4rem}
+body.classroom-page .bubble-head .bavatar{display:none}
+body.classroom-page .bubble-head b{color:var(--accent);font-size:.8rem}
+body.classroom-page .bubble-head .muted{color:var(--muted);font-size:.73rem;font-variant-numeric:tabular-nums}
+body.classroom-page .bubble-head .badge{background:var(--accent-well);border-color:#48613b;color:var(--accent);box-shadow:none}
+body.classroom-page .bubble-text{white-space:pre-wrap;font-size:.9rem;color:var(--ink);overflow-wrap:anywhere}
+body.classroom-page .bubble.mine{background:none}
+body.classroom-page .bubble.sys{text-align:center;color:var(--muted);font-size:.8rem;background:none;border:0}
+body.classroom-page .chat-send{display:flex;align-items:flex-end;gap:.4rem;margin-top:auto;padding:.45rem .6rem .6rem}
+body.classroom-page .chat-send input{flex:1 1 auto;min-width:0;min-height:2.65rem}
+body.classroom-page .chat-send .send-btn{background:var(--accent);color:#101c14;border:1px solid transparent;border-radius:.6rem;min-height:2.65rem;padding:.38rem .72rem;font-weight:700;display:inline-flex;align-items:center;gap:.4rem}
+body.classroom-page .chat-send .send-btn svg{width:.92rem;height:.92rem}
+body.classroom-page .chat-send .send-btn:hover{filter:brightness(1.09)}
+/* leave modal + nav modal: reference panels */
+body.classroom-page .modal-card{background:var(--panel);border:1px solid var(--edge);color:var(--ink);border-radius:.85rem;box-shadow:0 12px 40px #080e1873}
+body.classroom-page .nav-modal{background:var(--panel);border:1px solid var(--edge);color:var(--ink);border-radius:.85rem}
+body.classroom-page .nav-modal-links a{background:var(--well);border:1px solid var(--edge);border-radius:.6rem;color:var(--ink)}
+body.classroom-page .nav-modal-close{background:var(--well);border:1px solid var(--edge);color:var(--muted);border-radius:.56rem}
+/* ---- reference responsive: <=47rem and <=28rem ---- */
+@media(max-width:47rem){
+  body.classroom-page .classroom-shell{width:calc(100% - .66rem);margin:.33rem auto 1rem}
+  body.classroom-page .stage-head{gap:.4rem;padding:.43rem .48rem;min-height:3.1rem;top:.33rem}
+  body.classroom-page #liveControls{gap:.28rem}
+  body.classroom-page .stage-head .tbtn{min-width:2.25rem;min-height:2.25rem;padding:.35rem .39rem}
+  body.classroom-page .stage-head .tbtn svg{width:1.05rem;height:1.05rem}
+  body.classroom-page .status-pill .status-dot{flex-basis:1.05rem;min-height:1.4rem}
+  body.classroom-page .stage-burger{min-width:2.25rem;min-height:2.25rem;padding:.35rem .39rem}
+  body.classroom-page .board-toolbar{gap:.38rem .5rem;padding:.4rem .48rem}
+  body.classroom-page .board-toolbar .board-primary{flex-basis:100%}
+  body.classroom-page .ink-tools{flex:1 0 100%;gap:.3rem;padding-top:.34rem;border-top:1px solid var(--edge)}
+  body.classroom-page .page-tools{padding-inline-start:0;border:0}
+  body.classroom-page .board-toolbar .wbtn:not(.active){color:var(--ink)}
+  body.classroom-page #brushSize{margin:0}
+  body.classroom-page .board-wrap{height:clamp(17rem,48svh,35rem)}
+  body.classroom-page .video-grid .tile{width:clamp(3.8rem,22vw,5.5rem)}
+  body.classroom-page .side-card{gap:.3rem}
+  body.classroom-page .room-panel-head{padding-inline:.35rem}
+  body.classroom-page .room-panel-head h2{font-size:.82rem;gap:.28rem}
+  body.classroom-page .room-panel-head svg{width:.9rem;height:.9rem}
+  body.classroom-page #participants,body.classroom-page .chat-box{padding-inline:.35rem}
+  body.classroom-page .user-row:has(.ubadge.me){padding-inline:.32rem}
+  body.classroom-page .uavatar{width:1.4rem;height:1.4rem}
+  body.classroom-page .chat-send{gap:.24rem;padding-inline:.35rem}
+  body.classroom-page .chat-send .send-btn{padding-inline:.48rem}
+}
+@media(max-width:28rem){
+  body.classroom-page .stage-head{gap:.26rem;padding-inline:.36rem}
+  body.classroom-page .stage-title{font-size:.94rem}
+  body.classroom-page #liveControls{gap:.18rem}
+  body.classroom-page .stage-head .tbtn{min-width:2rem;min-height:2.25rem;padding:.35rem .31rem}
+  body.classroom-page .status-pill .status-dot{flex-basis:.92rem}
+  body.classroom-page .board-toolbar,body.classroom-page .board-footer{padding-inline:.4rem}
+  body.classroom-page .room-panel-head h2{font-size:.82rem}
+}
+@media(max-width:47rem),(pointer:coarse){
+  body.classroom-page .board-toolbar .wbtn{min-height:2.75rem;min-width:2.75rem}
+  body.classroom-page #brushColor{min-height:2.75rem;min-width:2.75rem}
+}
+
+/* ============================================================
+   v14 — classroom layout v2: 95% shell, desktop 3-column
+   (chat right / board centre / people left), board controls
+   split top ink tools + bottom zoom/page/present, present-file
+   popover panel, class-menu access switches, per-user toggles,
+   half-size stage buttons. Framing only (v13 tokens kept).
+   ============================================================ */
+body.classroom-page .classroom-shell{width:95%;max-width:none}
+body.classroom-page [hidden]{display:none!important}
+body.classroom-page .room-panel{display:flex!important}
+/* brand before class name */
+body.classroom-page .stage-title{display:flex;align-items:baseline;gap:.45em}
+body.classroom-page .stage-title .school-name{color:var(--muted);font-weight:700}
+body.classroom-page .stage-title .class-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* stage buttons ~50% smaller */
+body.classroom-page .tbtn{min-width:2rem;min-height:2rem;padding:.28rem .4rem;border-radius:.5rem}
+body.classroom-page .tbtn svg{width:1rem;height:1rem}
+body.classroom-page .tbtn.leave{padding:.28rem .55rem;font-size:.8rem}
+body.classroom-page .stage-burger{min-width:2rem;min-height:2rem;padding:.28rem .4rem}
+body.classroom-page .stage-burger svg{width:1rem;height:1rem}
+/* bottom board controls bar */
+body.classroom-page .board-controls{display:flex;align-items:center;gap:.35rem .75rem;flex-wrap:wrap}
+body.classroom-page .board-controls .view-tools{margin-inline-start:0}
+body.classroom-page .board-controls .board-page{margin:0 auto}
+body.classroom-page .present-file-btn{display:inline-flex;align-items:center;gap:.38rem;min-height:2.4rem;padding:.35rem .7rem;border-radius:.56rem;border:1px solid #48613b;background:var(--accent-well);color:var(--accent);font-weight:700;font-size:.82rem;cursor:pointer}
+body.classroom-page .present-file-btn svg{width:1.12rem;height:1.12rem}
+body.classroom-page .present-file-btn:hover{filter:brightness(1.15)}
+body.classroom-page .present-file-btn[aria-expanded=true]{background:var(--accent);color:#101c14;border-color:var(--accent)}
+body.classroom-page .present-preview{padding:.45rem .66rem;border-bottom:1px solid var(--edge);background:var(--well)}
+body.classroom-page .present-video{display:block;width:min(480px,100%);max-height:40vh;margin:0 auto;background:#000;border-radius:.5rem}
+/* class-menu access switches */
+body.classroom-page .acc-body{padding:.2rem .9rem .9rem}
+body.classroom-page .acc-row{display:flex;align-items:center;justify-content:space-between;gap:.6rem;padding:.5rem .1rem;border-bottom:1px solid var(--edge);font-size:.88rem}
+body.classroom-page .acc-state{color:var(--accent);font-weight:700;font-size:.8rem}
+body.classroom-page .acc-mine-title{margin:.7rem 0 .2rem;font-weight:700;font-size:.85rem;color:var(--muted)}
+body.classroom-page .acc-hint{color:var(--muted);font-size:.75rem;margin:.55rem 0 0;line-height:1.7}
+body.classroom-page .acc-switch{position:relative;flex:none;width:44px;height:24px;margin:0;appearance:none;-webkit-appearance:none;background:var(--well);border:1px solid var(--edge);border-radius:999px;cursor:pointer;transition:background .15s,border-color .15s}
+body.classroom-page .acc-switch::after{content:'';position:absolute;top:2px;inset-inline-start:2px;width:18px;height:18px;border-radius:50%;background:var(--muted);transition:transform .15s,background .15s}
+body.classroom-page .acc-switch:checked{background:var(--accent-well);border-color:#48613b}
+body.classroom-page .acc-switch:checked::after{transform:translateX(-20px);background:var(--accent)}
+body.classroom-page .acc-switch:disabled{opacity:.45;cursor:not-allowed}
+body.classroom-page .nav-modal-head{padding:.8rem .9rem .4rem;font-weight:700}
+/* per-user access toggles in the people panel */
+body.classroom-page .icon-btn.acc-toggle{opacity:.5}
+body.classroom-page .icon-btn.acc-toggle.on{opacity:1;color:var(--accent);background:var(--accent-well);border-color:#48613b}
+body.classroom-page .chat-send input:disabled{opacity:.5}
+/* ---- desktop / landscape: board centre, chat right, people left ---- */
+@media(min-width:60rem){
+  body.classroom-page .classroom-shell{height:calc(100dvh - 1.6rem);margin:.8rem auto}
+  body.classroom-page .classroom-main{display:grid;grid-template-columns:320px minmax(0,1fr) 320px;grid-template-rows:minmax(0,1fr);gap:.6rem;height:100%}
+  body.classroom-page .live-card{grid-column:2;grid-row:1;display:flex;flex-direction:column;min-height:0;min-width:0}
+  body.classroom-page .side-card{display:contents}
+  body.classroom-page #tabChat{grid-column:1;grid-row:1}
+  body.classroom-page #tabParticipants{grid-column:3;grid-row:1}
+  body.classroom-page .room-panel{min-height:0}
+  body.classroom-page #participants{flex:1;max-height:none;min-height:0}
+  body.classroom-page .chat-box{flex:1;max-height:none;min-height:0}
+  body.classroom-page .board-section{display:flex;flex-direction:column;flex:1;min-height:0}
+  body.classroom-page .board-toolbar,body.classroom-page .board-footer,body.classroom-page .board-files{flex:none}
+  body.classroom-page .board-wrap{flex:1;height:auto;min-height:260px}
+  body.classroom-page .stage-head{top:.8rem}
+}
+@media(max-width:47rem){
+  body.classroom-page .tbtn{min-width:1.7rem;min-height:1.7rem;padding:.22rem .32rem}
+  body.classroom-page .tbtn svg{width:.9rem;height:.9rem}
+  body.classroom-page .stage-burger{min-width:1.7rem;min-height:1.7rem}
+  body.classroom-page .present-file-btn{min-height:2.2rem}
+}
+
+/* ============================================================
+   v15 — compact stage buttons (box ~50% smaller, minimal
+   padding), mobile portrait side-by-side panels, portal burger
+   to the far side, connection antenna, on-board video layer +
+   control bar, PDF.js surface, laser trail canvas, board
+   fullscreen. Framing tokens from v13/v14 kept.
+   ============================================================ */
+/* 1) stage buttons: the whole box shrinks, not just the icon */
+body.classroom-page .stage-head{padding:.34rem .5rem;gap:.4rem}
+body.classroom-page .toolbar{gap:.22rem}
+body.classroom-page .tbtn{min-width:1.5rem;min-height:1.5rem;padding:.14rem .2rem;border-radius:.42rem}
+body.classroom-page .tbtn svg{width:.95rem;height:.95rem}
+body.classroom-page .tbtn.leave{padding:.14rem .38rem;font-size:.72rem}
+body.classroom-page .stage-burger{min-width:1.5rem;min-height:1.5rem;padding:.14rem .2rem}
+body.classroom-page .stage-burger svg{width:.95rem;height:.95rem}
+/* 7) portal burger to the opposite side of the header */
+.topbar .nav-burger{margin-inline-start:auto}
+/* 6) connection-quality antenna (4 bars, level in data-lvl) */
+body.classroom-page .antenna{display:inline-flex;align-items:flex-end;gap:1.5px;height:11px;margin-inline-start:.3rem;vertical-align:middle}
+body.classroom-page .antenna i{display:block;width:3px;border-radius:1px;background:var(--edge,#2a3a50)}
+body.classroom-page .antenna i:nth-child(1){height:3px}
+body.classroom-page .antenna i:nth-child(2){height:5.5px}
+body.classroom-page .antenna i:nth-child(3){height:8px}
+body.classroom-page .antenna i:nth-child(4){height:10.5px}
+body.classroom-page .antenna[data-lvl="1"] i:nth-child(-n+1){background:var(--danger,#ffadb7)}
+body.classroom-page .antenna[data-lvl="2"] i:nth-child(-n+2){background:#fbbf24}
+body.classroom-page .antenna[data-lvl="3"] i:nth-child(-n+3){background:#a3e635}
+body.classroom-page .antenna[data-lvl="4"] i{background:var(--accent,#b5ec63)}
+/* 8) streamed video on the board + pinned control bar */
+body.classroom-page .board-video-layer{position:absolute;inset:0;z-index:1;background:#000}
+body.classroom-page .board-video-el{display:block;width:100%;height:100%;object-fit:contain;background:#000}
+body.classroom-page .board-video-controls{position:absolute;left:50%;transform:translateX(-50%);bottom:.55rem;z-index:6;display:flex;align-items:center;gap:.45rem;background:rgba(8,14,24,.88);border:1px solid var(--edge);border-radius:999px;padding:.3rem .6rem;max-width:94%}
+body.classroom-page .board-video-controls button{flex:none;width:1.9rem;height:1.9rem;border-radius:50%;border:1px solid var(--edge);background:var(--well);color:var(--accent);font-size:.8rem;cursor:pointer;display:grid;place-items:center}
+body.classroom-page .board-video-controls input[type=range]{flex:1 1 auto;width:min(300px,42vw);accent-color:var(--accent)}
+body.classroom-page .board-video-controls .bv-time{flex:none;color:var(--muted);font-size:.72rem}
+/* 9) PDF.js surface */
+body.classroom-page .pdf-view{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#fff}
+body.classroom-page .pdf-canvas{max-width:100%;max-height:100%;display:block}
+body.classroom-page .pdf-msg{position:absolute;color:#64748b;font-size:.85rem}
+body.classroom-page .pdf-frame{width:100%;height:100%;border:0}
+/* 10) laser trail canvas */
+body.classroom-page .wb-laser-canvas{position:absolute;inset:0;z-index:3;pointer-events:none}
+/* 11) board fullscreen */
+body.classroom-page .board-section:fullscreen{background:var(--surface,#131e2e);display:flex;flex-direction:column;padding:.6rem;overflow:hidden}
+body.classroom-page .board-section:fullscreen .board-wrap{flex:1;min-height:0}
+body.classroom-page .board-section:fullscreen .board-toolbar{position:static;transform:none;left:auto;bottom:auto;margin:.35rem auto}
+/* 2) mobile / portrait: participants + chat side by side under the board */
+@media(max-width:59.99rem){
+  body.classroom-page .side-card{display:flex;flex-direction:row;gap:.5rem}
+  body.classroom-page .side-card .room-panel{flex:1 1 0;min-width:0}
+  body.classroom-page #participants{max-height:230px}
+  body.classroom-page .chat-box{max-height:150px}
+  body.classroom-page .chat-send input{min-width:0}
+  body.classroom-page .user-row{flex-wrap:wrap}
+}
+@media(max-width:47rem){
+  body.classroom-page .tbtn{min-width:1.45rem;min-height:1.45rem;padding:.12rem .18rem}
+  body.classroom-page .tbtn svg{width:.9rem;height:.9rem}
+  body.classroom-page .stage-burger{min-width:1.45rem;min-height:1.45rem;padding:.12rem .18rem}
+  body.classroom-page .stage-burger svg{width:.9rem;height:.9rem}
+}
+
+/* ============================================================
+   v16 — compact classroom UI: stage buttons and board tools
+   shrunk again with minimal padding, slimmer bars/panels so
+   the board gets the screen; server-rendered PDF pages are
+   plain images; presented-video tiles go fullscreen on click.
+   ============================================================ */
+body.classroom-page .stage-head{min-height:0;padding:.26rem .45rem;gap:.35rem;margin:0 0 .35rem}
+body.classroom-page .toolbar{gap:.16rem}
+body.classroom-page .tbtn{min-width:1.15rem;min-height:1.15rem;padding:.08rem .12rem;border-radius:.35rem;font-size:.62rem}
+body.classroom-page .tbtn svg{width:.8rem;height:.8rem}
+body.classroom-page .tbtn::after{font-size:.55rem}
+body.classroom-page .tbtn.leave{padding:.08rem .28rem;font-size:.66rem}
+body.classroom-page .stage-burger{min-width:1.15rem;min-height:1.15rem;padding:.08rem .12rem}
+body.classroom-page .stage-burger svg{width:.8rem;height:.8rem}
+body.classroom-page .room-indicators{gap:.3rem}
+body.classroom-page .status-pill{font-size:.66rem;padding:.08rem .38rem}
+body.classroom-page .platform-clock{font-size:.66rem}
+body.classroom-page .presence-pill{font-size:.66rem;padding:.08rem .38rem}
+body.classroom-page .stage-title{font-size:.85rem}
+body.classroom-page .live-card{padding:.45rem}
+body.classroom-page .stage-hint{display:none}
+body.classroom-page .board-section h2{font-size:.92rem;margin:.1rem 0 .2rem}
+body.classroom-page .board-section>p.muted{display:none}
+body.classroom-page .board-toolbar{padding:.28rem .38rem;gap:.22rem}
+body.classroom-page .wbtn{width:26px;height:26px;min-width:26px}
+body.classroom-page .wbtn svg{width:15px;height:15px}
+body.classroom-page .board-toolbar input[type=color]{width:24px;height:24px;min-width:24px}
+body.classroom-page .board-toolbar input[type=range]{width:58px}
+body.classroom-page .zoom-label{min-width:34px;font-size:.72rem}
+body.classroom-page .present-file-btn{min-height:1.65rem;padding:.16rem .5rem;font-size:.74rem;border-radius:.45rem}
+body.classroom-page .present-file-btn svg{width:.9rem;height:.9rem}
+body.classroom-page .board-footer{gap:.3rem;padding:.28rem .4rem}
+body.classroom-page .room-panel-head{padding:.3rem .5rem}
+body.classroom-page .room-panel-head h2{font-size:.85rem}
+body.classroom-page .user-row{padding:.26rem .4rem;gap:.38rem}
+body.classroom-page .uavatar{width:1.55rem;height:1.55rem;font-size:.78rem}
+body.classroom-page .uname-line{font-size:.82rem}
+body.classroom-page .icon-btn{width:1.55rem;height:1.55rem}
+body.classroom-page .icon-btn svg{width:.85rem;height:.85rem}
+body.classroom-page .chat-send{gap:.3rem;padding:.32rem}
+body.classroom-page .send-btn{padding:.18rem .55rem;font-size:.78rem}
+/* server-rendered PDF page image */
+body.classroom-page .pdf-page-img{display:block;width:100%;height:100%;object-fit:contain;background:#fff}
+/* presented video tile: click to watch fullscreen */
+body.classroom-page .tile-screen{cursor:zoom-in}
+body.classroom-page .tile-screen:fullscreen{background:#000}
+body.classroom-page .tile-screen:fullscreen video{width:100%;height:100%;object-fit:contain}
+@media(max-width:47rem){
+  body.classroom-page .tbtn{min-width:1.1rem;min-height:1.1rem;padding:.07rem .1rem}
+  body.classroom-page .tbtn svg{width:.78rem;height:.78rem}
+  body.classroom-page .stage-burger{min-width:1.1rem;min-height:1.1rem;padding:.07rem .1rem}
+  body.classroom-page .stage-burger svg{width:.78rem;height:.78rem}
+  body.classroom-page .wbtn{width:24px;height:24px;min-width:24px}
+}
+
+/* ============================================================
+   v17 — stage buttons rebuilt as centered icon+label stacks
+   (the old fixed 54px box is gone; width/height now follow
+   content on a 4px spacing rhythm — designer-skills spacing
+   scale, compact density), tiles hide when their tracks are
+   off, and every classroom element is ~50% smaller on mobile.
+   ============================================================ */
+body.classroom-page .tile-hidden{display:none!important}
+/* desktop: icon over label, both centered in the button box */
+body.classroom-page .stage-head #liveControls .tbtn{
+  width:auto;height:auto;min-width:2.15rem;min-height:2.15rem;
+  display:inline-flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:2px;padding:5px 7px;border-radius:10px;font-size:0;line-height:1;
+}
+body.classroom-page .stage-head #liveControls .tbtn svg{width:19px;height:19px;flex:none;margin:0}
+body.classroom-page .stage-head #liveControls .tbtn::after{
+  display:block;position:static;transform:none;content:attr(data-label);
+  font-size:10px;font-weight:600;color:inherit;line-height:1.15;letter-spacing:0;white-space:nowrap;
+}
+body.classroom-page .stage-head #liveControls .tbtn.leave{
+  flex-direction:row;gap:5px;padding:6px 10px;font-size:12px;min-height:2.15rem;width:auto;height:auto;
+}
+body.classroom-page .stage-head #liveControls .tbtn.leave::after{display:none}
+body.classroom-page .stage-burger{
+  width:2.15rem;height:2.15rem;min-width:2.15rem;min-height:2.15rem;padding:5px;
+  display:inline-flex;align-items:center;justify-content:center;
+}
+body.classroom-page .stage-burger svg{width:19px;height:19px;flex:none;margin:0}
+/* mobile: everything ~50% smaller than the desktop composition */
+@media(max-width:59.99rem){
+  body.classroom-page .stage-head{padding:4px 6px;gap:4px;margin:0 0 4px}
+  body.classroom-page .live-card{padding:6px}
+  body.classroom-page .classroom-main{gap:6px}
+}
+@media(max-width:47rem){
+  body.classroom-page .stage-head #liveControls .tbtn{min-width:1.7rem;min-height:1.7rem;padding:3px 4px;border-radius:8px;gap:1px}
+  body.classroom-page .stage-head #liveControls .tbtn svg{width:13px;height:13px}
+  body.classroom-page .stage-head #liveControls .tbtn::after{font-size:8.5px}
+  body.classroom-page .stage-head #liveControls .tbtn.leave{font-size:10px;padding:3px 7px;min-height:1.7rem}
+  body.classroom-page .stage-burger{width:1.7rem;height:1.7rem;min-width:1.7rem;min-height:1.7rem;padding:3px}
+  body.classroom-page .stage-burger svg{width:13px;height:13px}
+  body.classroom-page .stage-title{font-size:.78rem}
+  body.classroom-page .status-pill,body.classroom-page .platform-clock,body.classroom-page .presence-pill{font-size:.58rem;padding:2px 5px}
+  body.classroom-page .wbtn{width:22px;height:22px;min-width:22px}
+  body.classroom-page .wbtn svg{width:13px;height:13px}
+  body.classroom-page .board-toolbar{padding:4px 5px;gap:3px}
+  body.classroom-page .board-toolbar input[type=color]{width:20px;height:20px;min-width:20px}
+  body.classroom-page .board-toolbar input[type=range]{width:44px}
+  body.classroom-page .zoom-label{min-width:28px;font-size:.65rem}
+  body.classroom-page .present-file-btn{min-height:1.4rem;padding:3px 8px;font-size:.68rem}
+  body.classroom-page .present-file-btn svg{width:.8rem;height:.8rem}
+  body.classroom-page .board-footer{padding:3px 5px;gap:4px}
+  body.classroom-page .room-panel-head{padding:4px 6px}
+  body.classroom-page .room-panel-head h2{font-size:.78rem}
+  body.classroom-page .user-row{padding:3px 5px;font-size:.75rem;gap:4px}
+  body.classroom-page .uavatar{width:1.3rem;height:1.3rem;font-size:.68rem}
+  body.classroom-page .icon-btn{width:1.3rem;height:1.3rem}
+  body.classroom-page .icon-btn svg{width:.72rem;height:.72rem}
+  body.classroom-page .acc-row{padding:4px 2px;font-size:.78rem}
+  body.classroom-page .chat-send{padding:4px}
+  body.classroom-page .chat-send input{font-size:.8rem;padding:4px 6px}
+  body.classroom-page .send-btn{padding:3px 8px;font-size:.7rem}
+  body.classroom-page .tile-label,body.classroom-page .tile-speaker{font-size:.6rem}
+  body.classroom-page .board-video-controls button{width:1.5rem;height:1.5rem}
+  body.classroom-page .board-video-controls input[type=range]{width:34vw}
+}
+
+/* ============================================================
+   v18 — icon-only stage buttons (no text labels), student
+   leave shortcut in the menu spot, present-file PANEL becomes
+   a centered popup with backdrop, smaller mobile typography
+   in chat/participants, gradual laser unwinding paint.
+   ============================================================ */
+/* 1) stage buttons: icon only, perfectly centered */
+body.classroom-page .stage-head #liveControls .tbtn{
+  width:auto;height:auto;min-width:2rem;min-height:2rem;
+  display:inline-flex;flex-direction:row;align-items:center;justify-content:center;
+  padding:6px;border-radius:10px;font-size:0;line-height:1;
+}
+body.classroom-page .stage-head #liveControls .tbtn svg{width:20px;height:20px;flex:none;margin:0}
+body.classroom-page .stage-head #liveControls .tbtn::after{display:none!important}
+body.classroom-page .stage-head #liveControls .tbtn.leave{padding:6px 9px;min-width:2.4rem;font-size:0}
+body.classroom-page .stage-burger{
+  width:2rem;height:2rem;min-width:2rem;min-height:2rem;padding:6px;
+  display:inline-flex;align-items:center;justify-content:center;
+}
+body.classroom-page .stage-burger svg{width:20px;height:20px;flex:none;margin:0}
+/* 2) student leave shortcut where the class menu button sits */
+body.classroom-page .stage-leave-btn{
+  width:2rem;height:2rem;min-width:2rem;min-height:2rem;padding:6px;border-radius:10px;
+  display:inline-flex;align-items:center;justify-content:center;
+  background:#dc2626;border:1px solid #b91c1c;color:#fff;text-decoration:none;
+}
+body.classroom-page .stage-leave-btn svg{width:20px;height:20px;flex:none;margin:0}
+/* 4) present-file popup */
+body.classroom-page .board-files-backdrop{
+  position:fixed;inset:0;z-index:118;background:rgba(4,8,16,.55);
+}
+body.classroom-page .board-files-popup{
+  position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:119;
+  width:min(560px,94vw);max-height:86dvh;overflow:auto;
+  background:var(--surface);border:1px solid var(--edge);border-radius:14px;
+  box-shadow:0 24px 60px rgba(0,0,0,.55);padding:16px 14px 14px;
+  flex-direction:column;align-items:stretch;gap:10px;
+}
+body.classroom-page .board-files-popup label{display:flex;flex-direction:column;gap:4px;font-size:.82rem}
+body.classroom-page .board-files-close{
+  position:absolute;top:8px;inset-inline-end:8px;width:1.7rem;height:1.7rem;
+  border-radius:50%;border:1px solid var(--edge);background:var(--well);
+  color:var(--ink);font-size:1rem;line-height:1;cursor:pointer;display:grid;place-items:center;
+}
+/* 3) mobile: smaller type across chat/participants and headings */
+@media(max-width:47rem){
+  body.classroom-page .stage-head #liveControls .tbtn{min-width:1.5rem;min-height:1.5rem;padding:4px;border-radius:8px}
+  body.classroom-page .stage-head #liveControls .tbtn svg{width:15px;height:15px}
+  body.classroom-page .stage-head #liveControls .tbtn.leave{min-width:1.9rem;padding:4px 6px}
+  body.classroom-page .stage-burger,body.classroom-page .stage-leave-btn{width:1.5rem;height:1.5rem;min-width:1.5rem;min-height:1.5rem;padding:4px}
+  body.classroom-page .stage-burger svg,body.classroom-page .stage-leave-btn svg{width:15px;height:15px}
+  body.classroom-page .stage-title{font-size:.72rem}
+  body.classroom-page .room-panel-head{padding:3px 6px}
+  body.classroom-page .room-panel-head h2{font-size:.68rem}
+  body.classroom-page .count-chip{font-size:.56rem;padding:0 4px}
+  body.classroom-page .uname-line{font-size:.68rem}
+  body.classroom-page .usub{font-size:.56rem}
+  body.classroom-page .ubadge{font-size:.54rem;padding:0 4px}
+  body.classroom-page .u-dur{font-size:.56rem}
+  body.classroom-page .bubble{font-size:.72rem;padding:4px 7px}
+  body.classroom-page .bubble-head{font-size:.58rem}
+  body.classroom-page .bubble-head b{font-size:.64rem}
+  body.classroom-page .bubble.sys{font-size:.6rem}
+  body.classroom-page .chat-send input{font-size:.72rem;padding:4px 6px}
+  body.classroom-page .acc-row{font-size:.7rem;padding:3px 2px}
+  body.classroom-page .acc-hint{font-size:.6rem}
+  body.classroom-page .acc-mine-title{font-size:.68rem}
+  body.classroom-page .nav-modal-head{font-size:.78rem}
+  body.classroom-page .tile-label,body.classroom-page .tile-speaker{font-size:.54rem}
+  body.classroom-page .board-files-popup{padding:12px 10px 10px}
+  body.classroom-page .board-files-popup label{font-size:.72rem}
+}
+
+
+/* ============================================================
+   v19 — responsive design tokens, readable mobile controls,
+   and deterministic whiteboard layer ordering.
+   ============================================================ */
+:root{
+  --ui-page:#f4f6fa;
+  --ui-panel:#ffffff;
+  --ui-panel-soft:#f8fafd;
+  --ui-text:#17243a;
+  --ui-muted:#63728a;
+  --ui-border:#e1e7f0;
+  --ui-radius:14px;
+  --ui-shadow:0 3px 14px rgba(21,39,68,.055);
+  --ui-shadow-hover:0 8px 24px rgba(21,39,68,.09);
+  --ui-focus:0 0 0 3px rgba(37,99,235,.18);
+  --ui-space-1:4px;
+  --ui-space-2:8px;
+  --ui-space-3:12px;
+  --ui-space-4:16px;
+  --ui-space-5:20px;
+}
+body:not(.classroom-page){
+  background:var(--ui-page);
+  color:var(--ui-text);
+  font-size:15px;
+  line-height:1.65;
+  -webkit-font-smoothing:antialiased;
+}
+body:not(.classroom-page) .topbar{
+  min-height:60px;
+  padding:9px clamp(14px,2.8vw,32px);
+  background:var(--ui-panel);
+  border-bottom:1px solid var(--ui-border);
+  box-shadow:0 2px 10px rgba(21,39,68,.035);
+}
+body:not(.classroom-page) .layout{
+  width:min(100%,1480px);
+  margin-inline:auto;
+  padding:20px clamp(12px,2.2vw,28px);
+  gap:20px;
+  align-items:start;
+}
+body:not(.classroom-page) .sidebar{
+  border:1px solid var(--ui-border);
+  border-radius:var(--ui-radius);
+  background:var(--ui-panel);
+  box-shadow:var(--ui-shadow);
+  padding:10px;
+}
+body:not(.classroom-page) .main{min-width:0}
+body:not(.classroom-page) .main .card,
+body:not(.classroom-page) .main .panel,
+body:not(.classroom-page) .main .section-card{
+  border:1px solid var(--ui-border);
+  border-radius:var(--ui-radius);
+  background:var(--ui-panel);
+  box-shadow:var(--ui-shadow);
+}
+body:not(.classroom-page) .main .card{padding:clamp(14px,1.8vw,22px)}
+body:not(.classroom-page) h1,
+body:not(.classroom-page) h2,
+body:not(.classroom-page) h3{color:var(--ui-text);line-height:1.4}
+body:not(.classroom-page) .muted{color:var(--ui-muted)}
+body:not(.classroom-page) :is(input,select,textarea){
+  max-width:100%;
+  border-color:var(--ui-border);
+  border-radius:10px;
+  min-height:40px;
+  padding:8px 11px;
+  font:inherit;
+}
+body:not(.classroom-page) textarea{min-height:96px}
+body:not(.classroom-page) :is(input,select,textarea):focus-visible{
+  outline:0;
+  border-color:var(--accent,var(--primary,#2563eb));
+  box-shadow:var(--ui-focus);
+}
+body:not(.classroom-page) .btn{
+  min-height:40px;
+  border-radius:10px;
+  padding:8px 14px;
+  font-weight:600;
+  transition:background-color .14s ease,border-color .14s ease,transform .14s ease;
+}
+body:not(.classroom-page) .btn:active{transform:translateY(1px)}
+body:not(.classroom-page) :is(button,a,input,select,textarea):focus-visible{
+  outline:2px solid var(--accent,var(--primary,#2563eb));
+  outline-offset:2px;
+}
+body:not(.classroom-page) table{border-collapse:separate;border-spacing:0}
+body:not(.classroom-page) th{
+  background:var(--ui-panel-soft);
+  color:#43536c;
+  font-weight:700;
+}
+body:not(.classroom-page) :is(th,td){padding:10px 12px;border-color:var(--ui-border)}
+body:not(.classroom-page) .bottomnav{
+  padding-bottom:max(6px,env(safe-area-inset-bottom));
+  background:rgba(255,255,255,.97);
+  border-top:1px solid var(--ui-border);
+}
+body:not(.classroom-page) .bottomnav a{min-height:48px}
+@media(max-width:760px){
+  body:not(.classroom-page){font-size:14px}
+  body:not(.classroom-page) .topbar{min-height:54px;padding:7px 12px}
+  body:not(.classroom-page) .layout{padding:12px;gap:12px}
+  body:not(.classroom-page) .main .card{padding:14px;border-radius:12px}
+  body:not(.classroom-page) .main h1{font-size:1.32rem}
+  body:not(.classroom-page) .main h2{font-size:1.12rem}
+  body:not(.classroom-page) .main :is(input,select,textarea){font-size:16px}
+  body:not(.classroom-page) .main .btn{min-height:42px}
+  body:not(.classroom-page) .main table{font-size:13px}
+  body:not(.classroom-page) .main :is(.table-wrap,.table-responsive){max-width:100%;overflow-x:auto}
+  body:not(.classroom-page) .main :is(th,td){padding:8px 9px;white-space:nowrap}
+}
+@media(prefers-reduced-motion:reduce){
+  body:not(.classroom-page) *,
+  body.classroom-page *{
+    scroll-behavior:auto!important;
+    animation-duration:.01ms!important;
+    animation-iteration-count:1!important;
+    transition-duration:.01ms!important;
+  }
+}
+
+/* Keep the shared screen video beneath the writing surface, while the
+   pointer canvas and laser remain visible above it on desktop and phones. */
+body.classroom-page .board-wrap{isolation:isolate}
+body.classroom-page .board-inner .board-bg{z-index:0!important}
+body.classroom-page .board-video-layer{
+  position:absolute;inset:0;z-index:1!important;
+  background:#000;pointer-events:none;
+}
+body.classroom-page .board-video-el{
+  display:block;width:100%;height:100%;object-fit:contain;background:#000;
+}
+body.classroom-page #boardCanvas{z-index:2!important}
+body.classroom-page .wb-laser-canvas{z-index:3!important}
+body.classroom-page .wb-laser{z-index:4!important}
+body.classroom-page .board-video-controls{z-index:6}
+body.classroom-page .tile-board-mirror{display:none!important}
+
+/* Compact, consistent controls without sacrificing touch accuracy. */
+body.classroom-page .stage-head{gap:8px;padding:7px 9px}
+body.classroom-page .stage-head #liveControls{gap:6px;align-items:center;flex-wrap:wrap}
+body.classroom-page .stage-head #liveControls .tbtn,
+body.classroom-page .stage-head .stage-burger,
+body.classroom-page .stage-head .stage-leave-btn{
+  width:42px;height:42px;min-width:42px;min-height:42px;
+  display:inline-flex;align-items:center;justify-content:center;
+  padding:0;border-radius:11px;flex:0 0 auto;
+}
+body.classroom-page .stage-head #liveControls .tbtn svg,
+body.classroom-page .stage-head .stage-burger svg,
+body.classroom-page .stage-head .stage-leave-btn svg{width:19px;height:19px}
+body.classroom-page .stage-head #liveControls .tbtn.leave{
+  width:42px;height:42px;min-width:42px;padding:0;font-size:0;
+}
+body.classroom-page .stage-head #liveControls .tbtn:focus-visible,
+body.classroom-page .stage-head .stage-burger:focus-visible{
+  outline:2px solid var(--accent);outline-offset:2px;
+}
+body.classroom-page .stage-title{font-size:clamp(.88rem,1.4vw,1.05rem);line-height:1.4}
+body.classroom-page .status-pill,
+body.classroom-page .presence-pill,
+body.classroom-page .platform-clock{font-size:.76rem;padding:4px 8px}
+body.classroom-page .board-toolbar{
+  gap:6px;padding:7px 9px;max-width:100%;
+  overflow-x:auto;overscroll-behavior-inline:contain;
+  scrollbar-width:thin;
+}
+body.classroom-page .board-toolbar .wbtn{
+  width:38px;height:38px;min-width:38px;min-height:38px;
+  border-radius:10px;
+}
+body.classroom-page .board-toolbar .wbtn svg{width:18px;height:18px}
+body.classroom-page .board-toolbar input[type=color]{width:36px;height:36px;min-width:36px}
+body.classroom-page .board-toolbar input[type=range]{width:92px;min-height:36px}
+body.classroom-page .present-file-btn{min-height:40px;padding:7px 12px;font-size:.82rem}
+body.classroom-page .room-panel-head{padding:9px 11px}
+body.classroom-page .room-panel-head h2{font-size:.92rem}
+body.classroom-page .user-row{min-height:44px;padding:5px 8px;gap:7px}
+body.classroom-page .uname-line{font-size:.84rem}
+body.classroom-page .usub,
+body.classroom-page .u-dur,
+body.classroom-page .ubadge{font-size:.72rem}
+body.classroom-page .uavatar{width:32px;height:32px;font-size:.86rem}
+body.classroom-page .icon-btn{width:38px;height:38px;min-width:38px;min-height:38px}
+body.classroom-page .icon-btn svg{width:17px;height:17px}
+body.classroom-page .chat-box{max-height:220px;padding:9px;gap:7px}
+body.classroom-page .bubble{font-size:.83rem;line-height:1.55;padding:7px 10px}
+body.classroom-page .bubble-head{font-size:.72rem}
+body.classroom-page .bubble-head b{font-size:.78rem}
+body.classroom-page .chat-send{gap:6px;padding:6px}
+body.classroom-page .chat-send input{min-height:42px;font-size:.88rem;padding:8px 10px}
+body.classroom-page .send-btn{min-height:42px;padding:7px 12px;font-size:.82rem}
+body.classroom-page .tile-label,
+body.classroom-page .tile-speaker{font-size:.74rem}
+body.classroom-page .board-video-controls button{width:38px;height:38px}
+body.classroom-page .board-video-controls .bv-time{font-size:.76rem}
+
+@media(max-width:760px){
+  body.classroom-page .classroom-main{gap:9px}
+  body.classroom-page .live-card{padding:8px}
+  body.classroom-page .stage-head{display:flex;flex-wrap:wrap;align-items:center;padding:7px;gap:7px}
+  body.classroom-page .stage-title{flex:1 1 100%;font-size:.92rem}
+  body.classroom-page .toolbar{display:flex;gap:5px;flex-wrap:nowrap;max-width:100%;overflow-x:auto}
+  body.classroom-page .room-indicators{gap:5px;flex-wrap:wrap}
+  body.classroom-page .board-wrap{
+    height:clamp(17rem,54svh,34rem);min-height:272px;max-height:none;
+  }
+  body.classroom-page .board-toolbar{
+    display:flex;flex-wrap:nowrap;justify-content:flex-start;
+    padding:6px;gap:5px;
+  }
+  body.classroom-page .board-toolbar .wbtn{width:40px;height:40px;min-width:40px;min-height:40px}
+  body.classroom-page .side-card{gap:8px}
+  body.classroom-page #participants{max-height:190px;overflow:auto}
+  body.classroom-page .chat-box{max-height:180px}
+  body.classroom-page .room-panel-head{padding:8px}
+  body.classroom-page .user-row{padding:5px 6px}
+}
+@media(max-width:420px){
+  body.classroom-page .stage-head #liveControls .tbtn,
+  body.classroom-page .stage-head .stage-burger,
+  body.classroom-page .stage-head .stage-leave-btn{
+    width:40px;height:40px;min-width:40px;min-height:40px;
+  }
+  body.classroom-page .stage-head #liveControls .tbtn svg,
+  body.classroom-page .stage-head .stage-burger svg,
+  body.classroom-page .stage-head .stage-leave-btn svg{width:18px;height:18px}
+  body.classroom-page .stage-title{font-size:.86rem}
+  body.classroom-page .status-pill,
+  body.classroom-page .presence-pill,
+  body.classroom-page .platform-clock{font-size:.72rem}
+  body.classroom-page .side-card{gap:6px}
+  body.classroom-page .uname-line{font-size:.78rem}
+  body.classroom-page .bubble{font-size:.8rem}
+  body.classroom-page .board-video-controls{gap:.25rem;padding:.25rem .35rem}
+  body.classroom-page .board-video-controls button{width:34px;height:34px}
+}
+
+
+/* ============================================================
+   v20 — Bacirat portal + live classroom visual refresh.
+   Layout-first, mobile-first, high-contrast surfaces; no external
+   fonts, icon fonts, or animation libraries.
+   ============================================================ */
+:root{
+  --portal-navy:#12243d;
+  --portal-blue:#2563eb;
+  --portal-cyan:#0e7490;
+  --portal-page:#f3f6fb;
+  --portal-card:#ffffff;
+  --portal-line:#e2e8f0;
+  --portal-text:#17263d;
+  --portal-muted:#64748b;
+  --portal-radius:16px;
+  --portal-shadow:0 5px 20px rgba(15,35,64,.055);
+  --portal-shadow-hover:0 10px 28px rgba(15,35,64,.10);
+}
+
+/* ----- School portal shell ----- */
+body:not(.classroom-page){
+  background:var(--portal-page)!important;
+  color:var(--portal-text)!important;
+  font-family:"Shabnam-FD",Tahoma,sans-serif;
+  font-size:14px;
+  line-height:1.7;
+}
+body:not(.classroom-page) .topbar{
+  position:sticky;top:0;z-index:50;
+  display:flex;align-items:center;gap:14px;
+  min-height:66px;padding:8px clamp(14px,2.4vw,30px);
+  background:var(--portal-navy)!important;
+  color:#edf4ff;border:0!important;
+  box-shadow:0 4px 18px rgba(8,24,44,.18)!important;
+  backdrop-filter:none!important;
+}
+body:not(.classroom-page) .topbar .logo{color:#fff;gap:11px;font-size:16px;font-weight:800}
+body:not(.classroom-page) .topbar .logo-badge{
+  width:42px;height:42px;border-radius:13px;
+  color:#fff;background:linear-gradient(145deg,#60a5fa,#2563eb 70%,#1d4ed8);
+  box-shadow:0 5px 14px rgba(37,99,235,.35),inset 0 1px 0 rgba(255,255,255,.4);
+}
+body:not(.classroom-page) .topbar .topnav{display:none!important}
+body:not(.classroom-page) .topbar>nav:not(.topnav){
+  display:flex;align-items:center;gap:10px;
+  margin-inline-start:auto;
+}
+body:not(.classroom-page) .topbar .role-pill{
+  max-width:min(34vw,340px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  padding:5px 11px;background:rgba(255,255,255,.10);
+  border:1px solid rgba(255,255,255,.17);color:#e8f1ff;box-shadow:none;
+}
+body:not(.classroom-page) .topbar a[href="/logout"]{
+  display:inline-flex;align-items:center;justify-content:center;
+  min-height:38px;padding:5px 13px;border-radius:10px;
+  color:#fff;background:rgba(255,255,255,.10);
+  border:1px solid rgba(255,255,255,.20);font-weight:700;
+}
+body:not(.classroom-page) .topbar a[href="/logout"]:hover{
+  text-decoration:none;background:rgba(255,255,255,.18);
+}
+body:not(.classroom-page) .platform-clock{
+  color:#dbeafe;background:rgba(255,255,255,.08);
+  border:1px solid rgba(255,255,255,.15);box-shadow:none;
+  padding:5px 10px;font-size:12px;
+}
+body:not(.classroom-page) .nav-burger{
+  display:none;place-items:center;flex:none;
+  width:42px;height:42px;border-radius:12px;
+  background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.22);
+  color:#fff;
+}
+body:not(.classroom-page) .layout{
+  display:grid!important;
+  grid-template-columns:248px minmax(0,1fr);
+  align-items:start;gap:22px;
+  width:min(100%,1680px);max-width:1680px;
+  margin:0 auto;padding:24px clamp(14px,2.3vw,32px) 38px;
+}
+body:not(.classroom-page) .sidebar{
+  position:sticky!important;top:84px!important;
+  inset-inline-start:auto!important;
+  display:flex;flex-direction:column;gap:4px;
+  width:auto!important;height:calc(100dvh - 104px);
+  max-height:calc(100dvh - 104px);overflow-y:auto;
+  transform:none!important;z-index:2;
+  padding:12px!important;border-radius:16px!important;
+  background:#fff!important;border:1px solid var(--portal-line)!important;
+  box-shadow:var(--portal-shadow)!important;
+}
+body:not(.classroom-page) .sidebar a{
+  display:flex;align-items:center;gap:10px;
+  min-height:44px;padding:9px 11px;border-radius:11px;
+  color:#46566e;font-size:13px;font-weight:600;
+  background:transparent;border:1px solid transparent;
+  transition:background .14s,color .14s,border-color .14s;
+}
+body:not(.classroom-page) .sidebar a svg{
+  width:19px;height:19px;flex:0 0 19px;color:#8292aa;
+}
+body:not(.classroom-page) .sidebar a:hover{
+  color:var(--portal-blue);background:#f3f7ff;border-color:#e5edff;
+  box-shadow:none;text-decoration:none;transform:none;
+}
+body:not(.classroom-page) .sidebar a.active{
+  color:#1d4ed8;background:#edf4ff;border-color:#d9e7ff;
+  box-shadow:inset -3px 0 0 #2563eb;
+}
+body:not(.classroom-page) .sidebar a.active svg{color:#2563eb}
+body:not(.classroom-page) .main{
+  min-width:0;width:100%;padding:2px 0 24px;
+}
+body:not(.classroom-page) .main>h1{
+  color:#142944;font-size:clamp(22px,2vw,29px);
+  font-weight:800;letter-spacing:-.25px;line-height:1.45;
+  margin:2px 0 5px;
+}
+body:not(.classroom-page) .main>h1+p.muted{
+  color:#738198;font-size:13px;margin:0 0 20px;
+}
+body:not(.classroom-page) .main h2{
+  color:#1d3554;font-size:18px;font-weight:800;
+  line-height:1.5;margin:22px 0 12px;
+}
+body:not(.classroom-page) .main h3{color:#253b59;font-weight:800}
+body:not(.classroom-page) .main .card,
+body:not(.classroom-page) .main .panel,
+body:not(.classroom-page) .main .section-card{
+  min-width:0;background:var(--portal-card)!important;
+  border:1px solid var(--portal-line)!important;
+  border-radius:var(--portal-radius)!important;
+  box-shadow:var(--portal-shadow)!important;
+  padding:clamp(14px,1.7vw,22px);
+  transition:box-shadow .16s ease,border-color .16s ease;
+}
+body:not(.classroom-page) .main .card:hover{
+  border-color:#d4deec!important;box-shadow:var(--portal-shadow-hover)!important;
+}
+body:not(.classroom-page) .main .grid{
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));
+  gap:14px;
+}
+body:not(.classroom-page) .main .stat{
+  position:relative;display:flex;flex-direction:column;gap:5px;
+  min-height:116px;padding:16px 17px 14px;
+  background:#fff!important;border:1px solid var(--portal-line)!important;
+  border-radius:15px!important;box-shadow:var(--portal-shadow)!important;
+}
+body:not(.classroom-page) .main .stat b{
+  color:#163e75;font-size:28px;line-height:1.25;font-weight:800;
+  font-variant-numeric:tabular-nums;
+}
+body:not(.classroom-page) .main .stat>span:last-child{color:#738198;font-size:12px;font-weight:600}
+body:not(.classroom-page) .main .stat-ic{
+  display:grid;place-items:center;width:36px;height:36px;
+  border-radius:11px;background:#edf4ff;color:#2563eb;
+}
+body:not(.classroom-page) .main .stat-ic svg{width:20px;height:20px}
+body:not(.classroom-page) .muted{color:var(--portal-muted)!important}
+body:not(.classroom-page) .main :is(input,select,textarea){
+  width:100%;max-width:100%;min-height:42px;
+  padding:9px 12px;border-radius:10px;
+  color:#1e304b;background:#fff!important;
+  border:1px solid #d7e0ec!important;box-shadow:none!important;
+  font:inherit;font-size:14px;
+}
+body:not(.classroom-page) .main textarea{min-height:104px;resize:vertical}
+body:not(.classroom-page) .main :is(input,select,textarea):focus{
+  border-color:#6b9df3!important;outline:0;
+  box-shadow:0 0 0 3px rgba(37,99,235,.12)!important;
+}
+body:not(.classroom-page) .main label{
+  color:#52627a;font-size:12px;font-weight:700;margin:9px 0 5px;
+}
+body:not(.classroom-page) .field-row{gap:13px}
+body:not(.classroom-page) .main .btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;
+  min-height:40px;padding:8px 15px;border-radius:10px;
+  color:#fff;background:#2563eb;border:1px solid #1d4ed8;
+  box-shadow:0 3px 8px rgba(37,99,235,.15);
+  font-size:13px;font-weight:700;line-height:1.4;
+  transition:background .14s,box-shadow .14s,transform .14s;
+}
+body:not(.classroom-page) .main .btn:hover{
+  background:#1d4ed8;box-shadow:0 5px 12px rgba(37,99,235,.2);
+  opacity:1;text-decoration:none;
+}
+body:not(.classroom-page) .main .btn:active{transform:translateY(1px)}
+body:not(.classroom-page) .main .btn.secondary{
+  color:#284a78;background:#fff;border:1px solid #cbd8e8;box-shadow:none;
+}
+body:not(.classroom-page) .main .btn.danger{background:#dc2626;border-color:#b91c1c;color:#fff}
+body:not(.classroom-page) .main .btn.small{min-height:34px;padding:6px 11px;font-size:12px}
+body:not(.classroom-page) .main :is(a,button,input,select,textarea):focus-visible{
+  outline:2px solid #2563eb;outline-offset:2px;
+}
+body:not(.classroom-page) .main table{
+  width:100%;border-collapse:separate;border-spacing:0;
+  background:#fff;border:1px solid var(--portal-line);
+  border-radius:12px;overflow:hidden;font-size:13px;
+}
+body:not(.classroom-page) .main th{
+  color:#52647f;background:#f4f7fb;box-shadow:none;
+  font-size:12px;font-weight:800;white-space:nowrap;
+}
+body:not(.classroom-page) .main :is(th,td){
+  padding:11px 12px;border-bottom:1px solid #edf1f6;
+}
+body:not(.classroom-page) .main tr:last-child td{border-bottom:0}
+body:not(.classroom-page) .main tbody tr:hover{background:#f8fbff}
+body:not(.classroom-page) .main .badge{
+  display:inline-flex;align-items:center;min-height:23px;
+  border-radius:7px;padding:2px 8px;font-size:11px;
+  border:1px solid #dce7f7;box-shadow:none;
+}
+body:not(.classroom-page) footer{
+  color:#8794a8;font-size:11px;padding:14px 12px 22px;
+}
+body:not(.classroom-page) .bottomnav{display:none}
+
+/* Public/login pages use the same visual language. */
+body:not(.classroom-page) .login-wrap{
+  width:min(100% - 28px,460px);margin:clamp(28px,7vh,72px) auto;
+}
+body:not(.classroom-page) .login-wrap .card{
+  padding:clamp(22px,4vw,34px)!important;
+  box-shadow:0 16px 42px rgba(19,43,76,.09)!important;
+}
+body:not(.classroom-page) .hero,
+body:not(.classroom-page) .landing-hero{
+  border-radius:20px;box-shadow:0 16px 36px rgba(19,43,76,.18);
+}
+body:not(.classroom-page) .feature-card,
+body:not(.classroom-page) .step-box{
+  background:#fff;border:1px solid var(--portal-line);border-radius:15px;
+  box-shadow:var(--portal-shadow);
+}
+body:not(.classroom-page) .alert{border-radius:11px}
+
+/* Small screens: one-column content, persistent bottom navigation. */
+@media(max-width:900px){
+  body:not(.classroom-page) .layout{
+    display:block!important;width:100%;padding:16px 14px 92px;
+  }
+  body:not(.classroom-page) .sidebar{display:none!important}
+  body:not(.classroom-page) .main{padding:0 0 14px}
+  body:not(.classroom-page) .topbar{min-height:58px;padding:7px 12px}
+  body:not(.classroom-page) .topbar .nav-burger{display:grid}
+  body:not(.classroom-page) .topbar>nav:not(.topnav){margin-inline-start:auto}
+  body:not(.classroom-page) .topbar .role-pill{display:none}
+  body:not(.classroom-page) .platform-clock{display:none}
+  body:not(.classroom-page) .main>h1{font-size:22px}
+  body:not(.classroom-page) .main .card{padding:14px;border-radius:13px!important}
+  body:not(.classroom-page) .main .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  body:not(.classroom-page) .main .stat{min-height:102px;padding:12px}
+  body:not(.classroom-page) .main .stat b{font-size:24px}
+  body:not(.classroom-page) .main .stat>span:last-child{font-size:11px}
+  body:not(.classroom-page) .main :is(input,select,textarea){font-size:16px}
+  body:not(.classroom-page) .main table{display:block;max-width:100%;overflow-x:auto;white-space:nowrap}
+  body:not(.classroom-page) .bottomnav{
+    position:fixed;inset:auto 0 0;z-index:60;
+    display:flex;align-items:stretch;justify-content:space-around;gap:2px;
+    min-height:62px;padding:5px 5px max(7px,env(safe-area-inset-bottom));
+    background:rgba(255,255,255,.97)!important;
+    border-top:1px solid #dce5f0!important;
+    box-shadow:0 -6px 20px rgba(15,35,64,.08)!important;
+    backdrop-filter:blur(16px);
+  }
+  body:not(.classroom-page) .bottomnav a,
+  body:not(.classroom-page) .bottomnav .bottomnav-btn{
+    display:flex;flex:1 1 0;flex-direction:column;align-items:center;justify-content:center;
+    gap:2px;min-width:0;min-height:48px;padding:4px 2px;
+    color:#697b94;background:transparent;border:0;border-radius:10px;
+    font:600 10px/1.35 "Shabnam-FD",Tahoma,sans-serif;
+  }
+  body:not(.classroom-page) .bottomnav a.active{
+    color:#1d4ed8;background:#edf4ff;
+  }
+  body:not(.classroom-page) .bottomnav a svg{width:19px;height:19px}
+  body:not(.classroom-page) .bottomnav .bottomnav-btn{cursor:pointer}
+  body:not(.classroom-page) .nav-modal-backdrop{
+    position:fixed;inset:0;z-index:100;display:grid;place-items:end center;
+    padding:14px;background:rgba(9,22,40,.48);backdrop-filter:blur(5px);
+  }
+  body:not(.classroom-page) .nav-modal{
+    width:min(100%,520px);max-height:82dvh;overflow:auto;
+    padding:14px;background:#fff;border:1px solid #dce5f0;
+    border-radius:19px 19px 13px 13px;box-shadow:0 18px 55px rgba(7,22,42,.22);
+  }
+  body:not(.classroom-page) .nav-modal-head{
+    display:flex;align-items:center;justify-content:space-between;
+    padding:4px 4px 12px;color:#1b3555;font-size:16px;font-weight:800;
+  }
+  body:not(.classroom-page) .nav-modal-close{
+    width:36px;height:36px;border-radius:10px;
+    border:1px solid #dce5f0;background:#f6f8fb;color:#52647e;
+  }
+  body:not(.classroom-page) .nav-modal-user{
+    display:flex;align-items:center;justify-content:space-between;
+    gap:10px;padding:10px 12px;margin-bottom:10px;
+    background:#f4f7fb;border-radius:11px;
+  }
+  body:not(.classroom-page) .nav-modal-user .role-pill{background:transparent;border:0;box-shadow:none;color:#52647e}
+  body:not(.classroom-page) .nav-modal-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+  body:not(.classroom-page) .nav-modal-links a{
+    display:flex;align-items:center;gap:8px;min-height:44px;padding:8px 10px;
+    border:1px solid #e6ebf3;border-radius:10px;background:#fff;
+    color:#31465f;font-size:12px;font-weight:700;
+  }
+  body:not(.classroom-page) .nav-modal-links a.active{
+    background:#edf4ff;border-color:#d8e6ff;color:#1d4ed8;
+  }
+}
+@media(max-width:380px){
+  body:not(.classroom-page) .layout{padding-inline:10px}
+  body:not(.classroom-page) .main .grid{gap:8px}
+  body:not(.classroom-page) .main .stat b{font-size:21px}
+  body:not(.classroom-page) .topbar .logo{font-size:14px}
+  body:not(.classroom-page) .nav-modal-links{grid-template-columns:1fr}
+}
+
+/* ----- Live classroom: clear stage, usable board, restrained chrome ----- */
+body.classroom-page{
+  --surface:#fff;
+  --panel:#fff;
+  --well:#f4f7fb;
+  --edge:#dce5f0;
+  --ink:#1b2d47;
+  --muted:#64748b;
+  --board:#fff;
+  --accent:#2563eb;
+  --accent-well:#edf4ff;
+  --danger:#dc2626;
+  color:var(--ink)!important;
+  background:#eef3f9!important;
+  font-family:"Shabnam-FD",Tahoma,sans-serif;
+}
+body.classroom-page .classroom-shell{
+  width:min(100% - 24px,1720px)!important;
+  max-width:1720px!important;margin:12px auto 22px!important;
+}
+body.classroom-page .classroom-main{gap:12px!important}
+body.classroom-page .live-card,
+body.classroom-page .side-card{
+  color:var(--ink)!important;background:#fff!important;
+  border:1px solid #dce5f0!important;border-radius:17px!important;
+  box-shadow:0 5px 22px rgba(15,35,64,.07)!important;
+}
+body.classroom-page .live-card{padding:12px!important}
+body.classroom-page .stage-head{
+  display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+  min-height:58px;margin:0 0 12px!important;padding:9px 13px!important;
+  border-radius:13px;background:linear-gradient(110deg,#10243e,#193a63)!important;
+  border:1px solid #28496f;color:#f8fbff;
+  box-shadow:0 5px 14px rgba(16,36,62,.15);
+}
+body.classroom-page .stage-title{
+  color:#fff!important;font-size:15px!important;font-weight:800;
+}
+body.classroom-page .stage-title .school-name{color:#a9c7ed!important}
+body.classroom-page .stage-title .class-name{color:#fff!important}
+body.classroom-page .room-indicators{display:flex;align-items:center;gap:7px;margin-inline-start:auto}
+body.classroom-page .status-pill{
+  min-height:32px;padding:5px 10px!important;
+  background:rgba(255,255,255,.10)!important;border:1px solid rgba(255,255,255,.20)!important;
+  color:#f1f6ff!important;font-size:12px!important;
+}
+body.classroom-page .presence-pill,
+body.classroom-page .platform-clock{
+  min-height:30px;padding:4px 8px!important;border-radius:9px;
+  color:#e5efff!important;background:rgba(255,255,255,.09)!important;
+  border:1px solid rgba(255,255,255,.16)!important;box-shadow:none!important;font-size:11px!important;
+}
+body.classroom-page .stage-head #liveControls{display:flex;align-items:center;gap:6px;flex-wrap:nowrap}
+body.classroom-page .stage-head #liveControls .tbtn,
+body.classroom-page .stage-head .stage-burger,
+body.classroom-page .stage-head .stage-leave-btn{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:42px;height:42px;min-width:42px;min-height:42px;
+  padding:0;border-radius:11px;background:rgba(255,255,255,.12);
+  color:#f7fbff;border:1px solid rgba(255,255,255,.20);
+  box-shadow:none;font-size:0;
+}
+body.classroom-page .stage-head #liveControls .tbtn svg,
+body.classroom-page .stage-head .stage-burger svg,
+body.classroom-page .stage-head .stage-leave-btn svg{width:19px;height:19px}
+body.classroom-page .stage-head #liveControls .tbtn.active{
+  color:#fff;background:#16834e;border-color:#36a36f;
+}
+body.classroom-page .stage-head #liveControls .tbtn.is-off,
+body.classroom-page .stage-head #liveControls .tbtn.leave,
+body.classroom-page .stage-head .stage-leave-btn{
+  color:#fff;background:#c33743;border-color:#da5962;
+}
+body.classroom-page .stage-head #liveControls .tbtn:hover:not(:disabled),
+body.classroom-page .stage-head .stage-burger:hover{
+  background:rgba(255,255,255,.21);transform:none;filter:none;
+}
+body.classroom-page .stage-head #liveControls .tbtn:focus-visible,
+body.classroom-page .stage-head .stage-burger:focus-visible{
+  outline:2px solid #93c5fd;outline-offset:2px;
+}
+body.classroom-page .video-grid{
+  display:flex;align-items:flex-start;gap:8px;
+  max-width:100%;overflow-x:auto;overscroll-behavior-inline:contain;
+  padding:0 1px 7px;scrollbar-width:thin;
+}
+body.classroom-page .video-grid:empty{display:none}
+body.classroom-page .video-grid .tile{
+  flex:0 0 112px;width:112px;aspect-ratio:1.12;
+  overflow:hidden;border:1px solid #d7e0ec;border-radius:12px;
+  background:#14243a;box-shadow:0 2px 8px rgba(15,35,64,.10);
+}
+body.classroom-page .video-grid .tile video{
+  width:100%;height:calc(100% - 27px);aspect-ratio:auto;
+  object-fit:contain;background:#0c1727;
+}
+body.classroom-page .video-grid .tile-label{
+  position:static;display:block;height:27px;padding:5px 7px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  color:#eaf2ff;background:#1b304b;border:0;
+  font-size:10px;text-align:center;
+}
+body.classroom-page .video-grid .tile-speaker{font-size:10px}
+body.classroom-page .video-grid .tile.speaking{box-shadow:0 0 0 2px #16a34a}
+body.classroom-page .caption-bar{
+  margin:4px 0 9px;border-radius:10px;
+  background:#eff6ff;border:1px solid #d6e7ff;color:#23466e;
+  font-size:13px;padding:8px 12px;
+}
+body.classroom-page .board-section{
+  display:flex;flex-direction:column;min-width:0;min-height:0;
+  margin-top:0!important;padding-top:0!important;
+  overflow:hidden;background:#fff;border:1px solid #dce5f0!important;
+  border-radius:14px!important;
+}
+body.classroom-page .board-section>h2,
+body.classroom-page .board-section>.muted{display:none}
+body.classroom-page .board-toolbar{
+  display:flex;align-items:center;gap:7px;flex-wrap:wrap;
+  position:static;transform:none;max-width:none;overflow:visible;
+  margin:0;padding:8px 10px;
+  background:#f7f9fc!important;border:0;border-bottom:1px solid #e4eaf2;
+  border-radius:0;box-shadow:none;backdrop-filter:none;
+}
+body.classroom-page .board-primary{display:flex;flex:1 0 auto;align-items:center}
+body.classroom-page .board-heading{display:flex;align-items:center;gap:7px}
+body.classroom-page .board-heading h2{
+  margin:0;color:#1d3554!important;font-size:13px;font-weight:800;
+}
+body.classroom-page .board-heading svg{color:#2563eb;width:19px;height:19px}
+body.classroom-page .ink-tools,
+body.classroom-page .view-tools,
+body.classroom-page .wb-page-group{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+body.classroom-page .wbtn{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:40px;height:40px;min-width:40px;min-height:40px;
+  padding:0;border-radius:10px;background:#fff!important;
+  color:#445a76!important;border:1px solid #dbe4ef!important;
+  box-shadow:0 1px 2px rgba(15,35,64,.04)!important;font-size:14px;
+}
+body.classroom-page .wbtn svg{width:18px;height:18px}
+body.classroom-page .wbtn:hover{
+  color:#1d4ed8!important;background:#edf4ff!important;border-color:#c7dcff!important;
+}
+body.classroom-page .wbtn.active{
+  color:#1d4ed8!important;background:#eaf2ff!important;border-color:#9fc0fa!important;
+}
+body.classroom-page .wbtn.danger{color:#b42332!important}
+body.classroom-page #brushColor{
+  width:36px;height:36px;min-width:36px;min-height:36px;
+  padding:3px;border:1px solid #d3deeb;border-radius:9px;background:#fff;
+}
+body.classroom-page #brushSize{width:84px;min-height:36px;accent-color:#2563eb}
+body.classroom-page .zoom-label{
+  min-width:42px;color:#4c5f79;font-size:12px;font-variant-numeric:tabular-nums;
+}
+body.classroom-page .board-files{
+  display:flex;align-items:center;flex-wrap:wrap;gap:8px;
+  margin:0;padding:10px 12px;background:#f8fafd;
+  border:0;border-bottom:1px solid #e4eaf2;
+}
+body.classroom-page .board-files label{
+  display:flex;align-items:center;gap:7px;margin:0;
+  color:#53657e;font-size:12px;font-weight:700;
+}
+body.classroom-page .board-files select,
+body.classroom-page .board-files input[type=file]{
+  max-width:min(300px,100%)!important;min-height:38px;
+  color:#263b58;background:#fff;border:1px solid #d5dfeb;border-radius:9px;
+}
+body.classroom-page .board-wrap{
+  position:relative;display:block;flex:none;
+  width:100%;height:auto!important;aspect-ratio:16/9;
+  min-height:0!important;max-height:none!important;
+  overflow:hidden;border:0;border-radius:0;box-shadow:none;
+  background:#fff;
+}
+body.classroom-page .board-inner{
+  position:absolute;inset:0;transform-origin:0 0;
+  will-change:transform;
+  background:#fff;
+  background-image:radial-gradient(rgba(91,112,145,.15) .8px,transparent 1px);
+  background-size:22px 22px;
+}
+body.classroom-page .board-inner .board-bg{
+  position:absolute;inset:0;z-index:0!important;background:#fff;
+}
+body.classroom-page .board-bg iframe,
+body.classroom-page .board-bg img,
+body.classroom-page .board-bg video{
+  display:block;width:100%;height:100%;min-height:0;
+  border:0;object-fit:contain;background:#fff;
+}
+body.classroom-page .pdf-page-img{width:100%;height:100%;object-fit:contain}
+body.classroom-page .board-video-layer{
+  position:absolute;inset:0;z-index:1!important;
+  background:transparent;pointer-events:none;
+}
+body.classroom-page .board-video-el{
+  display:block;width:100%;height:100%;object-fit:contain;background:transparent;
+}
+body.classroom-page #boardCanvas{
+  position:absolute;inset:0;z-index:2!important;
+  display:block;width:100%;height:100%;touch-action:none;
+}
+body.classroom-page .wb-laser-canvas{position:absolute;inset:0;z-index:3!important;pointer-events:none}
+body.classroom-page .wb-laser{z-index:4!important}
+body.classroom-page .tile-board-mirror{display:none!important}
+body.classroom-page .board-footer{
+  display:flex;align-items:center;justify-content:flex-start;gap:7px;flex-wrap:wrap;
+  padding:8px 10px;background:#f7f9fc;border-top:1px solid #e4eaf2;
+}
+body.classroom-page .board-footer .view-tools{margin-inline-start:0}
+body.classroom-page .board-footer .board-page{margin-inline-start:auto}
+body.classroom-page .board-page{
+  color:#53657e;background:#fff;border:1px solid #dbe4ef;
+  border-radius:8px;padding:5px 8px;font-size:12px;
+}
+body.classroom-page .present-file-btn{
+  display:inline-flex;align-items:center;gap:7px;min-height:40px;
+  padding:7px 12px;border-radius:10px;
+  color:#1d4ed8;background:#edf4ff;border:1px solid #cfe0ff;
+  font-size:12px;font-weight:800;
+}
+body.classroom-page .present-file-btn:hover{background:#e2edff;filter:none}
+body.classroom-page .board-video-controls{
+  position:absolute;left:50%;bottom:9px;transform:translateX(-50%);z-index:6;
+  display:flex;align-items:center;gap:7px;max-width:94%;
+  padding:6px 9px;border-radius:13px;
+  background:rgba(16,36,62,.94);border:1px solid rgba(255,255,255,.22);
+  box-shadow:0 5px 18px rgba(8,20,38,.24);
+}
+body.classroom-page .board-video-controls button{
+  width:36px;height:36px;border-radius:9px;
+  color:#fff;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.18);
+}
+body.classroom-page .board-video-controls input[type=range]{width:min(260px,35vw);accent-color:#60a5fa}
+body.classroom-page .board-video-controls .bv-time{color:#eaf2ff;font-size:11px}
+
+/* People and chat become two calm, equal information panels. */
+body.classroom-page .side-card{gap:10px;margin-top:0}
+body.classroom-page .room-panel{
+  background:#fff!important;border:1px solid #dce5f0!important;
+  border-radius:13px!important;box-shadow:none!important;
+}
+body.classroom-page .room-panel-head{
+  min-height:44px;padding:8px 11px!important;
+  background:#f7f9fc;border-bottom:1px solid #e7edf4;
+}
+body.classroom-page .room-panel-head h2{color:#1f3859!important;font-size:13px!important}
+body.classroom-page .room-panel-head svg{color:#3b73c8}
+body.classroom-page .count-chip{
+  color:#315783;background:#edf4ff;border:1px solid #d5e5ff;font-size:11px;
+}
+body.classroom-page #participants{
+  padding:5px 10px;max-height:300px;overflow:auto;
+}
+body.classroom-page .user-row{
+  display:flex;align-items:center;gap:8px;min-height:44px;
+  padding:5px 2px;border-bottom:1px solid #eff2f6;
+}
+body.classroom-page .user-row:hover{background:#f8fbff}
+body.classroom-page .user-row:has(.ubadge.me){
+  margin:3px 0;padding:6px 8px;background:#eff6ff;
+  border:1px solid #d7e7ff;border-radius:9px;
+}
+body.classroom-page .uavatar{
+  width:32px;height:32px;border-radius:10px;
+  color:#24518b;background:#e7f0ff;font-size:13px;
+}
+body.classroom-page .uname-line b{color:#273d5b;font-size:12px}
+body.classroom-page .usub,
+body.classroom-page .ubadge,
+body.classroom-page .u-dur{font-size:10px}
+body.classroom-page .ubadge{
+  color:#536782;background:#f4f7fb;border:1px solid #e0e7f0;
+}
+body.classroom-page .ubadge.me{color:#1d4ed8;background:#eaf2ff;border-color:#cfe0ff}
+body.classroom-page .icon-btn{
+  width:36px;height:36px;min-width:36px;min-height:36px;
+  color:#48617f;background:#fff;border:1px solid #e0e7f0;border-radius:9px;
+}
+body.classroom-page .icon-btn:hover{color:#1d4ed8;background:#f2f7ff;border-color:#cfe0ff}
+body.classroom-page .chat-box{
+  max-height:300px;min-height:180px;overflow:auto;
+  padding:9px 11px;background:#fff;border:0;border-radius:0;
+}
+body.classroom-page .bubble{
+  max-width:100%;padding:7px 9px;margin:3px 0;
+  background:#f4f7fb;border:1px solid #e5ebf3;border-radius:11px;
+  color:#31445f;box-shadow:none;
+}
+body.classroom-page .bubble.mine{background:#edf4ff;border-color:#d4e4ff}
+body.classroom-page .bubble.sys{
+  background:transparent;border:0;color:#8290a5;font-size:11px;
+}
+body.classroom-page .bubble-head{font-size:10px;color:#8491a4}
+body.classroom-page .bubble-head b{color:#315b92;font-size:11px}
+body.classroom-page .bubble-text{color:#30445e;font-size:12px;line-height:1.6}
+body.classroom-page .chat-send{
+  display:flex;align-items:center;gap:7px;padding:8px;
+  background:#f8fafd;border-top:1px solid #e8edf4;
+}
+body.classroom-page .chat-send input{
+  min-width:0;min-height:42px;padding:8px 10px;
+  background:#fff!important;color:#273d59!important;
+  border:1px solid #d8e2ee!important;border-radius:10px;
+  box-shadow:none!important;font-size:13px;
+}
+body.classroom-page .chat-send input::placeholder{color:#98a4b6}
+body.classroom-page .send-btn{
+  min-height:42px;padding:7px 12px;border-radius:10px;
+  color:#fff;background:#2563eb;border:1px solid #1d4ed8;font-size:12px;font-weight:800;
+}
+body.classroom-page .send-btn:hover{background:#1d4ed8;filter:none}
+body.classroom-page .modal-card{
+  background:#fff;color:#1f3552;border:1px solid #dce5f0;
+  border-radius:16px;box-shadow:0 20px 60px rgba(12,30,54,.2);
+}
+body.classroom-page .board-files-popup{
+  background:#fff!important;border:1px solid #dce5f0!important;
+  border-radius:16px!important;box-shadow:0 20px 60px rgba(12,30,54,.24)!important;
+}
+body.classroom-page .board-files-popup label{color:#53657e}
+body.classroom-page .board-files-close{
+  color:#50627b;background:#f5f7fa;border:1px solid #dbe4ef;
+}
+
+/* Desktop: conversation / board / attendance columns. */
+@media(min-width:60rem){
+  body.classroom-page .classroom-shell{height:calc(100dvh - 24px);margin:12px auto}
+  body.classroom-page .classroom-main{
+    display:grid;grid-template-columns:minmax(250px,290px) minmax(0,1fr) minmax(250px,290px);
+    grid-template-rows:minmax(0,1fr);gap:10px;height:100%;
+  }
+  body.classroom-page .live-card{
+    grid-column:2;grid-row:1;display:flex;flex-direction:column;
+    min-width:0;min-height:0;overflow:hidden;
+  }
+  body.classroom-page .side-card{display:contents}
+  body.classroom-page #tabChat{grid-column:1;grid-row:1}
+  body.classroom-page #tabParticipants{grid-column:3;grid-row:1}
+  body.classroom-page .room-panel{min-height:0}
+  body.classroom-page #participants,
+  body.classroom-page .chat-box{flex:1;max-height:none;min-height:0}
+  body.classroom-page .board-section{flex:1;min-height:0}
+  body.classroom-page .board-wrap{max-height:min(64svh,720px)}
+  body.classroom-page .board-video-controls{bottom:8px}
+}
+
+/* Mobile: board gets priority; side information remains usable below it. */
+@media(max-width:959px){
+  body.classroom-page .classroom-shell{
+    width:calc(100% - 16px)!important;margin:8px auto 18px!important;
+  }
+  body.classroom-page .classroom-main{display:flex;flex-direction:column;gap:9px!important;height:auto}
+  body.classroom-page .live-card{width:100%;padding:8px!important;overflow:visible}
+  body.classroom-page .stage-head{
+    display:flex;align-items:center;flex-wrap:wrap;gap:7px;
+    min-height:0;margin-bottom:8px!important;padding:8px!important;
+  }
+  body.classroom-page .stage-title{flex:1 1 100%;font-size:13px!important}
+  body.classroom-page .room-indicators{margin-inline-start:0;gap:5px}
+  body.classroom-page .stage-head #liveControls{gap:5px;max-width:100%;overflow-x:auto}
+  body.classroom-page .stage-head #liveControls .tbtn,
+  body.classroom-page .stage-head .stage-burger,
+  body.classroom-page .stage-head .stage-leave-btn{
+    width:40px;height:40px;min-width:40px;min-height:40px;
+  }
+  body.classroom-page .board-wrap{
+    width:100%;height:auto!important;aspect-ratio:16/9;
+    min-height:0!important;max-height:none!important;
+  }
+  body.classroom-page .board-toolbar{gap:5px;padding:7px 8px}
+  body.classroom-page .board-toolbar .board-primary{flex-basis:100%}
+  body.classroom-page .ink-tools{
+    flex:1 1 100%;gap:5px;padding-top:6px;
+    border-top:1px solid #e6ebf2;
+  }
+  body.classroom-page .board-toolbar .wbtn{
+    width:40px;height:40px;min-width:40px;min-height:40px;
+  }
+  body.classroom-page .board-footer{gap:5px;padding:7px 8px}
+  body.classroom-page .side-card{
+    display:flex!important;flex-direction:row;align-items:stretch;
+    gap:7px;width:100%;height:auto!important;padding:0!important;
+    background:transparent!important;border:0!important;box-shadow:none!important;
+  }
+  body.classroom-page .side-card .room-panel{
+    display:flex!important;flex:1 1 0;min-width:0;max-width:50%;
+  }
+  body.classroom-page .room-panel-head{padding:7px!important}
+  body.classroom-page .room-panel-head h2{font-size:11px!important;gap:4px}
+  body.classroom-page .room-panel-head svg{width:15px;height:15px}
+  body.classroom-page #participants{max-height:210px;padding:5px 7px}
+  body.classroom-page .user-row{gap:5px;min-height:38px;padding:4px 1px}
+  body.classroom-page .uavatar{width:27px;height:27px;font-size:11px}
+  body.classroom-page .uname-line{gap:3px}
+  body.classroom-page .uname-line b{font-size:10px}
+  body.classroom-page .usub,
+  body.classroom-page .ubadge{font-size:9px}
+  body.classroom-page .u-dur{display:none}
+  body.classroom-page .uactions{gap:2px}
+  body.classroom-page .icon-btn{width:28px;height:28px;min-width:28px;min-height:28px;padding:3px}
+  body.classroom-page .icon-btn svg{width:14px;height:14px}
+  body.classroom-page .chat-box{min-height:145px;max-height:210px;padding:6px}
+  body.classroom-page .bubble{padding:6px 7px}
+  body.classroom-page .bubble-head b{font-size:10px}
+  body.classroom-page .bubble-text{font-size:10px}
+  body.classroom-page .chat-send{padding:6px;gap:4px}
+  body.classroom-page .chat-send input{min-height:38px;font-size:12px}
+  body.classroom-page .send-btn{min-height:38px;padding:6px 8px}
+  body.classroom-page .board-video-controls{bottom:5px;padding:4px 6px;gap:4px}
+  body.classroom-page .board-video-controls button{width:30px;height:30px}
+  body.classroom-page .board-video-controls .bv-time{font-size:9px}
+}
+@media(max-width:380px){
+  body.classroom-page .classroom-shell{width:calc(100% - 10px)!important}
+  body.classroom-page .live-card{padding:6px!important}
+  body.classroom-page .stage-head #liveControls .tbtn,
+  body.classroom-page .stage-head .stage-burger,
+  body.classroom-page .stage-head .stage-leave-btn{
+    width:37px;height:37px;min-width:37px;min-height:37px;
+  }
+  body.classroom-page .side-card{gap:5px}
+  body.classroom-page .room-panel-head{padding:6px 5px!important}
+  body.classroom-page .room-panel-head h2{font-size:10px!important}
+  body.classroom-page .chat-send .send-btn{padding-inline:6px}
+}
+@media(prefers-reduced-motion:reduce){
+  body:not(.classroom-page) *,
+  body.classroom-page *{
+    animation-duration:.01ms!important;animation-iteration-count:1!important;
+    transition-duration:.01ms!important;scroll-behavior:auto!important;
+  }
+}
+
+
+/* ============================================================
+   v21 — PDF board alignment + in-flow portal navigation + users.
+   ============================================================ */
+body:not(.classroom-page) .nav-modal-backdrop[hidden]{display:none!important}
+@media(max-width:900px){
+  body:not(.classroom-page) .nav-modal-backdrop:not([hidden]){
+    position:relative!important;inset:auto!important;z-index:4!important;
+    display:block!important;padding:8px 14px 0!important;
+    background:transparent!important;backdrop-filter:none!important;
+  }
+  body:not(.classroom-page) .nav-modal{
+    width:100%!important;max-width:1680px;max-height:none!important;
+    overflow:visible!important;margin:0 auto;padding:12px!important;
+    border-radius:14px!important;border:1px solid #dce5f0!important;
+    box-shadow:0 6px 20px rgba(15,35,64,.09)!important;animation:none!important;
+  }
+  body:not(.classroom-page) .nav-modal-links{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+  body:not(.classroom-page) .nav-modal-links a{min-height:42px!important;font-size:12px!important}
+}
+@media(max-width:420px){
+  body:not(.classroom-page) .nav-modal-links{grid-template-columns:1fr!important}
+}
+body.classroom-page .board-inner .board-bg{
+  display:grid!important;place-items:center!important;overflow:hidden!important;
+  width:100%;height:100%;
+}
+body.classroom-page .pdf-page-error{
+  position:absolute;inset:0;z-index:5;display:flex;align-items:center;justify-content:center;
+  padding:18px;text-align:center;direction:rtl;color:#8b3540;
+  background:rgba(255,247,247,.96);font-size:13px;font-weight:700;line-height:1.8;
+}
+body.classroom-page .pdf-page-error[hidden]{display:none!important}
+
+/* Users administration workspace */
+body:not(.classroom-page) .users-page{display:grid;gap:16px;min-width:0}
+body:not(.classroom-page) .users-hero{
+  display:flex;align-items:center;justify-content:space-between;gap:18px;
+  padding:22px 24px;border-radius:19px;color:#fff;
+  background:linear-gradient(115deg,#12243d 0%,#183c67 62%,#176b83 100%);
+  box-shadow:0 12px 28px rgba(15,35,64,.13);
+}
+body:not(.classroom-page) .users-hero-copy{min-width:0}
+body:not(.classroom-page) .users-eyebrow{display:inline-block;margin-bottom:4px;color:#b7d7ff;font-size:11px;font-weight:800}
+body:not(.classroom-page) .users-hero h1{margin:0;color:#fff;font-size:clamp(22px,2.2vw,30px);font-weight:900}
+body:not(.classroom-page) .users-hero p{margin:5px 0 0;color:#d7e5f5;font-size:13px}
+body:not(.classroom-page) .users-hero-total{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  flex:0 0 112px;min-height:94px;border:1px solid rgba(255,255,255,.22);
+  border-radius:15px;background:rgba(255,255,255,.09);
+}
+body:not(.classroom-page) .users-hero-total strong{font-size:30px;line-height:1.25;color:#fff}
+body:not(.classroom-page) .users-hero-total span{font-size:11px;color:#d7e5f5}
+body:not(.classroom-page) .users-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+body:not(.classroom-page) .users-stat{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:74px;
+  padding:13px 15px;border:1px solid #e0e7f0;border-radius:14px;
+  background:#fff;box-shadow:0 3px 12px rgba(15,35,64,.035);
+}
+body:not(.classroom-page) .users-stat span{color:#64748b;font-size:12px;font-weight:700}
+body:not(.classroom-page) .users-stat strong{color:#1d4ed8;font-size:24px;font-weight:900;font-variant-numeric:tabular-nums}
+body:not(.classroom-page) .users-create-form{border-top:3px solid #2563eb!important}
+body:not(.classroom-page) .users-section-heading,
+body:not(.classroom-page) .users-list-heading{
+  display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:14px;
+}
+body:not(.classroom-page) .users-section-heading h2,
+body:not(.classroom-page) .users-list-heading h2{margin:1px 0 0!important;font-size:18px!important}
+body:not(.classroom-page) .users-section-kicker{color:#2563eb;font-size:10px;font-weight:900}
+body:not(.classroom-page) .users-section-note,
+body:not(.classroom-page) .users-list-heading p{margin:0;color:#7b899c;font-size:11px}
+body:not(.classroom-page) .users-form-actions{display:flex;justify-content:flex-start;margin-top:8px}
+body:not(.classroom-page) .users-list-card{min-width:0}
+body:not(.classroom-page) .users-search{display:flex;flex:0 1 320px;flex-direction:column;gap:3px;margin:0}
+body:not(.classroom-page) .users-search span{color:#64748b;font-size:11px;font-weight:800}
+body:not(.classroom-page) .users-search input{min-height:39px;font-size:13px}
+body:not(.classroom-page) .users-table-scroll{max-width:100%;overflow:auto}
+body:not(.classroom-page) .users-table{min-width:820px}
+body:not(.classroom-page) .users-table td:first-child{min-width:175px}
+body:not(.classroom-page) .user-name-cell{display:block;color:#213b5b;font-weight:800}
+body:not(.classroom-page) .users-table td:first-child small{display:block;margin-top:2px;color:#8a98aa;font-size:10px}
+body:not(.classroom-page) .user-state{display:inline-flex;padding:3px 8px;border-radius:7px;font-size:11px;font-weight:800}
+body:not(.classroom-page) .user-state.on{color:#176b43;background:#e8f7ee}
+body:not(.classroom-page) .user-state.off{color:#9b3540;background:#fff0f0}
+body:not(.classroom-page) .users-table tr[hidden]{display:none!important}
+body:not(.classroom-page) .users-empty{margin:12px 0 0;padding:12px;text-align:center;color:#64748b;background:#f7f9fc;border-radius:10px;font-size:12px}
+@media(max-width:900px){
+  body:not(.classroom-page) .users-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  body:not(.classroom-page) .users-hero{padding:17px;border-radius:15px}
+  body:not(.classroom-page) .users-hero-total{flex-basis:82px;min-height:78px}
+  body:not(.classroom-page) .users-hero-total strong{font-size:25px}
+}
+@media(max-width:520px){
+  body:not(.classroom-page) .users-hero{align-items:flex-start}
+  body:not(.classroom-page) .users-hero p{font-size:11px}
+  body:not(.classroom-page) .users-section-heading,
+  body:not(.classroom-page) .users-list-heading{align-items:stretch;flex-direction:column}
+  body:not(.classroom-page) .users-section-note{display:none}
+  body:not(.classroom-page) .users-search{flex-basis:auto;width:100%}
+}
+
+
+/* ============================================================
+   v22 — mobile whiteboard input and balanced desktop portal frame.
+   ============================================================ */
+body.classroom-page .board-wrap{
+  touch-action:none!important;
+  overscroll-behavior:contain;
+  -webkit-tap-highlight-color:transparent;
+}
+body.classroom-page .board-inner,
+body.classroom-page .board-inner .board-bg,
+body.classroom-page .board-inner .board-bg *{
+  -webkit-user-select:none;
+  user-select:none;
+}
+body.classroom-page .board-inner .board-bg{pointer-events:none!important}
+body.classroom-page #boardCanvas{
+  z-index:2!important;
+  pointer-events:auto!important;
+  touch-action:none!important;
+  -webkit-user-select:none;
+  user-select:none;
+  -webkit-touch-callout:none;
+}
+body.classroom-page .wb-laser-canvas,
+body.classroom-page .wb-laser{pointer-events:none!important}
+body.classroom-page .board-viewer-hint{
+  display:none;
+  margin:5px 0 0;
+  padding:7px 10px;
+  border:1px solid #dbe7f7;
+  border-radius:9px;
+  background:#f4f8ff;
+  color:#526782;
+  font-size:11px;
+  line-height:1.8;
+}
+@media(max-width:959px){
+  body.classroom-page .board-wrap{isolation:isolate;overscroll-behavior:contain}
+  body.classroom-page .board-toolbar{max-width:100%;overflow-x:auto;overflow-y:hidden}
+  body.classroom-page .board-toolbar .ink-tools{display:flex;align-items:center;gap:5px;flex:1 1 100%;min-width:0}
+  body.classroom-page .board-footer .view-tools{display:flex;align-items:center;gap:5px}
+  body.classroom-page .board-footer .wbtn{min-width:40px;min-height:40px}
+  body.classroom-page .board-viewer-hint{display:block}
+}
+@media(min-width:901px){
+  body:not(.classroom-page) .layout{
+    display:grid!important;
+    grid-template-columns:220px minmax(0,1fr)!important;
+    width:min(calc(100% - 36px),1440px)!important;
+    max-width:1440px!important;
+    margin-inline:auto!important;
+    padding:22px 18px 34px!important;
+    gap:20px!important;
+    align-items:start!important;
+  }
+  body:not(.classroom-page) .sidebar{
+    width:auto!important;
+    min-width:0!important;
+    max-width:220px!important;
+    height:fit-content!important;
+    max-height:calc(100dvh - 104px)!important;
+  }
+  body:not(.classroom-page) .main{
+    width:100%!important;
+    max-width:100%!important;
+    min-width:0!important;
+  }
+  body:not(.classroom-page) .main :is(.card,.panel,.section-card,form,.grid,.field-row){
+    min-width:0;
+    max-width:100%;
+  }
+  body:not(.classroom-page) .main .field-row{
+    grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+  body:not(.classroom-page) .main :is(input,select,textarea){min-width:0}
+  body:not(.classroom-page) .main table{max-width:100%}
+}
+
+
+/* ============================================================
+   v23 — public page width + centered PDF page frame.
+   ============================================================ */
+
+/* Anonymous landing/login pages have no sidebar: never reserve its grid track. */
+@media(min-width:901px){
+  body:not(.classroom-page) .layout.public-layout{
+    display:block!important;
+    width:min(calc(100% - 40px),1240px)!important;
+    max-width:1240px!important;
+    margin-inline:auto!important;
+    padding:26px 18px 42px!important;
+  }
+  body:not(.classroom-page) .layout.public-layout>.main{
+    display:block!important;
+    width:100%!important;
+    max-width:100%!important;
+    min-width:0!important;
+    margin:0!important;
+    padding:0 0 24px!important;
+  }
+  body:not(.classroom-page) .layout.public-layout .landing-hero{
+    width:100%;
+  }
+  body:not(.classroom-page) .layout.public-layout .grid{
+    grid-template-columns:repeat(3,minmax(0,1fr));
+  }
+  body:not(.classroom-page) .layout.public-layout .steps{
+    grid-template-columns:repeat(3,minmax(0,1fr));
+  }
+  body:not(.classroom-page) .layout.public-layout .login-wrap{
+    width:min(100%,460px);
+    max-width:460px;
+    margin:clamp(32px,7vh,76px) auto;
+  }
+}
+
+/* PDF image sits centered in the whole logical board, not at its top-left edge. */
+body.classroom-page .board-inner .board-bg .pdf-page-frame{
+  position:absolute!important;
+  inset:0!important;
+  display:flex!important;
+  align-items:center!important;
+  justify-content:center!important;
+  width:100%!important;
+  height:100%!important;
+  max-width:none!important;
+  max-height:none!important;
+  overflow:hidden!important;
+  margin:0!important;
+  padding:0!important;
+  pointer-events:none!important;
+}
+body.classroom-page .board-inner .board-bg .pdf-page-frame>.pdf-page-img{
+  position:relative!important;
+  inset:auto!important;
+  display:block!important;
+  flex:0 1 auto!important;
+  width:auto!important;
+  height:auto!important;
+  min-width:0!important;
+  min-height:0!important;
+  max-width:100%!important;
+  max-height:100%!important;
+  margin:auto!important;
+  padding:0!important;
+  border:0!important;
+  object-fit:contain!important;
+  object-position:center center!important;
+}
+@media(max-width:900px){
+  body:not(.classroom-page) .layout.public-layout{
+    display:block!important;
+    width:100%!important;
+    max-width:none!important;
+    padding:16px 14px 30px!important;
+  }
+  body:not(.classroom-page) .layout.public-layout>.main{
+    width:100%!important;
+    max-width:100%!important;
+    padding:0 0 14px!important;
+  }
+}
+@media(max-width:640px){
+  body:not(.classroom-page) .layout.public-layout .grid{
+    grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+}
+
+
+/* ============================================================
+   v24 — unified classroom whiteboard workspace.
+   One viewport, one scale system, explicit PDF page fitting,
+   accessible tool states, and touch-sized controls.
+   ============================================================ */
+body.classroom-page .board-section{
+  display:flex!important;flex-direction:column!important;min-width:0!important;min-height:0!important;
+  overflow:hidden!important;background:#fff!important;border:1px solid #d9e2ed!important;
+  border-radius:16px!important;box-shadow:0 8px 26px rgba(15,35,64,.06)!important;
+}
+body.classroom-page .board-toolbar{
+  position:relative!important;display:flex!important;flex-wrap:nowrap!important;
+  align-items:center!important;justify-content:space-between!important;gap:12px!important;
+  width:100%!important;min-height:58px!important;margin:0!important;padding:8px 12px!important;
+  overflow-x:auto!important;overflow-y:hidden!important;overscroll-behavior-x:contain;
+  scrollbar-width:none;background:#f8fafc!important;border:0!important;
+  border-bottom:1px solid #e2e8f0!important;border-radius:0!important;box-shadow:none!important;
+}
+body.classroom-page .board-toolbar::-webkit-scrollbar,
+body.classroom-page .board-footer::-webkit-scrollbar{display:none}
+body.classroom-page .board-primary{flex:0 0 auto!important;min-width:max-content;margin-inline-start:auto}
+body.classroom-page .board-heading{display:flex;align-items:center;gap:8px}
+body.classroom-page .board-heading h2{margin:0!important;color:#1e3552!important;font-size:13px!important;font-weight:800!important}
+body.classroom-page .board-heading svg{color:#2563eb}
+body.classroom-page .ink-tools{
+  display:flex!important;align-items:center!important;flex:0 0 auto!important;flex-wrap:nowrap!important;
+  gap:6px!important;min-width:max-content;padding:3px 5px;border:1px solid #e1e8f1;
+  border-radius:12px;background:#fff;
+}
+body.classroom-page .ink-tools .wbtn,
+body.classroom-page .board-footer .wbtn{
+  width:42px!important;height:42px!important;min-width:42px!important;min-height:42px!important;
+  display:inline-flex!important;align-items:center!important;justify-content:center!important;
+  border:1px solid #dbe4ef!important;border-radius:11px!important;background:#fff!important;
+  color:#405774!important;box-shadow:0 1px 2px rgba(15,35,64,.035)!important;
+  transition:background .14s,border-color .14s,color .14s,box-shadow .14s;
+}
+body.classroom-page .ink-tools .wbtn:hover,
+body.classroom-page .board-footer .wbtn:hover{
+  color:#1d4ed8!important;background:#f1f6ff!important;border-color:#bfd5f7!important;
+}
+body.classroom-page .ink-tools .wbtn.active{
+  color:#174ea6!important;background:#eaf2ff!important;border-color:#8cb5f3!important;
+  box-shadow:inset 0 0 0 1px #c8dcfb!important;
+}
+body.classroom-page .ink-tools .wbtn.danger{color:#b42332!important}
+body.classroom-page .ink-tools #brushColor{
+  width:40px!important;height:40px!important;min-width:40px!important;min-height:40px!important;
+  padding:4px!important;border:1px solid #d8e1eb!important;border-radius:11px!important;
+  background:#fff!important;cursor:pointer;
+}
+body.classroom-page .ink-tools #brushSize{
+  width:92px!important;min-width:76px!important;height:34px!important;min-height:34px!important;
+  margin:0 2px!important;padding:0!important;accent-color:#2563eb;cursor:pointer;
+}
+body.classroom-page .board-wrap{
+  position:relative!important;display:block!important;flex:0 0 auto!important;width:100%!important;
+  height:auto!important;aspect-ratio:16/9!important;min-height:0!important;max-height:none!important;
+  overflow:hidden!important;background:#edf2f7!important;border:0!important;border-radius:0!important;
+  box-shadow:none!important;touch-action:none!important;overscroll-behavior:contain;isolation:isolate;
+}
+body.classroom-page .board-inner{
+  position:absolute!important;transform-origin:0 0!important;background:#edf2f7!important;
+  background-image:radial-gradient(rgba(100,116,139,.17) .75px,transparent .9px)!important;
+  background-size:20px 20px!important;overflow:visible!important;
+}
+body.classroom-page .board-inner .board-bg{
+  position:absolute!important;inset:0!important;display:block!important;width:100%!important;height:100%!important;
+  z-index:0!important;overflow:hidden!important;background:transparent!important;pointer-events:none!important;
+}
+body.classroom-page .board-inner .board-bg .pdf-page-frame{
+  position:absolute!important;inset:0!important;display:block!important;width:100%!important;height:100%!important;
+  margin:0!important;padding:0!important;overflow:hidden!important;background:transparent!important;
+}
+body.classroom-page .board-inner .board-bg .pdf-page-frame>.pdf-page-img{
+  display:block!important;box-sizing:border-box!important;max-width:none!important;max-height:none!important;
+  border:1px solid #d8e1eb!important;border-radius:2px!important;background:#fff!important;
+  box-shadow:0 9px 28px rgba(15,35,64,.18)!important;object-fit:fill!important;object-position:center center!important;
+}
+body.classroom-page .board-bg iframe,
+body.classroom-page .board-bg>img:not(.pdf-page-img),
+body.classroom-page .board-bg video{
+  display:block;width:100%;height:100%;border:0;object-fit:contain;background:#fff;
+}
+body.classroom-page .board-video-layer{
+  position:absolute!important;inset:0!important;z-index:1!important;background:transparent!important;pointer-events:none!important;
+}
+body.classroom-page #boardCanvas{
+  position:absolute!important;inset:0!important;z-index:2!important;display:block!important;
+  width:100%!important;height:100%!important;pointer-events:auto!important;touch-action:none!important;
+  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
+}
+body.classroom-page .wb-laser-canvas{
+  position:absolute!important;inset:0!important;z-index:3!important;width:100%!important;height:100%!important;pointer-events:none!important;
+}
+body.classroom-page .wb-laser{position:absolute!important;z-index:4!important;pointer-events:none!important}
+body.classroom-page .board-footer{
+  display:flex!important;align-items:center!important;justify-content:space-between!important;flex-wrap:nowrap!important;
+  gap:8px!important;min-height:56px!important;padding:7px 10px!important;overflow-x:auto!important;overflow-y:hidden!important;
+  scrollbar-width:none;background:#fff!important;border-top:1px solid #e4eaf0!important;
+}
+body.classroom-page .board-footer .view-tools,
+body.classroom-page .board-footer .wb-page-group{
+  display:flex!important;align-items:center!important;gap:5px!important;flex-wrap:nowrap!important;
+}
+body.classroom-page .board-footer .view-tools{flex:0 0 auto;margin-inline-start:auto!important}
+body.classroom-page .board-footer .wb-page-group{flex:0 0 auto;margin-inline:auto!important}
+body.classroom-page .board-footer .zoom-label{
+  min-width:46px;text-align:center;color:#52657f;font-size:12px;font-variant-numeric:tabular-nums;font-weight:700;
+}
+body.classroom-page .board-footer .board-page{
+  flex:0 0 auto;min-width:54px;text-align:center;padding:5px 8px;border:1px solid #e0e7ef;
+  border-radius:9px;background:#f8fafc;color:#63748b;font-size:11px;
+}
+body.classroom-page .board-footer .present-file-btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:0 0 auto;min-height:42px;
+  padding:7px 12px;border:1px solid #d4e3f8;border-radius:10px;background:#f0f6ff;
+  color:#1d4ed8;font-weight:800;font-size:12px;
+}
+body.classroom-page .board-footer .board-fs-btn{flex:0 0 auto}
+body.classroom-page .board-viewer-hint{
+  display:none;margin:0;padding:6px 12px;color:#64748b;background:#f8fafc;
+  border-top:1px solid #edf1f6;font-size:11px;line-height:1.7;
+}
+@media(max-width:959px){
+  body.classroom-page .board-section{border-radius:13px!important}
+  body.classroom-page .board-toolbar{min-height:56px!important;justify-content:flex-start!important;gap:10px!important;padding:7px 9px!important}
+  body.classroom-page .board-primary{flex:0 0 auto!important}
+  body.classroom-page .ink-tools{gap:5px!important}
+  body.classroom-page .ink-tools .wbtn,
+  body.classroom-page .board-footer .wbtn{
+    width:44px!important;height:44px!important;min-width:44px!important;min-height:44px!important;
+  }
+  body.classroom-page .board-footer{min-height:58px!important;padding:6px 8px!important;gap:6px!important}
+  body.classroom-page .board-viewer-hint{display:block}
+}
+@media(max-width:480px){
+  body.classroom-page .board-toolbar{gap:7px!important}
+  body.classroom-page .board-heading h2{font-size:12px!important}
+  body.classroom-page .ink-tools #brushSize{width:62px!important;min-width:62px!important}
+  body.classroom-page .ink-tools #brushColor{width:38px!important;height:38px!important;min-width:38px!important}
+  body.classroom-page .board-footer .present-file-btn{padding-inline:9px}
+  body.classroom-page .board-footer .zoom-label{min-width:38px}
+}
+body.classroom-page .board-section:fullscreen{
+  width:100%!important;height:100%!important;max-width:none!important;display:flex!important;
+  flex-direction:column!important;padding:8px!important;background:#eef3f8!important;overflow:hidden!important;
+}
+body.classroom-page .board-section:fullscreen .board-wrap{
+  width:min(100%,177.78dvh)!important;max-width:100%!important;align-self:center;
+  flex:1 1 auto!important;height:auto!important;min-height:0!important;aspect-ratio:16/9!important;
+}
+
+
+/* v25 — lock the transformed board and drawing canvas to the board viewport,
+   never to the page or the surrounding participant/chat flex columns. */
+body.classroom-page .board-wrap{
+  position:relative!important;
+  contain:layout paint;
+}
+body.classroom-page .board-inner{
+  position:absolute!important;
+  inset:0 auto auto 0!important;
+  left:0!important;top:0!important;right:auto!important;bottom:auto!important;
+  width:1600px!important;height:900px!important;
+  transform-origin:0 0!important;
+}
+body.classroom-page .board-inner #boardCanvas{
+  position:absolute!important;
+  inset:0 auto auto 0!important;
+  left:0!important;top:0!important;right:auto!important;bottom:auto!important;
+  width:1600px!important;height:900px!important;
+  max-width:none!important;max-height:none!important;
+}
+body.classroom-page .board-inner .board-bg,
+body.classroom-page .board-inner .board-video-layer,
+body.classroom-page .board-inner .wb-laser-canvas{
+  position:absolute!important;inset:0!important;
+  width:1600px!important;height:900px!important;
+}
+
+/* All-source recording controls */
+.recording-sources-card{max-width:720px;max-height:88dvh;overflow:auto}
+.recording-sources-card h3{margin-top:0}
+.recording-audio-options{display:flex;gap:18px;flex-wrap:wrap;margin:12px 0;padding:10px 12px;background:#f1f5f9;border-radius:10px}
+.recording-audio-options label{display:flex;align-items:center;gap:7px;margin:0;color:#334155;cursor:pointer}
+.recording-audio-options input,.recording-source-check input{width:auto;min-width:18px;height:18px;margin:0;accent-color:var(--primary)}
+.recording-sources-list{display:grid;gap:8px;margin:14px 0}
+.recording-source-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid #dbe4ef;border-radius:11px;background:#f8fafc}
+.recording-source-check{display:flex;align-items:center;gap:10px;margin:0;flex:1;min-width:0;flex-wrap:wrap}
+.recording-source-check span{display:flex;flex-direction:column;min-width:0;flex:1}
+.recording-source-toggle{white-space:nowrap;flex:none;min-width:142px}
+.recording-source-toggle[aria-pressed="true"]{background:#dcfce7;color:#166534;border-color:#86efac}
+.recording-source-toggle[aria-pressed="false"]{background:#f1f5f9;color:#64748b}
+.recording-source-check b{color:#1e293b;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.recording-source-check small{color:#64748b;font-size:12px}
+.recording-main-button{white-space:nowrap;flex:none}
+.recording-main-button[aria-pressed="true"]{background:#dcfce7;color:#166534;border-color:#86efac}
+@media(max-width:600px){
+  .recording-source-row{align-items:stretch;flex-direction:column}
+  .recording-main-button{align-self:flex-start}
+  .recording-audio-options{display:grid;gap:8px}
+}
