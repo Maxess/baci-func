@@ -611,7 +611,9 @@ func pushConnNow(up *rtpUpConnection, g *group.Group, cs []group.Client) {
 	up.mu.Unlock()
 
 	for _, c := range cs {
-		c.PushConn(g, up.id, up, tracks, replace)
+		// Disk writers have their own ordered, non-blocking queue.  Web
+		// clients keep using their action queue as before.
+		_ = pushConnToClient(c, g, up.id, up, tracks, replace)
 	}
 }
 

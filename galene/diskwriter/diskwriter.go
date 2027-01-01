@@ -26,6 +26,7 @@ import (
 	"github.com/jech/galene/conn"
 	"github.com/jech/galene/group"
 	"github.com/jech/galene/rtptime"
+	"github.com/jech/galene/unbounded"
 )
 
 const (
@@ -65,10 +66,29 @@ func pauseKey(connection recordingConnection) string {
 	return connection.owner + "\x00" + connection.label
 }
 
+type diskOperation struct {
+	group         *group.Group
+	id            string
+	up            conn.Up
+	tracks        []conn.UpTrack
+	replace       string
+	closeRecorder bool
+}
+
 type Client struct {
 	group *group.Group
 	id    string
 	root  *os.Root
+
+	// Protocol clients must never wait for a disk flush while handling a
+	// WebSocket message or action.  PushConnAsync puts operations on this
+	// per-recorder queue; the worker preserves their order while the
+	// client's own mutex continues to protect the recording state.
+	ops       *unbounded.Channel[diskOperation]
+	opsDone   chan struct{}
+	opsMu     sync.Mutex
+	opsStart  sync.Once
+	opsClosed bool
 
 	mu             sync.Mutex
 	down           map[string]*diskConn
@@ -110,11 +130,83 @@ func New(g *group.Group) (*Client, error) {
 
 	return &Client{
 		group: g, id: newId(), root: root,
+		ops:            unbounded.New[diskOperation](),
+		opsDone:        make(chan struct{}),
 		paused:         make(map[string]*pausedRecording),
 		pendingReplace: make(map[string]string),
 		operators:      make(map[string]string),
 		pauseWindow:    RecordingPauseWindow,
 	}, nil
+}
+
+func (client *Client) startOperations() {
+	client.opsStart.Do(func() {
+		go client.runOperations()
+	})
+}
+
+func (client *Client) stopOperations() {
+	client.opsMu.Lock()
+	defer client.opsMu.Unlock()
+	if client.opsClosed {
+		return
+	}
+	client.opsClosed = true
+	close(client.opsDone)
+}
+
+// PushConnAsync queues a connection update without waiting for file I/O.
+// The queue is per recorder, so updates from different protocol clients
+// cannot overtake one another inside this recorder.
+func (client *Client) PushConnAsync(g *group.Group, id string, up conn.Up, tracks []conn.UpTrack, replace string) error {
+	client.opsMu.Lock()
+	defer client.opsMu.Unlock()
+	if client.opsClosed {
+		return ErrClientClosed
+	}
+	client.startOperations()
+	client.ops.Put(diskOperation{
+		group: g, id: id, up: up,
+		tracks: append([]conn.UpTrack(nil), tracks...), replace: replace,
+	})
+	return nil
+}
+
+// CloseAsync queues finalization behind earlier connection updates.  It
+// returns immediately so an unrecord request can detach the RECORDING
+// client and confirm the browser without waiting for the file flush.
+func (client *Client) CloseAsync() error {
+	client.opsMu.Lock()
+	defer client.opsMu.Unlock()
+	if client.opsClosed {
+		return nil
+	}
+	client.startOperations()
+	client.ops.Put(diskOperation{closeRecorder: true})
+	return nil
+}
+
+func (client *Client) runOperations() {
+	for {
+		select {
+		case <-client.ops.Ch:
+			for _, operation := range client.ops.Get() {
+				if operation.closeRecorder {
+					if err := client.Close(); err != nil {
+						log.Printf("Disk writer close: %v", err)
+					}
+					return
+				}
+				err := client.PushConn(operation.group, operation.id, operation.up,
+					operation.tracks, operation.replace)
+				if err != nil && !errors.Is(err, ErrClientClosed) {
+					log.Printf("PushConn: %v", err)
+				}
+			}
+		case <-client.opsDone:
+			return
+		}
+	}
 }
 
 func (client *Client) Group() *group.Group {
@@ -257,6 +349,7 @@ func (client *Client) closeLocked() error {
 		return nil
 	}
 	client.closed = true
+	client.stopOperations()
 	if client.groupPauseTimer != nil {
 		client.groupPauseTimer.Stop()
 		client.groupPauseTimer = nil
@@ -443,7 +536,7 @@ func (client *Client) PausedRecording(owner string) (time.Time, bool) {
 
 // Stop finalizes every recorder in g.  It is used when the portal ends a
 // class for everyone: detaching first tells browsers that recording ended,
-// while closing in a goroutine keeps the HTTP request responsive during a
+// while queueing the close keeps the HTTP request responsive during a
 // large final flush.  The portal's closed-class scanner retries until the
 // resulting files are stable.
 func Stop(g *group.Group) {
@@ -456,11 +549,9 @@ func Stop(g *group.Group) {
 			continue
 		}
 		group.DelClient(disk)
-		go func(d *Client) {
-			if err := d.Close(); err != nil {
-				log.Printf("Disk writer close: %v", err)
-			}
-		}(disk)
+		if err := disk.CloseAsync(); err != nil {
+			log.Printf("Disk writer close: %v", err)
+		}
 	}
 }
 

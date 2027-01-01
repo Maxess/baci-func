@@ -210,6 +210,16 @@ func addUpConn(c *webClient, id, label string, offer string) (*rtpUpConnection, 
 
 var ErrUserMismatch = errors.New("user id mismatch")
 
+// pushConnToClient keeps disk finalization off the protocol client's
+// synchronous action loop.  Other clients retain the existing queued
+// PushConn behavior.
+func pushConnToClient(client group.Client, g *group.Group, id string, up conn.Up, tracks []conn.UpTrack, replace string) error {
+	if disk, ok := client.(*diskwriter.Client); ok {
+		return disk.PushConnAsync(g, id, up, tracks, replace)
+	}
+	return client.PushConn(g, id, up, tracks, replace)
+}
+
 // delUpConn deletes an up connection.  If push is closed, the close is
 // pushed to all corresponding down connections.
 func delUpConn(c *webClient, id string, userId string, push bool) error {
@@ -246,27 +256,15 @@ func delUpConn(c *webClient, id string, userId string, push bool) error {
 	if push && g != nil {
 		for _, cc := range g.GetClients(c) {
 			// Closing a disk connection flushes and closes its media files.
-			// That can block in DelLocal or the file writer.  The classroom
-			// sends the composite stream close immediately before unrecord;
-			// doing this synchronously would keep the clientLoop busy and
-			// starve the following unrecord message.  Keep the disk writer's
-			// lock held for the whole asynchronous close so Client.Close
-			// still waits for finalization when it races with this push.
-			if _, ok := cc.(*diskwriter.Client); ok {
-				go func(client group.Client) {
-					err := client.PushConn(g, id, nil, nil, replace)
-					// An explicit unrecord may win the race and finalize the
-					// writer before this notification starts.  Its Close has
-					// already finalized the connection, so this is not an
-					// operational error worth logging.
-					if err != nil && !errors.Is(err, diskwriter.ErrClientClosed) {
-						log.Printf("PushConn: %v", err)
-					}
-				}(cc)
-				continue
-			}
-			err := cc.PushConn(g, id, nil, nil, replace)
-			if err != nil {
+			// That can block in DelLocal or the file writer.  Queue it on
+			// the recorder instead of keeping this clientLoop busy; the
+			// classroom sends the composite stream close immediately before
+			// unrecord, and the following message must still be handled.
+			err := pushConnToClient(cc, g, id, nil, nil, replace)
+			// An explicit unrecord may win the race and finalize the writer
+			// before this notification starts.  That expected race is not an
+			// operational error worth logging.
+			if err != nil && !errors.Is(err, diskwriter.ErrClientClosed) {
 				log.Printf("PushConn: %v", err)
 			}
 		}
@@ -1223,8 +1221,8 @@ func handleAction(c *webClient, a any) error {
 			for i, t := range tracks {
 				ts[i] = t
 			}
-			err := a.target.PushConn(g, u.id, u, ts, replace)
-			if err != nil {
+			err := pushConnToClient(a.target, g, u.id, u, ts, replace)
+			if err != nil && !errors.Is(err, diskwriter.ErrClientClosed) {
 				log.Printf("PushConn: %v", err)
 			}
 		}
@@ -1811,16 +1809,13 @@ func handleClientMessage(c *webClient, m clientMessage) error {
 				disk, ok := cc.(*diskwriter.Client)
 				if ok {
 					// Detach first so every browser receives the delete event
-					// immediately.  Closing flushes buffered camera/screen
-					// tracks and can block; doing it synchronously here would
-					// stall this client's message loop and make unrecord appear
-					// to do nothing until those streams are closed.
+					// immediately.  Queue finalization behind earlier disk
+					// operations instead of blocking this client's message
+					// loop while buffered camera/screen tracks are flushed.
 					group.DelClient(disk)
-					go func(d *diskwriter.Client) {
-						if err := d.Close(); err != nil {
-							log.Printf("Disk writer close: %v", err)
-						}
-					}(disk)
+					if err := disk.CloseAsync(); err != nil {
+						log.Printf("Disk writer close: %v", err)
+					}
 				}
 			}
 		case "pause-record", "resume-record":

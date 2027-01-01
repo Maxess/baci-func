@@ -98,7 +98,7 @@ func (c *WhipClient) RequestConns(target group.Client, g *group.Group, id string
 	for i, t := range tracks {
 		ts[i] = t
 	}
-	target.PushConn(g, up.Id(), up, ts, "")
+	_ = pushConnToClient(target, g, up.Id(), up, ts, "")
 	return nil
 }
 
@@ -127,7 +127,7 @@ func (c *WhipClient) Close() error {
 		c.connection.pc.Close()
 		c.connection = nil
 		for _, c := range g.GetClients(c) {
-			c.PushConn(g, id, nil, nil, "")
+			_ = pushConnToClient(c, g, id, nil, nil, "")
 		}
 		c.connection = nil
 	}
