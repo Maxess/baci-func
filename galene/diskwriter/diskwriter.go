@@ -618,7 +618,7 @@ func (conn *diskConn) open(extension string) error {
 		return errors.New("already open")
 	}
 
-	file, err := openDiskFile(conn.client.root, conn.username, extension)
+	file, err := openDiskFileLabel(conn.client.root, conn.username, conn.label, extension)
 	if err != nil {
 		return err
 	}
@@ -671,6 +671,16 @@ func sanitise(s string) string {
 }
 
 func openDiskFile(root *os.Root, username, extension string) (*os.File, error) {
+	return openDiskFileLabel(root, username, "", extension)
+}
+
+// openDiskFileLabel keeps the stream label in the filename.  Galene already
+// carries labels such as camera, screenshare and classrecording on upstream
+// connections; without this suffix the portal cannot distinguish a composed
+// class recording from an ordinary camera or screen segment after a
+// reconnect.  The @ separator is deliberately outside the username/counter
+// grammar used by existing portal recordings, so old filenames remain valid.
+func openDiskFileLabel(root *os.Root, username, label, extension string) (*os.File, error) {
 	filenameFormat := "2006-01-02T15:04:05.000"
 	if runtime.GOOS == "windows" {
 		filenameFormat = "2006-01-02T15-04-05-000"
@@ -680,14 +690,29 @@ func openDiskFile(root *os.Root, username, extension string) (*os.File, error) {
 	if username != "" {
 		filename = filename + "-" + sanitise(username)
 	}
+	label = sanitise(label)
+	// Labels are protocol identifiers, not user-supplied path components.
+	// Keep the suffix conservative even if a third-party client sends an
+	// unusual label.
+	label = strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || r == '-' || r == '_' {
+			return r
+		}
+		return '-'
+	}, label)
 	for counter := 0; counter < 100; counter++ {
 		var fn string
-		if counter == 0 {
+		suffix := ""
+		if counter > 0 {
+			suffix = fmt.Sprintf("-%02d", counter)
+		}
+		if label != "" {
+			fn = fmt.Sprintf("%v%v@%v.%v", filename, suffix, label, extension)
+		} else if counter == 0 {
 			fn = fmt.Sprintf("%v.%v", filename, extension)
 		} else {
-			fn = fmt.Sprintf("%v-%02d.%v",
-				filename, counter, extension,
-			)
+			fn = fmt.Sprintf("%v%v.%v", filename, suffix, extension)
 		}
 
 		f, err := root.OpenFile(

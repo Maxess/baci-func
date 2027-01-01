@@ -6,10 +6,10 @@
 #
 # First install is the plain clone in README.md:
 #   git clone -b arena/17da2057-baci-func https://github.com/Maxess/baci-func.git
-#   cd baci-func && sudo sh deploy/install.sh --portal-domain class.example.ir --meet-domain media.example.ir
+#   cd baci-func && sudo sh deploy/install.sh --portal-domain class.8melk.ir --meet-domain media.8melk.ir
 #
 # This script is for re-running/updating installs afterwards:
-#   sudo sh deploy/bootstrap.sh --portal-domain class.example.ir --meet-domain media.example.ir
+#   sudo sh deploy/bootstrap.sh --portal-domain class.8melk.ir --meet-domain media.8melk.ir
 #
 # All arguments are passed through to deploy/install.sh.
 set -eu

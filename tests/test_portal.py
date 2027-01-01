@@ -760,6 +760,22 @@ class PortalTest(unittest.TestCase):
         cleanup_recording_sources(self.db, row1)
         self.assertFalse(os.path.exists(src))
 
+    def test_cleanup_preserves_unscanned_composite_session(self):
+        from portal.recording_worker import cleanup_recording_sources
+        root = os.path.join(self.tmp.name, "cleanup-session")
+        raw = os.path.join(root, "2026-01-01T10:00:00.000-teacher.webm")
+        composite = os.path.join(
+            root, "2026-01-01T10:00:01.000-teacher@classrecording.webm")
+        self._write_old_file(raw, b"raw")
+        self._write_old_file(composite, b"composite")
+        job_id = queue_recording(self.db, title="old job", source_path=raw,
+                                 tracks=[raw])
+        row = self.db.conn.execute(
+            "SELECT * FROM recordings WHERE id=?", (job_id,)).fetchone()
+        cleanup_recording_sources(self.db, row)
+        self.assertTrue(os.path.exists(raw), "raw sibling must remain for atomic retry")
+        self.assertTrue(os.path.exists(composite), "unscanned composite must not be deleted")
+
     def test_bot_group_assignment_and_bridge_attendance(self):
         cls = self.create_class()
         # Groups the school bots sit in, synced from the site plugin.
@@ -1604,6 +1620,37 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn("-vf", cmd)
         self.assertEqual(cmd[-1], "/out/x.mp4")
 
+    def test_composite_track_label_and_timeline_command(self):
+        from portal.session_recordings import (
+            _file_meta, build_composite_command, parse_galene_recording_name,
+        )
+        first = "/r/2026-01-01T10:00:00.000-teacher@classrecording.webm"
+        second = "/r/2026-01-01T10:05:00.000-teacher-01@classrecording.webm"
+        info = parse_galene_recording_name(second)
+        self.assertEqual((info["username"], info["counter"], info["label"]),
+                         ("teacher", 1, "classrecording"))
+        metas = [_file_meta(first), _file_meta(second)]
+        probes = {m["path"]: {"has_video": True, "has_audio": True,
+                              "duration": 12.5} for m in metas}
+        cmd = build_composite_command("/usr/bin/ffmpeg", tracks=metas,
+                                      probes=probes, dst="/out/class.mp4")
+        joined = " ".join(cmd)
+        self.assertIn("concat=n=2:v=1:a=1", joined)
+        self.assertIn("[v0][a0][v1][a1]concat", joined)
+        self.assertIn("scale=1280:720", joined)
+        self.assertIn("+faststart", cmd)
+        self.assertNotIn("-vf", cmd)
+        # A partial segment without the classroom mix is rejected rather
+        # than silently producing a video without microphone audio.
+        probes[first]["has_audio"] = False
+        with self.assertRaises(ValueError):
+            build_composite_command("/usr/bin/ffmpeg", tracks=metas[:1],
+                                    probes=probes, dst="/out/class.mp4")
+        probes[first] = {"has_video": True, "has_audio": True, "probed": False}
+        with self.assertRaises(ValueError):
+            build_composite_command("/usr/bin/ffmpeg", tracks=metas[:1],
+                                    probes=probes, dst="/out/class.mp4")
+
     def _write_old_file(self, path, data=b"x"):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "wb") as fh:
@@ -1642,6 +1689,79 @@ class PortalTest(unittest.TestCase):
         self.db.set_setting("recording_render_mode", "copy")
         result2 = scan_recordings(self.db, root2, created_by=1)
         self.assertEqual(result2["jobs"], 2)
+
+    def test_scan_keeps_composite_and_raw_tracks_as_one_copy_session(self):
+        from portal.session_recordings import scan_recordings
+        cls = self.create_class()
+        root = os.path.join(self.tmp.name, "composite-recordings")
+        group = cls["galene_group"]
+        paths = [
+            os.path.join(root, group, "2026-01-01T10:00:00.000-teacher.webm"),
+            os.path.join(root, group, "2026-01-01T10:00:01.000-teacher@classrecording.webm"),
+            os.path.join(root, group, "2026-01-01T10:01:00.000-teacher-01@classrecording.webm"),
+        ]
+        for path in paths:
+            self._write_old_file(path)
+        self.db.set_setting("recording_render_mode", "copy")
+        result = scan_recordings(self.db, root, created_by=1)
+        self.assertEqual(result["jobs"], 1)
+        job = self.db.conn.execute("SELECT * FROM recordings").fetchone()
+        self.assertEqual(job["render_mode"], "copy")
+        self.assertEqual(len(json.loads(job["tracks_json"])), 3)
+        self.assertEqual(scan_recordings(self.db, root, created_by=1)["jobs"], 0)
+
+    def test_composite_scan_waits_for_unstable_raw_sibling(self):
+        from portal.session_recordings import scan_recordings
+        cls = self.create_class()
+        root = os.path.join(self.tmp.name, "composite-unstable")
+        group = cls["galene_group"]
+        raw = os.path.join(root, group, "2026-01-01T10:00:00.000-teacher.webm")
+        composite = os.path.join(
+            root, group, "2026-01-01T10:00:01.000-teacher@classrecording.webm")
+        self._write_old_file(raw)
+        self._write_old_file(composite)
+        now = datetime.now().timestamp()
+        os.utime(raw, (now, now))
+        self.db.set_setting("recording_render_mode", "copy")
+        self.assertEqual(scan_recordings(
+            self.db, root, stable_sec=120, created_by=1)["jobs"], 0)
+        self.assertEqual(self.db.conn.execute(
+            "SELECT COUNT(*) FROM recordings").fetchone()[0], 0)
+        old = now - 121
+        os.utime(raw, (old, old))
+        self.assertEqual(scan_recordings(
+            self.db, root, stable_sec=120, created_by=1)["jobs"], 1)
+        job = self.db.conn.execute("SELECT * FROM recordings").fetchone()
+        self.assertEqual(set(json.loads(job["tracks_json"])), {raw, composite})
+
+    def test_composite_arrival_upgrades_raw_only_job(self):
+        from portal.session_recordings import scan_recordings
+        cls = self.create_class()
+        root = os.path.join(self.tmp.name, "composite-upgrade")
+        group = cls["galene_group"]
+        raw = os.path.join(root, group, "2026-01-01T10:00:00.000-teacher@camera.webm")
+        # Include an old unlabeled sibling as well as a newly labeled raw
+        # track; the composite upgrade must still be atomic for the session.
+        screen = os.path.join(root, group, "2026-01-01T10:00:01.000-teacher-01.webm")
+        composite = os.path.join(
+            root, group, "2026-01-01T10:00:02.000-teacher@classrecording.webm")
+        for path in (raw, screen):
+            self._write_old_file(path)
+        self.db.set_setting("recording_render_mode", "copy")
+        self.assertEqual(scan_recordings(self.db, root, created_by=1)["jobs"], 1)
+        first = self.db.conn.execute("SELECT * FROM recordings").fetchone()
+        self.assertEqual(len(json.loads(first["tracks_json"])), 2)
+        self.db.execute("UPDATE recordings SET status='failed', log='missing composite' WHERE id=?",
+                        (first["id"],))
+        self._write_old_file(composite)
+        self.assertEqual(scan_recordings(self.db, root, created_by=1)["jobs"], 1)
+        rows = self.db.conn.execute("SELECT * FROM recordings").fetchall()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["id"], first["id"])
+        self.assertEqual(rows[0]["status"], "scheduled")
+        self.assertEqual(set(json.loads(rows[0]["tracks_json"])),
+                         {raw, screen, composite})
+        self.assertEqual(scan_recordings(self.db, root, created_by=1)["jobs"], 0)
 
     def test_closed_class_recording_scan_waits_for_stable_files(self):
         from portal.session_recordings import scan_recordings
@@ -1733,13 +1853,15 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(payload["aud"], app.group_url(
             self.db.get_settings(), cls))
 
-    def _fake_ffmpeg(self, dirname, fail_on_mux=False):
+    def _fake_ffmpeg(self, dirname, fail_on_mux=False, fail_on_composite=False):
         ff = os.path.join(dirname, "ffmpeg")
         probe = os.path.join(dirname, "ffprobe")
         argv_log = os.path.join(dirname, "argv.log")
         lines = ["#!/bin/sh"]
         if fail_on_mux:
             lines.append('case "$*" in *amix*) exit 1;; esac')
+        if fail_on_composite:
+            lines.append('case "$*" in *concat=n=*) exit 1;; esac')
         lines.append("for last; do true; done")
         lines.append("printf 'fake-mp4-data' > " + chr(34) + "$last" + chr(34))
         lines.append("printf '%s' \"$*\" >> " + chr(34) + argv_log + chr(34))
@@ -1816,6 +1938,143 @@ class PortalTest(unittest.TestCase):
             "SELECT * FROM recordings WHERE id=?", (job_id2,)).fetchone()
         self.assertEqual(done2["status"], "done")
         self.assertIn("بازگشت به تبدیل ترک اصلی", done2["log"])
+
+    def test_composite_render_uses_timeline_not_legacy_mux(self):
+        cls = self.create_class()
+        root = os.path.join(self.tmp.name, "composite-success")
+        teacher = os.path.join(root, "2026-01-01T10:00:00.000-teacher.webm")
+        composite = os.path.join(root, "2026-01-01T10:00:01.000-teacher@classrecording.webm")
+        resumed = os.path.join(root, "2026-01-01T10:01:00.000-teacher-01@classrecording.webm")
+        for path in (teacher, composite, resumed):
+            self._write_old_file(path)
+        self.db.set_setting("recording_render_mode", "mux")
+        job_id = queue_recording(
+            self.db, title="تایم‌لاین موفق", source_path=teacher,
+            tracks=[teacher, composite, resumed], class_id=cls["id"],
+            created_by=1, finished_at=datetime.now().astimezone())
+        with self._fake_ffmpeg(self.tmp.name):
+            job = self.db.conn.execute(
+                "SELECT * FROM recordings WHERE id=?", (job_id,)).fetchone()
+            self.assertTrue(render_job(self.db, job, os.path.join(self.tmp.name, "composite-success-out")))
+        done = self.db.conn.execute(
+            "SELECT * FROM recordings WHERE id=?", (job_id,)).fetchone()
+        self.assertEqual(done["status"], "done")
+        self.assertIn("composite timeline: 2 segment(s)", done["log"])
+        with open(os.path.join(self.tmp.name, "argv.log"), encoding="utf-8") as fh:
+            argv = fh.read()
+        self.assertIn("concat=n=2:v=1:a=1", argv)
+        self.assertNotIn("amix=inputs=3", argv)
+        for path in (teacher, composite, resumed):
+            self.assertFalse(os.path.exists(path), path)
+
+    def test_composite_render_failure_preserves_sources_without_teacher_fallback(self):
+        cls = self.create_class()
+        root = os.path.join(self.tmp.name, "composite-render")
+        teacher = os.path.join(root, "2026-01-01T10:00:00.000-teacher.webm")
+        composite = os.path.join(root, "2026-01-01T10:00:01.000-teacher@classrecording.webm")
+        resumed = os.path.join(root, "2026-01-01T10:01:00.000-teacher-01@classrecording.webm")
+        for path in (teacher, composite, resumed):
+            self._write_old_file(path)
+        self.db.set_setting("recording_render_mode", "mux")
+        job_id = queue_recording(
+            self.db, title="تایم‌لاین یکپارچه", source_path=teacher,
+            tracks=[teacher, composite, resumed], class_id=cls["id"],
+            created_by=1, finished_at=datetime.now().astimezone())
+        with self._fake_ffmpeg(self.tmp.name, fail_on_composite=True):
+            job = self.db.conn.execute(
+                "SELECT * FROM recordings WHERE id=?", (job_id,)).fetchone()
+            self.assertFalse(render_job(self.db, job, os.path.join(self.tmp.name, "composite-out")))
+        done = self.db.conn.execute(
+            "SELECT * FROM recordings WHERE id=?", (job_id,)).fetchone()
+        self.assertEqual(done["status"], "failed")
+        self.assertIn("استریم یکپارچه", done["log"])
+        self.assertNotIn("بازگشت به تبدیل ترک اصلی", done["log"])
+        for path in (teacher, composite, resumed):
+            self.assertTrue(os.path.exists(path), path)
+
+
+    def test_render_rejects_unscanned_composite_sibling(self):
+        root = os.path.join(self.tmp.name, "unscanned-composite")
+        raw = os.path.join(root, "2026-01-01T10:00:00.000-teacher.webm")
+        composite = os.path.join(
+            root, "2026-01-01T10:00:01.000-teacher@classrecording.webm")
+        self._write_old_file(raw, b"raw")
+        self._write_old_file(composite, b"composite")
+        job_id = queue_recording(self.db, title="old raw job", source_path=raw,
+                                 tracks=[raw])
+        with self._fake_ffmpeg(self.tmp.name):
+            job = self.db.conn.execute(
+                "SELECT * FROM recordings WHERE id=?", (job_id,)).fetchone()
+            self.assertFalse(render_job(self.db, job, os.path.join(self.tmp.name, "unscanned-out")))
+        failed = self.db.conn.execute(
+            "SELECT * FROM recordings WHERE id=?", (job_id,)).fetchone()
+        self.assertEqual(failed["status"], "failed")
+        self.assertIn("منابع برچسب‌دار جدید", failed["log"])
+        self.assertTrue(os.path.exists(raw))
+        self.assertTrue(os.path.exists(composite))
+
+    def test_missing_composite_metadata_is_not_a_legacy_transcode(self):
+        cls = self.create_class()
+        root = os.path.join(self.tmp.name, "missing-composite")
+        raw = os.path.join(root, "2026-01-01T10:00:00.000-teacher.webm")
+        missing = os.path.join(
+            root, "2026-01-01T10:00:01.000-teacher@classrecording.webm")
+        self._write_old_file(raw)
+        self.db.set_setting("recording_render_mode", "copy")
+        job_id = queue_recording(
+            self.db, title="کامپوزیت ناقص", source_path=raw,
+            tracks=[raw, missing], class_id=cls["id"], created_by=1,
+            finished_at=datetime.now().astimezone())
+        with self._fake_ffmpeg(self.tmp.name):
+            job = self.db.conn.execute(
+                "SELECT * FROM recordings WHERE id=?", (job_id,)).fetchone()
+            self.assertFalse(render_job(self.db, job, os.path.join(self.tmp.name, "missing-composite-out")))
+        done = self.db.conn.execute(
+            "SELECT * FROM recordings WHERE id=?", (job_id,)).fetchone()
+        self.assertEqual(done["status"], "failed")
+        self.assertIn("قطعهٔ استریم یکپارچه", done["log"])
+        self.assertTrue(os.path.exists(raw))
+
+    def test_rerender_of_composite_mp4_is_not_mistaken_for_raw(self):
+        cls = self.create_class()
+        root = os.path.join(self.tmp.name, "composite-rerender")
+        previous = os.path.join(
+            root, "2026-01-01T10:00:01.000-teacher@classrecording-20260101-100000-000000-1.mp4")
+        self._write_old_file(previous, b"previous-composite")
+        self.db.set_setting("recording_render_mode", "copy")
+        job_id = queue_recording(
+            self.db, title="بازرندر کامپوزیت", source_path=previous,
+            tracks=[previous], class_id=cls["id"], created_by=1,
+            finished_at=datetime.now().astimezone())
+        self.db.execute("UPDATE recordings SET output_path=? WHERE id=?", (previous, job_id))
+        with self._fake_ffmpeg(self.tmp.name):
+            job = self.db.conn.execute(
+                "SELECT * FROM recordings WHERE id=?", (job_id,)).fetchone()
+            self.assertTrue(render_job(self.db, job, os.path.join(self.tmp.name, "composite-rerender-out")))
+        done = self.db.conn.execute(
+            "SELECT * FROM recordings WHERE id=?", (job_id,)).fetchone()
+        self.assertEqual(done["status"], "done")
+
+    def test_new_labeled_raw_recording_is_not_silently_teacher_only(self):
+        cls = self.create_class()
+        root = os.path.join(self.tmp.name, "labeled-raw")
+        raw = os.path.join(
+            root, "2026-01-01T10:00:00.000-teacher@camera.webm")
+        self._write_old_file(raw)
+        job_id = queue_recording(
+            self.db, title="ضبط بدون composite", source_path=raw,
+            tracks=[raw], class_id=cls["id"], created_by=1,
+            finished_at=datetime.now().astimezone())
+        with self._fake_ffmpeg(self.tmp.name):
+            job = self.db.conn.execute(
+                "SELECT * FROM recordings WHERE id=?", (job_id,)).fetchone()
+            self.assertFalse(render_job(
+                self.db, job, os.path.join(self.tmp.name, "labeled-raw-out")))
+        done = self.db.conn.execute(
+            "SELECT * FROM recordings WHERE id=?", (job_id,)).fetchone()
+        self.assertEqual(done["status"], "failed")
+        self.assertIn("بدون استریم یکپارچه", done["log"])
+        self.assertTrue(os.path.exists(raw))
 
 
     # ---- Phase 2: full tenant scope + platform/school admin roles ----
@@ -2006,7 +2265,7 @@ class PortalTest(unittest.TestCase):
             self.assertIn(token, css)
         status, _h, body = self.admin.request("GET", "/dashboard")
         self.assertEqual(status, 200)
-        self.assertIn(b"style.css?v=25", body)
+        self.assertIn(b"style.css?v=26", body)
         self.assertIn(b"stat-ic", body)
 
 
@@ -2018,8 +2277,8 @@ class PortalTest(unittest.TestCase):
         self.assertIn(b'id="navBurger"', body)
         self.assertIn(b'id="navModal"', body)
         self.assertIn(b'nav-modal-links', body)
-        self.assertIn(b"style.css?v=25", body)
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=25")
+        self.assertIn(b"style.css?v=26", body)
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=26")
         self.assertEqual(status, 200)
         self.assertIn(b".nav-modal-backdrop", css)
         self.assertIn(b".nav-burger{display:grid", css)
@@ -2027,7 +2286,7 @@ class PortalTest(unittest.TestCase):
     def test_no_video_mirroring(self):
         # Regression: .tile.local-tile video{transform:scaleX(-1)} mirrored
         # the teacher's own webcam AND screen-share preview.
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=25")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=26")
         self.assertEqual(status, 200)
         self.assertNotIn(b".tile.local-tile video{transform:scaleX(-1)}", css)
         self.assertIn(b".tile.tile-screen video{transform:none!important}", css)
@@ -2054,7 +2313,7 @@ class PortalTest(unittest.TestCase):
         self.assertLess(i_ctrl, i_grid)
         # board section exists after the video strip and the filmstrip CSS
         # keeps tiles compact while the board flexes to fill the stage
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=25")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=26")
         self.assertIn(b"body.classroom-page .board-wrap{flex:1 1 auto", css)
         self.assertIn(b"body.classroom-page .video-grid{flex:none;display:flex", css)
 
@@ -2213,15 +2472,15 @@ class PortalTest(unittest.TestCase):
                        b"function wbFitMetrics()", b"view.space !== WB_SPACE",
                        b"function wbZoomClamp()"):
             self.assertIn(marker, js)
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=25")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=26")
         self.assertEqual(status, 200)
         self.assertIn(b"aspect-ratio:16/9", css)
         self.assertIn(b"body.classroom-page .board-inner", css)
 
     def test_v12_design_and_mobile_classroom_css(self):
         status, _h, body = self.admin.request("GET", "/dashboard")
-        self.assertIn(b"style.css?v=25", body)
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=25")
+        self.assertIn(b"style.css?v=26", body)
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=26")
         self.assertEqual(status, 200)
         for marker in (b"Modern skeuomorphism", b".board-empty",
                        b"ClassroomVazir", b"--accent:#b5ec63",
@@ -2256,8 +2515,8 @@ class PortalTest(unittest.TestCase):
         for marker in (b'class="video-grid camera-strip"', b"room-indicators",
                        b"room-panel-head", b'id="boardPageLabel"',
                        b'id="tabParticipants"', b'id="partCount"',
-                       b"Vazirmatn-FD-Regular.woff2", b"style.css?v=25",
-                       b"classroom.js?v=39", b"board-heading"):
+                       b"Vazirmatn-FD-Regular.woff2", b"style.css?v=26",
+                       b"classroom.js?v=42", b"board-heading"):
             self.assertIn(marker, body)
         # toolbar bar sits above the board wrap, footer pill below it
         self.assertLess(body.index(b"board-heading"), body.index(b'id="boardWrap"'))
@@ -2268,7 +2527,7 @@ class PortalTest(unittest.TestCase):
                      b'id="stageBurger"', b'id="navModal"', b'id="chatBox"',
                      b'id="chatSend"', b'id="participants"'):
             self.assertIn(hook, body)
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=25")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=26")
         self.assertEqual(status, 200)
         for marker in (b"--accent:#b5ec63", b"ClassroomVazir", b".board-page{",
                        b"camera strip", b".room-panel{", b"tactile"):
@@ -2351,7 +2610,7 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn("ارسال اخطار".encode("utf-8"), js)
         self.assertNotIn(b"pdfjsLib", js)
         self.assertNotIn(b"60000", js)
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=25")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=26")
         self.assertEqual(status, 200)
         for marker_ in (b"width:95%", b".acc-switch", b".acc-toggle.on",
                         b".present-file-btn", b"grid-template-columns:320px",
@@ -2508,12 +2767,12 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(status, 200)
         page = body.decode("utf-8")
         self.assertLess(page.index('id="navModal"'), page.index('class="layout portal-layout"'))
-        self.assertIn("style.css?v=25", page)
+        self.assertIn("style.css?v=26", page)
         status, _h, users = self.admin.request("GET", "/admin/users")
         self.assertEqual(status, 200)
         self.assertIn(b'class="users-page"', users)
 
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=25")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=26")
         self.assertEqual(status, 200)
         for marker in (b"body:not(.classroom-page) .nav-modal-backdrop[hidden]",
                        b"position:relative!important", b"place-items:center!important",
@@ -2563,7 +2822,7 @@ class PortalTest(unittest.TestCase):
                        b"wbViewerPointerEnd", b"e.pointerType === 'touch'",
                        b"e.pointerType === 'pen'", b"e.preventDefault()"):
             self.assertIn(marker, js)
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=25")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=26")
         self.assertEqual(status, 200)
         for marker in (b"body.classroom-page #boardCanvas",
                        b"touch-action:none!important",
@@ -2579,7 +2838,7 @@ class PortalTest(unittest.TestCase):
             status, _h, body = anon.request("GET", path)
             self.assertEqual(status, 200)
             self.assertIn(b'class="layout public-layout"', body)
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=25")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=26")
         self.assertEqual(status, 200)
         for marker in (b".layout.public-layout", b"grid-template-columns:repeat(3,minmax(0,1fr))",
                        b".pdf-page-frame", b"justify-content:center!important",
@@ -2639,7 +2898,7 @@ class PortalTest(unittest.TestCase):
                        b"wbZoom.ty += cy - pinch.cy"):
             self.assertIn(marker, js)
 
-        status, _h, css = self.admin.request("GET", "/static/style.css?v=25")
+        status, _h, css = self.admin.request("GET", "/static/style.css?v=26")
         self.assertEqual(status, 200)
         for marker in (b"v24 \xe2\x80\x94 unified classroom whiteboard workspace",
                        b"pdf-page-frame", b"aspect-ratio:16/9!important",

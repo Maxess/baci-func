@@ -52,7 +52,9 @@ var myCamera = null;             // upstream Stream, label 'camera'
 var myScreen = null;             // upstream Stream, label 'screenshare'
 var recording = false;
 var recordingUserIds = {};
-var recordingPending = null;       // {want, timer}; cleared by confirmation, error, timeout or cleanup
+var recordingPending = null;       // {want, timer, own}; cleared by confirmation, error, timeout or cleanup
+var classRecordingSuppressed = false; // prevents restart while a failed start is being unrecorded
+var recordActionSent = false;          // this client owns a confirmed/pending Galene record request
 var canRecord = false;
 var resumeRecordingOnJoin = false; // reconnect within Galene's five-minute grace window
 var restoreCameraOnJoin = false;
@@ -68,12 +70,22 @@ function isRecordingUser(user) {
 function isSystemUser(user) {
     return !!user && (user.permissions || []).indexOf('system') >= 0;
 }
-function syncRecordingState(conn) {
+function syncRecordingState(conn, deferStart) {
+    var wasRecording = recording;
     recordingUserIds = {};
     Object.keys((conn && conn.users) || {}).forEach(function (id) {
         if (isRecordingUser(conn.users[id])) recordingUserIds[id] = true;
     });
     recording = Object.keys(recordingUserIds).length > 0;
+    // A RECORDING user event can belong to another manager.  Do not turn
+    // that into ownership of an unrecord request; only this client's own
+    // record action sets the marker.  A confirmed stop clears it.
+    if (!recordingPending && !recording) recordActionSent = false;
+    if (!recording && !recordingPending) classRecordingSuppressed = false;
+    if (!deferStart && !recordingPending && !classRecordingSuppressed && joined && sc && wasRecording !== recording) {
+        if (recording && canRecord && wbIsManager()) startClassRecording().catch(function () { });
+        else if (!recording) stopClassRecording();
+    }
 }
 
 function clearRecordingPending() {
@@ -84,22 +96,41 @@ function clearRecordingPending() {
 }
 
 function confirmRecordingPending() {
-    if (!recordingPending) return;
+    // A RECORDING event from another manager is not confirmation of this
+    // client's request.  The request is marked own only immediately after
+    // this browser sends its own group action.
+    if (!recordingPending || !recordingPending.own) return;
     var want = recordingPending.want;
+    if (recording !== want) {
+        failRecordingPending(want ? 'وضعیت RECORDING با درخواست شروع مطابقت ندارد.'
+                                  : 'وضعیت RECORDING با درخواست توقف مطابقت ندارد.');
+        return;
+    }
     clearRecordingPending();
+    if (!want) recordActionSent = false;
     // Show a confirmation only after Galene's RECORDING user event has
     // established the requested state.  Camera/screen user events never
     // call this function.
-    if (recording === want) {
-        addSystem(want ? 'ضبط کلاس شروع شد.'
-                       : 'ضبط کلاس متوقف شد. فایل ضبط پس از رندر در بخش «ضبط‌ها» آماده می‌شود.');
-    }
+    if (want) startClassRecording().catch(function (e) {
+        console.error('Could not start class composite recording', e);
+    });
+    else stopClassRecording();
+    addSystem(want ? 'ضبط کلاس شروع شد؛ چیدمان همهٔ منابع در ویدیو ثبت می‌شود.'
+                   : 'ضبط کلاس متوقف شد. فایل ضبط پس از رندر در بخش «ضبط‌ها» آماده می‌شود.');
 }
 
 function failRecordingPending(message) {
     if (!recordingPending) return false;
+    // Reconcile while the pending marker is still present: a rejected
+    // unrecord must not erase ownership of the still-active record request.
+    if (sc) syncRecordingState(sc, true);
     clearRecordingPending();
-    if (sc) syncRecordingState(sc);
+    if (!recording) recordActionSent = false;
+    // If an unrecord request was rejected, the teacher is still recording:
+    // keep the composed master alive.  If start was rejected, do not leave
+    // an unrecorded canvas stream publishing in the classroom.
+    if (recording) startClassRecording().catch(function () { });
+    else stopClassRecording();
     addSystem('درخواست ضبط انجام نشد: ' + String(message || 'پاسخ سرور دریافت نشد.'));
     refreshControlStates();
     return true;
@@ -389,7 +420,8 @@ function makeTile(key, label, kind) {
     tile.setAttribute('data-username', label);
 
     elGrid.appendChild(tile);
-    var entry = {tile: tile, video: v, label: lab, speaker: spk};
+    var entry = {tile: tile, video: v, label: lab, speaker: spk,
+                 key: key, kind: kind || 'camera', username: label || ''};
     tiles[key] = entry;
     return entry;
 }
@@ -400,6 +432,7 @@ function removeTile(key) {
     try { t.video.srcObject = null; } catch (e) { }
     t.tile.remove();
     delete tiles[key];
+    noteRecordingMediaChanged();
 }
 
 function trackLive(t) {
@@ -431,6 +464,7 @@ function attach(entry, stream) {
         entry._src = stream;
         watchSpeaking(entry, stream);
     }
+    noteRecordingMediaChanged();
 }
 
 /* ------------------------------------------------------------------ */
@@ -438,6 +472,7 @@ function attach(entry, stream) {
 /* ------------------------------------------------------------------ */
 
 function cleanupLocalStreams() {
+    stopClassRecording({preserve: true});
     [myCamera, myScreen].forEach(function (s) {
         if (!s) return;
         try { s.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) { }
@@ -447,9 +482,14 @@ function cleanupLocalStreams() {
     myScreen = null;
     removeTile('up:camera');
     removeTile('up:screenshare');
+    noteRecordingMediaChanged();
 }
 
 function noteRecordingDisconnect() {
+    // The composed upstream belongs to this WebSocket.  Release it even
+    // when a start is still pending; otherwise reconnect can mistake the
+    // dead upstream for a successfully restored one.
+    stopClassRecording({preserve: true});
     if (!recording || !canRecord || intentionalClose) return;
     resumeRecordingOnJoin = true;
     if (myCamera) {
@@ -464,6 +504,8 @@ function cleanupConnection() {
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
     var old = sc;
     if (old) noteRecordingDisconnect();
+    // noteRecordingDisconnect released the composed master; recreate it
+    // after a reconnect instead of leaving a dead canvas/audio track in class.
     sc = null;                     // stale onclose handlers check identity
     joined = false;
     clearRecordingPending();
@@ -588,6 +630,7 @@ async function connectOnce() {
     conn.onclose = function () {
         if (sc !== conn) return;   // stale connection, ignore
         noteRecordingDisconnect();
+        sc = null;                     // stale handlers must not send on this socket
         joined = false;
         clearRecordingPending();
         recording = false;
@@ -613,15 +656,14 @@ function onJoined(kind, group, perms, status, data, error, message) {
         hideError();
         setStatus('متصل هستید', 'on');
         canRecord = (perms || []).indexOf('record') >= 0;
-        syncRecordingState(conn);
-        if (resumeRecordingOnJoin && canRecord) {
-            resumeRecordingOnJoin = false;
-            // The recorder is a group-level client and survives a media
-            // disconnect.  Cancel only this teacher's five-minute pause;
-            // the next camera/screen offer starts the resumed segment.
-            try { conn.groupAction('resume-record'); } catch (e) { }
-        }
-        if (recordingPending && recording === recordingPending.want) {
+        // The explicit restore path below waits for the replacement camera
+        // before creating the composite; do not also auto-start from sync.
+        syncRecordingState(conn, true);
+        var resumeAfterComposite = resumeRecordingOnJoin && canRecord;
+        var cameraRestorePromise = null;
+        resumeRecordingOnJoin = false;
+        if (!resumeAfterComposite && recordingPending &&
+                recording === recordingPending.want) {
             confirmRecordingPending();
         }
         try { conn.request({'': ['audio', 'video']}); } catch (e) { }
@@ -635,15 +677,40 @@ function onJoined(kind, group, perms, status, data, error, message) {
             var audioOnly = restoreCameraAudioOnly;
             restoreCameraOnJoin = false;
             restoreCameraAudioOnly = false;
-            startUpstream('camera', {audioOnly: audioOnly, replace: true}).catch(function (e) {
-                console.error('Could not restore camera after reconnect', e);
+            cameraRestorePromise = startUpstream('camera', {
+                audioOnly: audioOnly, replace: true,
             });
         }
         renderParticipants();
         refreshControlStates();
         wbOnJoined();
+        if (recording && canRecord && wbIsManager()) {
+            Promise.resolve(cameraRestorePromise).then(function () {
+                return startClassRecording();
+            }).then(function (ok) {
+                if (ok && recording && recordingPending &&
+                        recordingPending.own && recordingPending.want) {
+                    confirmRecordingPending();
+                }
+                if (ok && resumeAfterComposite && recording) {
+                    // The recorder survives a media disconnect.  Resume it
+                    // only after the replacement composite offer is accepted;
+                    // otherwise raw tracks can resume before their timeline.
+                    try { conn.groupAction('resume-record'); } catch (e) { }
+                }
+            }).catch(function (e) {
+                console.error('Could not restore class recording after reconnect', e);
+                if (recording) failClassCompositeStart(
+                    'بازگشت منابع پس از reconnect ناموفق بود؛ ضبط متوقف شد.');
+            });
+        } else if (cameraRestorePromise) {
+            cameraRestorePromise.catch(function (e) {
+                console.error('Could not restore camera after reconnect', e);
+            });
+        }
         break;
     case 'fail': {
+        stopClassRecording({preserve: true});
         joined = false;
         clearRecordingPending();
         recording = false;
@@ -1067,6 +1134,9 @@ function renderParticipants() {
 /* ------------------------------------------------------------------ */
 
 function onDownStream(s) {
+    // The teacher's composed recording is an upstream master, not another
+    // participant tile or an input to its own audio graph (feedback loop).
+    if (s.label === 'classrecording') return;
     if (s.pc && s.username) qualityPcs[s.username] = s.pc;
     var key = 'down:' + s.localId;
     var entry = tiles[key];
@@ -1078,6 +1148,10 @@ function onDownStream(s) {
         entry.tile.setAttribute('data-username', s.username);
         entry.speaker.textContent = fullNameFor(s.username);
     }
+    entry.username = s.username || entry.username || '';
+    entry.kind = s.label || 'camera';
+    entry.streamId = s.id || '';
+    entry.localId = s.localId || key;
     s.onclose = function (replace) {
         if (s.label === 'screenshare') {
             if (remoteScreenTile === entry.tile) {
@@ -1164,6 +1238,10 @@ async function startUpstream(kind, opts) {
     var entry = null;
     if (!opts.noTile) {
         entry = makeTile('up:' + kind, label, kind);
+        entry.username = USERNAME;
+        entry.kind = kind;
+        entry.streamId = s.id || '';
+        entry.localId = 'up:' + kind;
         if (kind === 'camera') entry.tile.classList.add('local-tile');
     }
 
@@ -1187,6 +1265,7 @@ async function startUpstream(kind, opts) {
     s.onerror = function (e) { console.error(e); };
 
     if (kind === 'camera') myCamera = s; else myScreen = s;
+    noteRecordingMediaChanged();
     if (kind === 'screenshare' && !opts.noTile) syncBoardVideoRemote();
     refreshControlStates();
     return s;
@@ -1199,6 +1278,7 @@ function stopUpstream(kind) {
     try { s.close(); } catch (e) { }
     if (kind === 'camera') myCamera = null; else myScreen = null;
     removeTile('up:' + kind);
+    noteRecordingMediaChanged();
     if (kind === 'screenshare') {
         clearPresentPreview();
         syncBoardVideoRemote();
@@ -1439,6 +1519,22 @@ async function toggleScreen() {
     await startUpstream('screenshare', {});
 }
 
+function sendRecordingGroupAction() {
+    if (!sc) return;
+    var action = recording ? 'record' : 'unrecord';
+    // Keep the original call shape for protocol compatibility and older
+    // classroom instrumentation; action is used for ownership bookkeeping.
+    sc.groupAction(recording ? 'record' : 'unrecord');
+    if (recordingPending && recordingPending.want === recording) {
+        recordingPending.own = true;
+    }
+    // Only a record request made by this browser gives it permission to
+    // clean up a group recording after a composite failure.  Keep that
+    // ownership through a pending unrecord; it is cleared only when the
+    // authoritative stopped state arrives (or the stop is known to fail).
+    if (action === 'record') recordActionSent = true;
+}
+
 function toggleRecord() {
     if (!joined || !sc || recordingPending) return;
     // Optimistically update the icon, but do not claim success in chat.
@@ -1446,17 +1542,39 @@ function toggleRecord() {
     // events do not reconcile or cancel this pending request.
     recording = !recording;
     var want = recording;
-    recordingPending = {want: want, timer: null};
+    recordingPending = {want: want, timer: null, own: false};
     recordingPending.timer = setTimeout(function () {
         if (!recordingPending || recordingPending.want !== want) return;
         failRecordingPending(want ? 'تأیید شروع ضبط دریافت نشد.'
                                   : 'تأیید توقف ضبط دریافت نشد.');
-    }, 5000);
+    }, want ? 20000 : 5000);
     try {
-        sc.groupAction(recording ? 'record' : 'unrecord');
+        if (want) {
+            // Establish the composed upstream before asking Galene to record.
+            // Otherwise the raw camera/screen files can contain a prefix for
+            // which no whiteboard-composite segment exists.
+            recordActionSent = false;
+            startClassRecording().then(function (ok) {
+                if (ok && recording && recordingPending && recordingPending.want) {
+                    sendRecordingGroupAction();
+                }
+            }).catch(function (e) {
+                console.error('Could not start class composite recording', e);
+            });
+        } else {
+            // Close the composite first so its final segment is flushed;
+            // the server-side unrecord then closes the other raw tracks.
+            stopClassRecording();
+            sendRecordingGroupAction();
+        }
     } catch (e) {
         clearRecordingPending();
         recording = !want;
+        if (want) {
+            recordActionSent = false;
+            stopClassRecording();
+        }
+        else if (recording) startClassRecording().catch(function () { });
         addSystem('شروع/توقف ضبط ممکن نشد.');
         refreshControlStates();
         return;
@@ -1484,6 +1602,10 @@ function refreshControlStates() {
         if (b) b.disabled = dis;
     });
     if (elRecord) elRecord.disabled = dis || !!recordingPending;
+    if (elRecordingSources) {
+        elRecordingSources.disabled = dis || !canRecord;
+        elRecordingSources.hidden = !canRecord;
+    }
 
     var camVideo = !!(myCamera &&
         myCamera.stream.getVideoTracks().some(function (t) { return t.enabled; }));
@@ -2736,6 +2858,114 @@ function wbInit() {
 
 
 /* ------------------------------------------------------------------ */
+/* all-source recording compositor bridge                              */
+/* ------------------------------------------------------------------ */
+
+var classRecordingController = null;
+
+function getClassRecordingController() {
+    if (classRecordingController) return classRecordingController;
+    if (typeof BaciClassRecording === 'undefined') return null;
+    try {
+        classRecordingController = BaciClassRecording.create({
+            sc: function () { return sc; },
+            joined: function () { return joined; },
+            canRecord: function () { return canRecord; },
+            manager: wbIsManager,
+            username: function () { return USERNAME; },
+            fullName: fullNameFor,
+            tiles: function () { return tiles; },
+            myCamera: function () { return myCamera; },
+            myScreen: function () { return myScreen; },
+            whiteboard: function () {
+                return {
+                    canvas: wbCanvas,
+                    background: $('boardBg'),
+                    videoLayer: $('boardVideoLayer'),
+                    laserCanvas: $('wbLaserCanvas'),
+                    laser: $('wbLaser'),
+                    presentVideo: presentVideoEl,
+                    remoteMirror: remoteMirrorEl,
+                };
+            },
+            error: addSystem,
+            upstreamFailed: function (message) {
+                if (recording) failClassCompositeStart(message);
+            },
+        });
+    } catch (e) {
+        console.error('Could not initialize class recording compositor', e);
+        classRecordingController = null;
+    }
+    return classRecordingController;
+}
+
+function startClassRecording() {
+    if (!joined || !sc || !canRecord || !wbIsManager()) return Promise.resolve(false);
+    classRecordingSuppressed = false;
+    var controller = getClassRecordingController();
+    if (!controller) {
+        failClassCompositeStart('ماژول ضبط یکپارچه در این مرورگر بارگذاری نشد.');
+        return Promise.resolve(false);
+    }
+    function startFailed(e) {
+        console.error('Could not start class composite recording', e);
+        if (recording || (recordingPending && recordingPending.want)) {
+            failClassCompositeStart('شروع ضبط یکپارچه ناموفق بود؛ ضبط متوقف شد.');
+        }
+        return false;
+    }
+    try {
+        return Promise.resolve(controller.start()).then(function (ok) {
+            if (!ok && (recording || (recordingPending && recordingPending.want))) {
+                failClassCompositeStart(
+                    'مرورگر نتوانست استریم یکپارچهٔ کلاس را بسازد؛ ضبط متوقف شد.');
+            }
+            return ok;
+        }).catch(startFailed);
+    } catch (e) {
+        return Promise.resolve(startFailed(e));
+    }
+}
+
+function stopClassRecording(options) {
+    if (classRecordingController) classRecordingController.stop(options || {});
+}
+
+function noteRecordingMediaChanged() {
+    if (classRecordingController) classRecordingController.mediaChanged();
+}
+
+function refreshRecordingSourcesPanel() {
+    if (classRecordingController) classRecordingController.refreshPanel();
+}
+
+function openRecordingSourcesPanel() {
+    var controller = getClassRecordingController();
+    if (controller) controller.openPanel();
+    else addSystem('پنل منابع ضبط در این مرورگر در دسترس نیست.');
+}
+
+function failClassCompositeStart(message) {
+    classRecordingSuppressed = true;
+    var serverMayBeRecording = recordActionSent;
+    // Do not leave a server-side raw recording running when this browser
+    // could not produce the required all-source master and it owns the
+    // record request.  A RECORDING user event alone is not ownership: another
+    // manager may have started that recording, and must not be unrecorded.
+    if (recordingPending && recordingPending.want) clearRecordingPending();
+    recording = false;
+    if (serverMayBeRecording && sc) {
+        try { sc.groupAction('unrecord'); } catch (e) { }
+    } else {
+        recordActionSent = false;
+    }
+    stopClassRecording();
+    addSystem(message);
+    refreshControlStates();
+}
+
+/* ------------------------------------------------------------------ */
 /* wiring + start                                                      */
 /* ------------------------------------------------------------------ */
 
@@ -2765,6 +2995,8 @@ elMic.addEventListener('click', function () { toggleMic(); });
 if (elScreen) elScreen.addEventListener('click', function () { toggleScreen(); });
 elRaise.addEventListener('click', toggleRaise);
 if (elRecord) elRecord.addEventListener('click', toggleRecord);
+var elRecordingSources = $('btnRecordingSources');
+if (elRecordingSources) elRecordingSources.addEventListener('click', openRecordingSourcesPanel);
 
 $('chatSend').innerHTML = icon('send', 20);
 [['btnCamera', 'دوربین'], ['btnMic', 'میکروفون'], ['btnScreen', 'اشتراک صفحه'],

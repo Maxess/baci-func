@@ -205,6 +205,52 @@ def _recording_source_paths(rec):
     return paths
 
 
+def _unowned_labeled_session_tracks(db, rec, metadata_paths, extra_paths=None):
+    """Return labeled siblings that arrived after this job was queued.
+
+    A legacy job can be queued before the browser's first composite segment
+    appears.  Rendering it as a teacher-only transcode would be misleading;
+    the caller should fail and let the atomic scanner queue the complete
+    session instead.  Explicitly queued tracks are owned and therefore do
+    not trigger this guard.
+    """
+    from portal.session_recordings import (
+        RECORDING_EXTS, group_session_files, is_composite_track,
+    )
+    source_candidates = [_rec_value(rec, "source_path")] + list(metadata_paths or [])
+    source = next((p for p in source_candidates if p and
+                   os.path.splitext(p.lower())[1] in {".webm", ".mkv", ".mov"} and
+                   os.path.isfile(p)), "")
+    if not source:
+        return []
+    folder = os.path.dirname(source) or "."
+    settings = db.get_settings() if db is not None else {}
+    try:
+        if db is not None:
+            settings.update(db.get_tenant_settings(
+                int(_rec_value(rec, "tenant_id", 1) or 1)))
+    except Exception:
+        pass
+    try:
+        gap = int(settings.get("recording_session_gap_minutes") or 15)
+    except (TypeError, ValueError):
+        gap = 15
+    excluded = {os.path.abspath(p) for p in
+                [_rec_value(rec, "output_path")] + list(extra_paths or []) if p}
+    candidates = [os.path.join(folder, fn) for fn in os.listdir(folder)
+                  if os.path.splitext(fn.lower())[1] in RECORDING_EXTS
+                  and os.path.abspath(os.path.join(folder, fn)) not in excluded]
+    owned = {os.path.abspath(p) for p in source_candidates if p}
+    for session in group_session_files(candidates, gap):
+        if not any(os.path.abspath(m["path"]) == os.path.abspath(source)
+                   for m in session):
+            continue
+        return [m for m in session
+                if os.path.abspath(m["path"]) not in owned and
+                (m.get("label") or is_composite_track(m))]
+    return []
+
+
 def cleanup_recording_sources(db, rec, include_output: bool = False, extra_paths=None):
     """Delete a job's raw sources and, when requested, its rendered files.
 
@@ -221,6 +267,7 @@ def cleanup_recording_sources(db, rec, include_output: bool = False, extra_paths
     # files in that same Galene session when they are still on disk.  Do not
     # do this for MP4 output fallback paths (re-rendering uses those).
     source = _rec_value(rec, "source_path")
+    protected = set()
     excluded_from_discovery = {
         os.path.abspath(p) for p in
         [_rec_value(rec, "output_path")] + list(extra_paths or []) if p
@@ -229,7 +276,7 @@ def cleanup_recording_sources(db, rec, include_output: bool = False, extra_paths
             and os.path.isfile(source):
         try:
             from portal.session_recordings import (
-                RECORDING_EXTS, group_session_files,
+                RECORDING_EXTS, group_session_files, is_composite_track,
             )
             folder = os.path.dirname(source)
             settings = db.get_settings()
@@ -246,16 +293,31 @@ def cleanup_recording_sources(db, rec, include_output: bool = False, extra_paths
             for session in group_session_files(candidates, gap):
                 if any(os.path.abspath(t["path"]) == os.path.abspath(source)
                        for t in session):
-                    for meta in session:
-                        if meta["path"] not in source_paths:
-                            source_paths.append(meta["path"])
+                    owned = {os.path.abspath(p) for p in source_paths}
+                    # A newly arrived labeled track/composite may not have
+                    # been scanned into this job yet.  Never let legacy
+                    # session discovery delete that unowned timeline (or its
+                    # raw siblings) after a successful render.
+                    unowned_labeled = any(
+                        os.path.abspath(meta["path"]) not in owned and
+                        (meta.get("label") or is_composite_track(meta))
+                        for meta in session)
+                    if unowned_labeled:
+                        # Keep the complete session for a later atomic scan;
+                        # deleting even the explicitly listed raw sibling
+                        # would make that retry less complete.
+                        protected.update(os.path.abspath(meta["path"])
+                                         for meta in session)
+                    else:
+                        for meta in session:
+                            if meta["path"] not in source_paths:
+                                source_paths.append(meta["path"])
                     break
         except Exception:
             # Session discovery is an optimization; cleanup must still use
             # the explicit source_path/tracks_json metadata if it fails.
             pass
 
-    protected = set()
     try:
         for row in db.conn.execute(
                 "SELECT id, source_path, tracks_json FROM recordings WHERE id != ?",
@@ -427,9 +489,10 @@ def render_job(db, job, out_dir: str) -> bool:
     """Render one queued recording into a compact 720p/600k MP4.
 
     Every mode produces an optimized H.264/AAC MP4 (no raw WebM copies):
-    * ``mux``: multi-track session joined into ONE MP4 (teacher full-frame,
-      screenshare PiP / student tiles, mixed audio), with automatic fallback
-      to transcoding the teacher's track alone.
+    * ``mux``: legacy multi-track session joined into ONE MP4 (teacher
+      full-frame, screenshare PiP / student tiles, mixed audio), with recovery
+      for older recordings.  A ``classrecording`` composite instead uses its
+      own timeline and never falls back to a teacher-only film.
     * ``transcode`` / ``mux`` single track: compact MP4, medium preset.
     * ``copy`` (fast): compact MP4 with ultrafast preset for fastest turnaround.
 
@@ -438,8 +501,8 @@ def render_job(db, job, out_dir: str) -> bool:
     and during ffmpeg, and all partial/source/output files are then removed.
     """
     from portal.session_recordings import (
-        build_mux_command, existing_tracks, order_tracks, probe_streams,
-        _file_meta,
+        build_composite_command, build_mux_command, composite_tracks,
+        existing_tracks, order_tracks, probe_streams, _file_meta,
     )
 
     src = _rec_value(job, "source_path")
@@ -467,7 +530,28 @@ def render_job(db, job, out_dir: str) -> bool:
     # overwriting each other's output when they start in the same second.
     dst = os.path.join(out_dir, f"{slug}-{stamp}-{job['id']}.mp4")
     mode = _rec_value(job, "render_mode", "copy") or "copy"
+    track_metas = [_file_meta(t) for t in tracks]
+    composed = composite_tracks(track_metas)
+    # Keep expectations from the queued metadata, not just from files that
+    # still exist.  Otherwise a missing composite segment could make an
+    # unlabeled raw camera look like a valid legacy transcode job.
+    metadata_paths = list(metadata_tracks)
+    if src and src not in metadata_paths:
+        metadata_paths.append(src)
+    metadata_metas = [_file_meta(t) for t in metadata_paths]
+    expected_composites = composite_tracks(metadata_metas)
+    present_paths = {m["path"] for m in track_metas}
+    missing_composites = [m for m in expected_composites
+                          if m["path"] not in present_paths]
+    # Galene's diskwriter emits labeled WebM/MKV sources.  An MP4 in the
+    # metadata is normally the previous rendered output used for re-render;
+    # its generated filename must not be mistaken for a new raw stream.
+    labeled_raw_metadata = any(
+        str(m.get("label") or "") and
+        os.path.splitext(m["path"])[1].lower() != ".mp4"
+        for m in metadata_metas)
     log_lines = [f"tracks: {len(tracks)} mode={mode} "
+                 f"composite_segments={len(composed)} "
                  f"profile={TARGET_HEIGHT}p/{VIDEO_BITRATE}"]
     # Keep the original metadata for cleanup even if the HTTP cancel endpoint
     # has already cleared the row while this worker is stopping ffmpeg.
@@ -512,16 +596,59 @@ def render_job(db, job, out_dir: str) -> bool:
             return cancel_render()
         if not tracks:
             raise RuntimeError(f"فایل ضبط پیدا نشد: {src}")
+        unowned_labeled = _unowned_labeled_session_tracks(
+            db, job_data, metadata_paths, extra_paths=[dst, previous_output])
+        if unowned_labeled:
+            raise RuntimeError(
+                "منابع برچسب‌دار جدید در جلسه ظاهر شده‌اند؛ برای رندر کامل، اسکن مجدد لازم است")
         ffmpeg = shutil.which("ffmpeg")
         if not ffmpeg:
             raise RuntimeError("ffmpeg نصب نیست؛ برای رندر ضبط لازم است")
         preset = "ultrafast" if mode == "copy" else "medium"
-        if mode == "mux" and len(tracks) > 1:
-            metas = [_file_meta(t) for t in tracks]
-            ordered = order_tracks(metas, _teacher_username(db, job_data))
+        if missing_composites:
+            raise RuntimeError(
+                "یک یا چند قطعهٔ استریم یکپارچه کلاس حذف شده‌اند؛ منابع نگه داشته شدند")
+        if composed:
+            # The browser has already made the all-source layout and audio
+            # mix.  Never replace a failed composite with a teacher-only
+            # transcode: that would silently discard the class timeline.
+            ffprobe = shutil.which("ffprobe")
+            if not ffprobe:
+                raise RuntimeError(
+                    "ffprobe نصب نیست؛ برای بررسی صدای ضبط یکپارچه لازم است")
+            probes = {m["path"]: probe_streams(ffprobe, m["path"], strict=True)
+                      for m in composed}
+            cmd = build_composite_command(
+                ffmpeg, tracks=composed, probes=probes, dst=dst,
+                preset=preset)
+            ok, cancelled = _run_ffmpeg(cmd, log_lines, db=db, job_id=job["id"])
+            if cancelled:
+                raise InterruptedError("cancelled")
+            if not ok or not os.path.isfile(dst) or os.path.getsize(dst) == 0:
+                raise RuntimeError(
+                    "رندر استریم یکپارچه کلاس ناموفق بود؛ منابع اصلی نگه داشته شدند")
+            output_probe = probe_streams(ffprobe, dst, strict=True)
+            if (not output_probe.get("probed") or
+                    not output_probe.get("has_video") or
+                    not output_probe.get("has_audio")):
+                raise RuntimeError(
+                    "خروجی composite تصویر یا صدای کلاس را ندارد؛ منابع نگه داشته شدند")
+            log_lines.append(
+                f"composite timeline: {len(composed)} segment(s); "
+                "layout and mixed classroom audio preserved")
+        elif expected_composites or labeled_raw_metadata:
+            # New Galene files carry their stream label.  If such a recording
+            # has no classrecording segment, rendering a raw camera (or the
+            # legacy teacher-only mux fallback) would silently omit the
+            # whiteboard and possibly the classroom mix.  Keep the sources
+            # for a retry rather than claiming a complete class film.
+            raise RuntimeError(
+                "ضبط جدید بدون استریم یکپارچهٔ کلاس است؛ منابع نگه داشته شدند")
+        elif mode == "mux" and len(tracks) > 1:
+            ordered = order_tracks(track_metas, _teacher_username(db, job_data))
             primary = ordered["primary"]
             ffprobe = shutil.which("ffprobe")
-            probes = {m["path"]: probe_streams(ffprobe, m["path"]) for m in metas}
+            probes = {m["path"]: probe_streams(ffprobe, m["path"]) for m in track_metas}
             cmd = build_mux_command(
                 ffmpeg, primary=primary, screen=ordered["screen"],
                 students=ordered["students"], probes=probes, dst=dst,
@@ -539,6 +666,9 @@ def render_job(db, job, out_dir: str) -> bool:
             if _job_cancelled(db, job["id"]):
                 raise InterruptedError("cancelled")
             if not mux_ok:
+                # Legacy recordings have no browser composite.  Retain the
+                # old recovery path only for those files, never for a
+                # all-source composite that failed to render.
                 log_lines.append("mux ناموفق؛ بازگشت به تبدیل ترک اصلی (دبیر)")
                 try:
                     if os.path.lexists(dst):
@@ -555,6 +685,13 @@ def render_job(db, job, out_dir: str) -> bool:
         else:
             _transcode_one(db, ffmpeg, tracks[0], dst, log_lines,
                            job_id=job["id"], preset=preset)
+        # If Galene finalized a new labeled sibling while ffmpeg was run,
+        # do not publish a partial legacy render as a completed class film.
+        unowned_labeled = _unowned_labeled_session_tracks(
+            db, job_data, metadata_paths, extra_paths=[dst, previous_output])
+        if unowned_labeled:
+            raise RuntimeError(
+                "یک منبع جدید در حین رندر ظاهر شد؛ خروجی ناقص منتشر نشد")
         if _job_cancelled(db, job["id"]):
             raise InterruptedError("cancelled")
         if not os.path.isfile(dst) or os.path.getsize(dst) == 0:

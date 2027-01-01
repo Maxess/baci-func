@@ -78,8 +78,8 @@ curl -L -o /tmp/school-portal.tar.gz \
 curl -L -o /tmp/install.sh \
   https://raw.githubusercontent.com/Maxess/baci-func/arena/5252f254-baci-func/install.sh
 sudo sh /tmp/install.sh \
-  --portal-domain class.example.ir \
-  --meet-domain media.example.ir
+  --portal-domain class.8melk.ir \
+  --meet-domain media.8melk.ir
 
 # 2) بعد از نصب، در پنل مدیر ← تنظیمات و برندینگ:
 #    - حالت رندر ضبط‌ها را روی «Mux یکپارچه جلسه» بگذارید و ذخیره کنید

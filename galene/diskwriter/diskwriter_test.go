@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,6 +28,34 @@ func TestSanitise(t *testing.T) {
 			t.Errorf("sanitise(%v): got %v, expected %v",
 				tt.a, c, tt.b)
 		}
+	}
+}
+
+func TestDiskFileLabelIdentifiesCompositeSegments(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	f, err := openDiskFileLabel(root, "teacher", "classrecording", "webm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := f.Name()
+	f.Close()
+	if !strings.Contains(name, "-teacher@classrecording.webm") {
+		t.Fatalf("label missing from recording filename: %s", name)
+	}
+	// The legacy helper must retain its original filename shape for old
+	// recordings and for clients that do not use stream labels.
+	legacy, err := openDiskFile(root, "teacher", "webm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyName := legacy.Name()
+	legacy.Close()
+	if strings.Contains(legacyName, "@") {
+		t.Fatalf("legacy filename unexpectedly has a label: %s", legacyName)
 	}
 }
 

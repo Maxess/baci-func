@@ -3,8 +3,8 @@
 # (tested target: Ubuntu 24.04). No Docker required.
 #
 #   sudo sh deploy/install.sh \
-#       --portal-domain class.example.ir \
-#       --meet-domain   media.example.ir
+#       --portal-domain class.8melk.ir \
+#       --meet-domain   media.8melk.ir
 #
 # What it does, in order:
 #   1. apt-installs python3, ffmpeg, curl, git, ufw (skippable), etc.
@@ -19,8 +19,8 @@
 #      Galene's own 8443 stays loopback-only behind Caddy)
 #
 # Options:
-#   --portal-domain D     public portal domain (default: env or class.example.ir)
-#   --meet-domain D       public Galene domain (default: env or media.example.ir)
+#   --portal-domain D     public portal domain (default: env or class.8melk.ir)
+#   --meet-domain D       public Galene domain (default: env or media.8melk.ir)
 #   --admin-password P    first admin password (default: generated, see above)
 #   --skip-caddy          do not install/configure Caddy (bring your own proxy)
 #   --skip-firewall       do not configure ufw
@@ -59,8 +59,8 @@ while [ $# -gt 0 ]; do
     shift
 done
 
-PORTAL_DOMAIN="${PORTAL_DOMAIN:-class.example.ir}"
-MEET_DOMAIN="${MEET_DOMAIN:-media.example.ir}"
+PORTAL_DOMAIN="${PORTAL_DOMAIN:-class.8melk.ir}"
+MEET_DOMAIN="${MEET_DOMAIN:-media.8melk.ir}"
 APP_DIR="${APP_DIR:-/opt/school}"
 SERVICE_USER="${SERVICE_USER:-galene}"
 GO_VERSION="${GO_VERSION:-1.24.0}"
@@ -226,7 +226,7 @@ if [ "$SKIP_SWAP" != "1" ] && [ -z "$(swapon --show=NAME --noheadings 2>/dev/nul
 fi
 
 # ------------------------------------------------------------ DNS preflight
-if [ "$PORTAL_DOMAIN" != "class.example.ir" ] && [ "$MEET_DOMAIN" != "media.example.ir" ]; then
+if [ "$PORTAL_DOMAIN" != "class.8melk.ir" ] && [ "$MEET_DOMAIN" != "media.8melk.ir" ]; then
     PUBLIC_IP="$(curl -fsS -m 5 -4 https://api.ipify.org 2>/dev/null || true)"
     for d in "$PORTAL_DOMAIN" "$MEET_DOMAIN"; do
         resolved="$(getent ahostsv4 "$d" 2>/dev/null | awk 'NR==1{print $1}')"

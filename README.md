@@ -12,9 +12,9 @@
 - **حضور و غیاب لحظه‌ای** — با heartbeat صفحه کلاس، حضور آنلاین‌ها لحظه‌ای دیده و ثبت می‌شود، گزارش CSV خروجی دارد
 - **ضبط کلاس با Delay رندر** — بعد از تأخیر قابل تنظیم، رندر بلافاصله و با حداکثر منابع سرور (همهٔ هسته‌ها، بدون محدودیت بازه زمانی) در اولین فرصت آغاز می‌شود و یک MP4 یکپارچه تحویل می‌دهد
 
-> گالنه‌ی دست‌نخورده‌ی upstream در پوشه [`galene/`](galene/UPSTREAM.md) آمده
-> (commit `5d3f7a3`)؛ تنها تغییرش صفحه لندینگ برندشده است. لایه‌ی مدرسه در
-> [`portal/`](portal/) با پایتون استاندارد (بدون وابستگی pip) نوشته شده.
+> پایه‌ی گالنه در پوشه [`galene/`](galene/UPSTREAM.md) از upstream آمده
+> (commit `5d3f7a3`)، با تغییرات برندینگ و برچسب‌گذاری فایل‌های ضبط. لایه‌ی
+> مدرسه در [`portal/`](portal/) با پایتون استاندارد (بدون وابستگی pip) نوشته شده.
 
 ---
 
@@ -58,7 +58,7 @@ docker compose up -d --build
 ## نصب روی سرور خام (بدون Docker) — روش بسته (Package)
 
 روی یک سرور تازه‌ی Ubuntu 24.04 (یا Debian) که فقط دو دامنه‌اش به IP سرور
-اشاره می‌کنند — مثلاً `class.example.ir` برای پورتال و `media.example.ir`
+اشاره می‌کنند — مثلاً `class.8melk.ir` برای پورتال و `media.8melk.ir`
 برای گالنه — سرور بسته‌ی آماده‌ی `school-portal.tar.gz` (در ریشه‌ی همین ریپو)
 را دانلود و با `install.sh` نصب می‌کند؛ نه git لازم است نه ورود به گیت‌هاب
 روی سرور. دو راه برای رساندن بسته به سرور:
@@ -72,8 +72,8 @@ curl -L -o /tmp/school-portal.tar.gz \
 curl -L -o /tmp/install.sh \
   https://raw.githubusercontent.com/Maxess/baci-func/arena/5252f254-baci-func/install.sh
 sudo sh /tmp/install.sh \
-  --portal-domain class.example.ir \
-  --meet-domain media.example.ir
+  --portal-domain class.8melk.ir \
+  --meet-domain media.8melk.ir
 ```
 
 (معادل فشرده‌ی کل برنچ با codeload هم ممکن است:
@@ -88,8 +88,8 @@ scp install.sh school-portal.tar.gz root@YOUR-SERVER-IP:/root/
 # روی سرور:
 cd /root
 sudo sh install.sh \
-  --portal-domain class.example.ir \
-  --meet-domain media.example.ir
+  --portal-domain class.8melk.ir \
+  --meet-domain media.8melk.ir
 ```
 
 `install.sh` بسته را extract می‌کند و نصب‌کننده‌ی `deploy/install.sh` را اجرا می‌کند.
@@ -202,7 +202,14 @@ python3 -m portal.sync_school_db --source /var/school/school.db --target data/po
 
 ### ۷) ضبط کلاس با تأخیر رندر (Delay) ⏱️
 در گالنه دبیر با دکمه Record ضبط را شروع می‌کند؛ فایل‌های خام در
-`galene/recordings/<group>/` ذخیره می‌شوند. سپس:
+`galene/recordings/<group>/` ذخیره می‌شوند. در ضبط تمام‌منابع، مرورگر دبیر
+یک canvasٔ ۱۲۸۰×۷۲۰ و میکس WebAudio می‌سازد و آن را با برچسب `classrecording`
+به Galene می‌فرستد. دکمهٔ **«منابع ضبط»** برای هر منبع «نمایش در ضبط» دارد و
+حداقل یک منبع همیشه فعال می‌ماند. تخته و اشتراک صفحه قاب اصلی می‌شوند، وبکم‌ها
+کوچک می‌مانند و منبع تکی تمام‌قاب را می‌گیرد. قطعه‌های `classrecording` پس از
+reconnect با `concat` به یک timeline متصل می‌شوند؛ در صورت شکست رندر composite،
+fallback به وبکم تنها دبیر انجام نمی‌شود و منابع برای retry نگهداری می‌شوند.
+سپس:
 
 - ارائهٔ فیلم محلی روی تخته، استریم جایگزین را بدون توقف اولیهٔ استریم قبلی
   می‌فرستد و ترک‌های خالی را به عنوان خطای «no usable tracks found» ثبت نمی‌کند؛
@@ -221,9 +228,10 @@ python3 -m portal.sync_school_db --source /var/school/school.db --target data/po
   دوباره کار ناتمام را به صف برمی‌گرداند و فایل نیمه‌کاره را حذف می‌کند.
 - خروجی همهٔ حالت‌ها یک **MP4 استاندارد آموزشی** با H.264/AAC، حداکثر **720p**،
   حدود **600kbps ویدیو و 64kbps صدا** و `+faststart` است؛ هیچ نسخهٔ خام WebM به‌عنوان
-  نتیجهٔ رندر نگهداری نمی‌شود. حالت `mux` چند ترک جلسه را یکپارچه می‌کند، `transcode`
-  هر ترک را جدا تبدیل می‌کند و `copy` همان MP4 فشرده را با preset سریع `ultrafast`
-  می‌سازد (نه کپی خام).
+  نتیجهٔ رندر نگهداری نمی‌شود. ضبط composite همان timeline ازپیش‌ساخته را با
+  `concat` به MP4 تبدیل می‌کند؛ حالت `mux` برای رکوردهای قدیمی چند ترک جلسه را
+  یکپارچه می‌کند، `transcode` هر ترک را جدا تبدیل می‌کند و `copy` همان MP4
+  فشرده را با preset سریع `ultrafast` می‌سازد (نه کپی خام).
 - پس از موفقیت رندر، فایل‌های خام اولیه حذف می‌شوند؛ اگر همان منبع هنوز به رکورد
   ضبط دیگری ارجاع داشته باشد برای آن رکورد نگه داشته می‌شود.
 - دکمهٔ **«لغو»** در صف یا حین رندر، پروسهٔ ffmpeg را متوقف می‌کند، فایل‌های خام،

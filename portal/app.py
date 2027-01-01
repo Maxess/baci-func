@@ -1113,7 +1113,7 @@ def layout(db, user, title, content, settings=None, extra_head=""):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)} | {school}</title>
-<link rel="stylesheet" href="/static/style.css?v=25">
+<link rel="stylesheet" href="/static/style.css?v=26">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Shabnam-FD.woff2">
 <style>:root{{--primary:{esc(primary)};--accent:{esc(accent)}}}</style>
 {extra_head}
@@ -1816,6 +1816,8 @@ def classroom_page(db, user, cls):
                        + '</div></div></div>')
     record_btn = ('<button class="tbtn" id="btnRecord" type="button" hidden title="شروع ضبط" aria-label="ضبط کلاس">شروع ضبط</button>'
                   if user["role"] in ("admin", "teacher") else "")
+    record_sources_btn = ('<button class="tbtn" id="btnRecordingSources" type="button" hidden title="منابع و چیدمان ضبط" aria-label="منابع و چیدمان ضبط">منابع ضبط</button>'
+                          if user["role"] in ("admin", "teacher") else "")
     extra = (f'<meta name="class-id" content="{cls["id"]}">'
              f'<meta name="galene-group" content="{esc(urllib.parse.quote(slug))}">'
              f'<meta name="galene-base" content="{esc((s.get("galene_base_url") or "").rstrip("/"))}">'
@@ -1833,7 +1835,7 @@ def classroom_page(db, user, cls):
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="10">
 <title>{esc(cls["title"])} | در انتظار شروع کلاس</title>
-<link rel="stylesheet" href="/static/style.css?v=25">
+<link rel="stylesheet" href="/static/style.css?v=26">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1879,7 +1881,7 @@ def classroom_page(db, user, cls):
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>انتخاب زنگ | {esc(cls["title"])}</title>
-<link rel="stylesheet" href="/static/style.css?v=25">
+<link rel="stylesheet" href="/static/style.css?v=26">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 </head>
 <body class="waiting-page">
@@ -1969,6 +1971,7 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
             <button class="tbtn" id="btnMic" type="button" disabled title="میکروفون" aria-label="میکروفون">میکروفون</button>
             <button class="tbtn" id="btnScreen" type="button" disabled title="اشتراک صفحه" aria-label="اشتراک صفحه">اشتراک صفحه</button>
             {record_btn}
+            {record_sources_btn}
             <button class="tbtn" id="btnRaise" type="button" disabled title="دست بلند" aria-label="دست بلند">دست بلند</button>
             <a class="tbtn leave" id="btnLeave" href="{leave_href}" data-manage="{1 if can_manage_class(user, cls) else 0}" title="ترک کلاس">ترک کلاس</a>
           </div>
@@ -2018,6 +2021,22 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
           <button class="btn secondary" id="leaveCancelBtn" type="button">انصراف</button>
         </div>
       </div>
+    </div>
+    <div class="modal-backdrop" id="recordingSourcesModal" hidden>
+      <div class="modal-card recording-sources-card" role="dialog" aria-modal="true" aria-labelledby="recordingSourcesTitle">
+        <h3 id="recordingSourcesTitle">منابع و چیدمان ضبط</h3>
+        <p class="muted">تخته و اشتراک صفحه قاب‌های بزرگ را می‌سازند؛ وبکم‌ها کوچک می‌مانند. اولویت قاب اصلی: تخته، سپس اشتراک صفحه، سپس وبکم دبیر و وبکم دانش‌آموز انتخاب‌شده. اگر فقط یک منبع فعال باشد، تمام قاب را می‌گیرد.</p>
+        <p class="muted">برای هر منبع «نمایش در ضبط» را فعال یا خاموش کنید؛ حداقل یک منبع تصویری همیشه باید فعال بماند. تغییرات همین حالا در timeline ضبط اعمال می‌شوند.</p>
+        <div class="recording-audio-options">
+          <label><input type="checkbox" id="recordingMicEnabled" checked> میکروفون دبیر در صدای نهایی</label>
+          <label><input type="checkbox" id="recordingStudentAudio" checked> صدای وبکم دانش‌آموزان</label>
+        </div>
+        <div id="recordingSourcesList" class="recording-sources-list"></div>
+        <div class="modal-actions">
+          <button class="btn secondary" id="recordingSourcesAuto" type="button">چیدمان خودکار قاب اصلی</button>
+          <button class="btn" type="button" data-recording-sources-close>بستن</button>
+        </div>
+      </div>
     </div>"""
     _names_map = {}
     try:
@@ -2035,15 +2054,16 @@ fetch('/api/classes/{cls['id']}/activate',{{method:'POST',credentials:'same-orig
         pass
     names_script = ('<script>window.__names=' + json.dumps(
         _names_map, ensure_ascii=False) + ';</script>')
-    scripts = (access_script + names_script + '<script src="/static/galene-protocol.js?v=2"></script>'
-               '<script src="/static/classroom.js?v=39" defer></script>'
+    scripts = (access_script + names_script + '<script src="/static/recording-composite.js?v=3"></script>'
+               '<script src="/static/galene-protocol.js?v=2"></script>'
+               '<script src="/static/classroom.js?v=42" defer></script>'
                '<script src="/static/app.js?v=6" defer></script>')
     return f"""<!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(cls["title"])} | کلاس زنده — {esc(s.get("school_name") or "مدرسه")}</title>
-<link rel="stylesheet" href="/static/style.css?v=25">
+<link rel="stylesheet" href="/static/style.css?v=26">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/Vazirmatn-FD-Regular.woff2">
 <style>:root{{--primary:{esc(s.get("primary_color") or "#173a65")};--accent:{esc(s.get("accent_color") or "#2563eb")}}}</style>
 {extra}

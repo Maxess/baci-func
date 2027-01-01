@@ -20,9 +20,10 @@ This module turns those per-participant files into one lesson video:
 * ``scan_recordings`` — used by the portal scan button in "mux" mode:
   one queued job per session instead of one per file
 
-The worker always falls back to a plain transcode of the primary track
-if the composite filtergraph fails, so a lesson video is produced
-either way.
+Legacy recordings can still use the worker's primary-track recovery path.
+A browser composite is different: if its filtergraph or probe fails, the
+worker preserves the sources and reports the failure instead of silently
+producing a teacher-only film.
 """
 from __future__ import annotations
 
@@ -45,16 +46,25 @@ def parse_galene_recording_name(filename: str) -> dict:
     base = os.path.basename(filename or "")
     stem, ext = os.path.splitext(base)
     if ext.lower() not in RECORDING_EXTS:
-        return {"started_at": None, "username": "", "counter": 0}
+        return {"started_at": None, "username": "", "counter": 0, "label": ""}
     m = _NAME_RE.match(stem)
     if not m:
-        return {"started_at": None, "username": "", "counter": 0}
+        return {"started_at": None, "username": "", "counter": 0, "label": ""}
     try:
         started = datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S")
         started = started.astimezone()
     except Exception:
         started = None
     username = (m.group(2) or "").strip()
+    # New diskwriter files carry the upstream label after '@', for example
+    # ``...-teacher-01@classrecording.webm``.  Keep the old parser grammar
+    # intact for existing camera/screen files and for usernames containing
+    # hyphens.
+    label = ""
+    if "@" in username:
+        username, label = username.rsplit("@", 1)
+        username = username.strip()
+        label = label.strip()
     counter = 0
     tail = re.search(r"-(\d{2})$", username)
     if tail and username[:tail.start()]:
@@ -62,7 +72,8 @@ def parse_galene_recording_name(filename: str) -> dict:
         # of the same user second = screenshare or resolution change).
         counter = int(tail.group(1))
         username = username[:tail.start()]
-    return {"started_at": started, "username": username, "counter": counter}
+    return {"started_at": started, "username": username, "counter": counter,
+            "label": label}
 
 
 def _file_meta(path):
@@ -73,7 +84,7 @@ def _file_meta(path):
         mtime = info["started_at"]
     return {"path": path, "started_at": info["started_at"] or mtime,
             "mtime": mtime, "username": info["username"],
-            "counter": info["counter"]}
+            "counter": info["counter"], "label": info.get("label", "")}
 
 
 def group_session_files(paths, gap_minutes: int = 15):
@@ -119,24 +130,38 @@ def order_tracks(metas, teacher_username: str = ""):
     return {"primary": primary, "screen": screen, "students": rest}
 
 
-def probe_streams(ffprobe_path, path) -> dict:
-    """Best-effort stream probe; Galene camera files are A/V, so the
-    fallback assumes both (the worker's fallback ladder covers misses)."""
+def probe_streams(ffprobe_path, path, strict: bool = False) -> dict:
+    """Probe a recording's streams.
+
+    Legacy mux rendering keeps its historical best-effort fallback because it
+    can still recover by transcoding a primary track.  Composite rendering
+    uses ``strict=True``: an unavailable probe is not evidence that audio or
+    video exists, and must be retried instead of silently losing a source.
+    """
     if ffprobe_path:
         try:
             proc = subprocess.run(
                 [ffprobe_path, "-v", "quiet", "-print_format", "json",
-                 "-show_streams", path],
+                 "-show_streams", "-show_format", path],
                 capture_output=True, text=True, timeout=30)
             if proc.returncode == 0:
                 data = json.loads(proc.stdout or "{}")
                 types = {s.get("codec_type") for s in data.get("streams", [])}
                 if types:
+                    try:
+                        duration = float(data.get("format", {}).get("duration") or 0)
+                    except (TypeError, ValueError):
+                        duration = 0.0
                     return {"has_video": "video" in types,
-                            "has_audio": "audio" in types}
+                            "has_audio": "audio" in types,
+                            "duration": max(0.0, duration),
+                            "probed": True}
         except Exception:
             pass
-    return {"has_video": True, "has_audio": True}
+    if strict:
+        return {"has_video": False, "has_audio": False, "probed": False,
+                "duration": 0.0}
+    return {"has_video": True, "has_audio": True, "probed": False}
 
 
 def _scale_filter(label_in, label_out, w, h):
@@ -204,6 +229,82 @@ def build_mux_command(ffmpeg_path, *, primary, screen, students, probes, dst,
     return cmd
 
 
+COMPOSITE_LABEL = "classrecording"
+
+
+def is_composite_track(meta) -> bool:
+    """Whether a Galene segment is the browser-rendered class timeline.
+
+    The composite stream already contains the selected layout and the mixed
+    classroom audio.  It must not be muxed a second time with the individual
+    camera/screen tracks, which would duplicate both picture and sound.
+    """
+    return str((meta or {}).get("label") or "").lower() == COMPOSITE_LABEL
+
+
+def composite_tracks(metas):
+    """Return composite segments in timeline order (reconnects included)."""
+    return sorted((m for m in (metas or []) if is_composite_track(m)),
+                  key=lambda m: (m.get("started_at") or m.get("mtime"),
+                                 m.get("path") or ""))
+
+
+def build_composite_command(ffmpeg_path, *, tracks, probes, dst,
+                            preset="medium"):
+    """Join one or more already-composed class recording segments.
+
+    Each browser segment has its own zero-based timestamps after Galene closes
+    it (for example on a reconnect).  Normalizing and concatenating those
+    segments preserves the complete class timeline instead of treating later
+    segments as unrelated students or screenshares.  Audio is the mix made in
+    the browser; individual raw microphone/camera tracks are intentionally not
+    added here.
+    """
+    metas = composite_tracks(tracks)
+    if not metas:
+        raise ValueError("no class-composite recording tracks")
+    cmd = [ffmpeg_path, "-nostdin", "-loglevel", "error", "-y"]
+    for meta in metas:
+        cmd += ["-i", meta["path"]]
+    filters = []
+    segment_labels = []
+    for idx, meta in enumerate(metas):
+        probe = probes.get(meta["path"], {})
+        if not probe.get("probed", True):
+            raise ValueError(f"could not probe composite segment: {meta['path']}")
+        if not probe.get("has_video", False):
+            raise ValueError(f"composite segment has no video: {meta['path']}")
+        filters.append(
+            f"[{idx}:v]scale={_CANVAS_W}:{_CANVAS_H}:"
+            "force_original_aspect_ratio=decrease,"
+            f"pad={_CANVAS_W}:{_CANVAS_H}:(ow-iw)/2:(oh-ih)/2,"
+            f"setsar=1,fps=30,format=yuv420p,setpts=PTS-STARTPTS[v{idx}]"
+        )
+        segment_labels.append(f"[v{idx}]")
+        if probe.get("has_audio", False):
+            filters.append(
+                f"[{idx}:a]aresample=48000,"
+                "aformat=sample_fmts=fltp:channel_layouts=stereo,"
+                f"asetpts=PTS-STARTPTS[a{idx}]"
+            )
+        else:
+            # Never silently replace a missing classroom mix with silence:
+            # that would violate the all-source recording requirement.  The
+            # browser master always creates a WebAudio track, so a missing
+            # track indicates a partial/failed segment and must be retried.
+            raise ValueError(f"composite segment has no classroom audio: {meta['path']}")
+        segment_labels.append(f"[a{idx}]")
+    filters.append(
+        "".join(segment_labels)
+        + f"concat=n={len(metas)}:v=1:a=1[vout][aout]"
+    )
+    cmd += ["-filter_complex", ";".join(filters),
+            "-map", "[vout]", "-map", "[aout]"]
+    from portal.recording_worker import optimized_encode_args
+    cmd += optimized_encode_args(preset, include_video_filter=False) + ["-shortest", dst]
+    return cmd
+
+
 def take_tiles(inputs, tiles):
     out = []
     for t in tiles:
@@ -244,6 +345,76 @@ def _class_for_group_dir(db, parent):
     return None
 
 
+def _upgrade_composite_session(db, session, stable_paths, rows, settings):
+    """Expand a raw-only job when its composite segment has arrived.
+
+    A scan can run between Galene starting the raw tracks and the browser's
+    first composite segment.  Keep that visible job, but do not let it block
+    the complete timeline forever.  Only a single, non-rendering, labeled
+    raw-only row is eligible; shared or legacy rows are left for manual retry.
+    """
+    paths = [m["path"] for m in session]
+    path_set = set(paths)
+    if any(p not in stable_paths for p in paths):
+        return False
+
+    def refs(row):
+        values = []
+        if row["source_path"]:
+            values.append(row["source_path"])
+        values.extend(existing_tracks(row["tracks_json"] or ""))
+        return list(dict.fromkeys(values))
+
+    candidates = []
+    for row in rows:
+        row_refs = refs(row)
+        if not any(p in path_set for p in row_refs):
+            continue
+        if row["status"] not in ("scheduled", "failed") or row["output_path"]:
+            continue
+        if any(is_composite_track(_file_meta(p)) for p in row_refs):
+            continue
+        # Never discard a legacy/other-session input while expanding a job.
+        if any(p not in path_set for p in row_refs
+               if os.path.splitext(p)[1].lower() in RECORDING_EXTS):
+            continue
+        # A session can contain an old unlabeled sibling alongside newly
+        # labeled Galene tracks.  It is still eligible when at least one
+        # reference identifies the new labeled workflow; a wholly legacy
+        # row remains manual-only.
+        if not any(_file_meta(p).get("label") for p in row_refs if p in path_set):
+            continue
+        candidates.append(row)
+    if len(candidates) != 1:
+        return False
+    candidate = candidates[0]
+    # Another row owning any input would make cleanup/retry unsafe.
+    for row in rows:
+        if row["id"] == candidate["id"]:
+            continue
+        if any(p in path_set for p in refs(row)):
+            return False
+
+    from portal.recording_worker import compute_scheduled_at
+    finished = max((m["mtime"] for m in session if m["mtime"]),
+                   default=datetime.now().astimezone())
+    try:
+        delay = int(settings.get("recording_delay_minutes") or 0)
+    except (TypeError, ValueError):
+        delay = 0
+    scheduled = compute_scheduled_at(finished, delay, settings)
+    note = ((candidate["log"] or "") +
+            "\ncomposite segment arrived; complete class timeline queued").strip()
+    cur = db.execute(
+        "UPDATE recordings SET status='scheduled', source_path=?, tracks_json=?, "
+        "scheduled_at=?, started_at='', finished_at='', output_path='', log=? "
+        "WHERE id=? AND status IN ('scheduled','failed')",
+        (paths[0], json.dumps(paths, ensure_ascii=False),
+         scheduled.isoformat(timespec="seconds"), note, candidate["id"]),
+    )
+    return cur.rowcount == 1
+
+
 def scan_recordings(db, root, created_by=None, stable_sec: int = 120,
                     settings=None, only_closed: bool = False,
                     group_name: str = None) -> dict:
@@ -255,7 +426,9 @@ def scan_recordings(db, root, created_by=None, stable_sec: int = 120,
     limits the scan to classes whose live period has ended, and
     ``group_name`` limits it to one Galene group.  The worker uses these
     options to retry finalization without picking up an active classroom.
-    Returns {'jobs': n, 'files': m}.
+    Composite sessions are kept atomic, including their raw siblings, and a
+    raw-only labeled job can be upgraded when its composite arrives.  Returns
+    {'jobs': n, 'files': m}.
     """
     from portal.recording_worker import queue_recording
     settings = settings if settings is not None else db.get_settings()
@@ -265,13 +438,17 @@ def scan_recordings(db, root, created_by=None, stable_sec: int = 120,
     except (TypeError, ValueError):
         gap = 15
     existing = set()
+    recording_rows = []
     try:
-        for r in db.conn.execute(
-                "SELECT source_path, tracks_json FROM recordings").fetchall():
+        recording_rows = db.conn.execute(
+            "SELECT id, source_path, tracks_json, status, output_path, log FROM recordings"
+        ).fetchall()
+        for r in recording_rows:
             if r["source_path"]:
                 existing.add(r["source_path"])
             existing.update(existing_tracks(r["tracks_json"] if "tracks_json" in r.keys() else ""))
     except Exception:
+        recording_rows = []
         try:
             existing = {r["source_path"] for r in
                         db.conn.execute("SELECT source_path FROM recordings").fetchall()}
@@ -317,25 +494,66 @@ def scan_recordings(db, root, created_by=None, stable_sec: int = 120,
             except (TypeError, ValueError):
                 pass
         paths = []
+        all_paths = []
+        stable_paths = set()
         for fn in sorted(os.listdir(group_dir)):
             if os.path.splitext(fn.lower())[1] not in RECORDING_EXTS:
                 continue
             full = os.path.join(group_dir, fn)
-            if full in existing:
-                continue
+            all_paths.append(full)
             try:
                 age = (now - datetime.fromtimestamp(os.path.getmtime(full)).astimezone()).total_seconds()
             except Exception:
                 continue
             if age < stable_sec:
                 continue  # still being written by Galene
+            stable_paths.add(full)
+            if full in existing:
+                continue
             paths.append(full)
         if not paths:
             continue
-        if group_mode == "mux":
-            sessions = group_session_files(paths, group_gap)
-        else:
-            sessions = [[_file_meta(p)] for p in paths]
+        # Build sessions from *all* files, including files whose mtime is not
+        # stable yet.  A composite session must never be queued without one of
+        # its raw siblings: otherwise a successful render could delete the
+        # only copy of a camera/screen track that was still being finalized.
+        sessions = []
+        for session in group_session_files(all_paths, group_gap):
+            session_paths = [m["path"] for m in session]
+            new_paths = [p for p in session_paths if p in paths]
+            if not new_paths:
+                continue
+            session_has_composite = any(
+                is_composite_track(m) for m in session)
+            if session_has_composite:
+                # Existing rows own their tracks.  A raw-only row can be
+                # expanded when the composite arrives; otherwise do not create
+                # a second job for just the new siblings.
+                if any(p in existing for p in session_paths):
+                    if _upgrade_composite_session(
+                            db, session, stable_paths, recording_rows, group_settings):
+                        jobs += 1
+                        files_count += sum(p not in existing for p in session_paths)
+                    continue
+                # Wait for every sibling to become stable.  The next scan can
+                # then queue the complete timeline in one job.
+                if any(p not in paths for p in session_paths):
+                    continue
+                sessions.append(session)
+            elif any(m.get("label") for m in session):
+                # A labeled raw-only session is queued as one visible job so
+                # the worker can report the missing composite instead of
+                # silently transcoding a camera.  Keep it atomic: a later
+                # composite can then upgrade this one row.
+                if any(p in existing for p in session_paths):
+                    continue
+                if any(p not in paths for p in session_paths):
+                    continue
+                sessions.append([m for m in session if m["path"] in new_paths])
+            elif group_mode == "mux":
+                sessions.append([m for m in session if m["path"] in new_paths])
+            else:
+                sessions.extend([m] for m in session if m["path"] in new_paths)
         for metas in sessions:
             if not metas:
                 continue
@@ -343,7 +561,9 @@ def scan_recordings(db, root, created_by=None, stable_sec: int = 120,
             queue_recording(
                 db, title=session_title(group, metas),
                 source_path=metas[0]["path"],
-                tracks=[m["path"] for m in metas] if group_mode == "mux" else None,
+                tracks=[m["path"] for m in metas] if (
+                    group_mode == "mux" or any(is_composite_track(m) or m.get("label")
+                                               for m in metas)) else None,
                 class_id=cls["id"] if cls else None,
                 created_by=created_by, finished_at=finished, settings=group_settings)
             jobs += 1

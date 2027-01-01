@@ -4,16 +4,16 @@
 #
 # Two ways to use this file:
 #   1. Inside an extracted package (this repo / school-portal.tar.gz):
-#        sudo sh install.sh --portal-domain class.example.ir \
-#                           --meet-domain   media.example.ir
+#        sudo sh install.sh --portal-domain class.8melk.ir \
+#                           --meet-domain   media.8melk.ir
 #      It simply delegates to deploy/install.sh.
 #
 #   2. Standalone, next to school-portal.tar.gz (download both files
 #      from the repo root in your browser, upload both to the server):
 #        scp install.sh school-portal.tar.gz root@YOURSERVER:/root/
 #        # on the server:
-#        sudo sh install.sh --portal-domain class.example.ir \
-#                           --meet-domain   media.example.ir
+#        sudo sh install.sh --portal-domain class.8melk.ir \
+#                           --meet-domain   media.8melk.ir
 #      It extracts the tarball to a temp dir and runs the installer.
 #
 # All arguments are passed through to deploy/install.sh

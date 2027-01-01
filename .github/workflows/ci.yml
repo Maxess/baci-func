@@ -40,6 +40,8 @@ jobs:
       - name: Check classroom JavaScript and shell scripts
         run: |
           node --check portal/static/classroom.js
+          node --check portal/static/recording-composite.js
+          node tests/recording_composite.test.js
           sh -n install.sh deploy/install.sh tools/build_package.sh
       - name: Run test suite
         run: python3 -m unittest discover -s tests -v
